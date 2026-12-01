@@ -27,3 +27,9 @@ test('people missing from the tool and contractors are left alone, and a second 
   assert.deepEqual(employeeMirror([res('a', { name: 'Neu' })], [ma('a', { name: 'Neu' })], new Set(), now), [])
   assert.equal(steps.length, 1)
 })
+
+test('office staff are not added to planning, but a person already planned keeps following the tool', () => {
+  assert.deepEqual(employeeMirror([res('a')], [ma('o', { role: 'Büro' }), ma('v', { role: 'Verwaltung' }), ma('a', { role: 'Büro' })], new Set(), now), [
+    { op: 'update', id: 'a', name: 'Na', role: 'Büro', archived_at: null },
+  ])
+})
