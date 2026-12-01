@@ -2,9 +2,9 @@ name: nachunternehmer-ci
 on:
   push:
     branches: [main]
-    paths: ['apps/nachunternehmer/**', '.github/workflows/nachunternehmer-ci.yml']
+    paths: ['apps/nachunternehmer/**', 'apps/aufmass/lib/**', 'apps/dashboard/src/calc/**', '.github/workflows/nachunternehmer-ci.yml']
   pull_request:
-    paths: ['apps/nachunternehmer/**', '.github/workflows/nachunternehmer-ci.yml']
+    paths: ['apps/nachunternehmer/**', 'apps/aufmass/lib/**', 'apps/dashboard/src/calc/**', '.github/workflows/nachunternehmer-ci.yml']
 jobs:
   test:
     runs-on: ubuntu-latest

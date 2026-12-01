@@ -42,3 +42,11 @@ test('missing bindings or tables mean no figure, never an error', async () => {
   const empty = memoryD1('CREATE TABLE x (a TEXT);');
   assert.deepEqual(await flows({ LOHN_DB: empty, NU_DB: empty } as never, '2026-10'), { month: '2026-10', payroll: null, nu: null });
 });
+
+test('firm names come from the master tables once they exist', async () => {
+  const withTables = memoryD1("CREATE TABLE state (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE nu_firms (id TEXT PRIMARY KEY, name TEXT NOT NULL);");
+  withTables.raw.prepare('INSERT INTO state VALUES (?,?)').run('main', JSON.stringify(nuState));
+  withTables.raw.prepare('INSERT INTO nu_firms VALUES (?,?)').run('c1', 'Eins neu');
+  const out = (await flows({ LOHN_DB: lohn, NU_DB: withTables } as never, '2026-10')).nu;
+  assert.deepEqual(out?.byCompany.map((c) => c.name), ['Eins neu', 'Unbekannt']);
+});

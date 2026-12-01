@@ -7,6 +7,14 @@ export async function readNuFirms(): Promise<NuFirms> {
   try {
     const nu = env.NU_DB
     if (!nu) return off
+    try {
+      const on = await nu.prepare("SELECT value FROM nu_settings WHERE key = 'nuMaster'").first<{ value: string }>()
+      if (on) {
+        if (on.value !== '1') return off
+        const firms = (await nu.prepare('SELECT name, aliases, archived FROM nu_firms').all<{ name: string; aliases: string; archived: number }>()).results
+        return { master: true, firms: firms.filter((r) => r.name && !r.archived).map((r) => ({ name: r.name, aliases: JSON.parse(r.aliases || '[]') as string[] })) }
+      }
+    } catch { /* tables not created yet: read the saved state instead */ }
     const flag = await nu.prepare("SELECT json_extract(data,'$.settings.nuMaster') AS m FROM state WHERE id = 'main'").first<{ m: number | null }>()
     if (!flag?.m) return off
     const rows = (await nu.prepare("SELECT json_extract(c.value,'$.name') AS name, json_extract(c.value,'$.aliases') AS aliases, json_extract(c.value,'$.archived') AS archived FROM state s, json_each(json_extract(s.data,'$.companies')) c WHERE s.id = 'main'").all<{ name: string | null; aliases: string | null; archived: number | null }>()).results

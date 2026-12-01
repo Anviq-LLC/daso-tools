@@ -39,6 +39,14 @@ export async function readPlanPeople(projectId:string):Promise<string[]>{
 export async function readNuDirectory():Promise<NuDirectory|null>{
  try{
   const nu=(env as unknown as {NU_DB?:D1Database}).NU_DB;if(!nu)return null;
+  try{
+   const flag=await nu.prepare("SELECT value FROM nu_settings WHERE key = 'nuMaster'").first<{value:string}>();
+   if(flag){
+    if(flag.value!=='1')return null;
+    const [c,w,a]=await Promise.all([nu.prepare('SELECT id, name, aliases, archived FROM nu_firms').all<{id:string;name:string;aliases:string;archived:number}>(),nu.prepare('SELECT company_id, name, role, archived FROM nu_workers').all<{company_id:string;name:string;role:string;archived:number}>(),nu.prepare('SELECT company_id, project_id, all_projects, fitter_rate_cents, foreman_rate_cents FROM nu_agreements').all<{company_id:string;project_id:string|null;all_projects:number;fitter_rate_cents:number|null;foreman_rate_cents:number|null}>()]);
+    return{companies:c.results.map(r=>({id:r.id,name:r.name,aliases:JSON.parse(r.aliases||'[]'),archived:!!r.archived})),workers:w.results.map(r=>({companyId:r.company_id,name:r.name,role:r.role,archived:!!r.archived})),projectAgreements:a.results.map(r=>({companyId:r.company_id,projectId:r.project_id,allProjects:!!r.all_projects,fitterRateCents:r.fitter_rate_cents,foremanRateCents:r.foreman_rate_cents}))};
+   }
+  }catch{/* tables not created yet: read the saved state instead */}
   const row=await nu.prepare("SELECT data FROM state WHERE id = 'main'").first<{data:string}>();if(!row)return null;
   const s=JSON.parse(row.data) as {settings?:{nuMaster?:boolean};companies?:NuDirectory['companies'];workers?:NuDirectory['workers'];projectAgreements?:NuDirectory['projectAgreements']};
   return s.settings?.nuMaster?{companies:s.companies||[],workers:s.workers||[],projectAgreements:s.projectAgreements||[]}:null;

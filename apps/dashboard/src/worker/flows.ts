@@ -31,7 +31,8 @@ async function nuReviewed(env: Env, month: string): Promise<Flows['nu']> {
     const row = await readOnly(env.NU_DB).prepare("SELECT data FROM state WHERE id = 'main'").first<{ data: string }>();
     if (!row) return null;
     const state = JSON.parse(row.data) as { companies?: { id: string; name: string }[]; invoiceReviews?: Record<string, { companyId?: string; reviewed?: boolean; netCents?: number; paymentDate?: string; reviewedDate?: string }> };
-    const names = new Map((state.companies ?? []).map((c) => [c.id, c.name]));
+    const firms = await readOnly(env.NU_DB).prepare('SELECT id, name FROM nu_firms').all<{ id: string; name: string }>().then((r) => r.results, () => null);
+    const names = new Map((firms ?? state.companies ?? []).map((c) => [c.id, c.name]));
     const mine = Object.values(state.invoiceReviews ?? {}).filter((r) => r.reviewed && Number.isSafeInteger(r.netCents) && (r.paymentDate || r.reviewedDate || '').startsWith(month));
     const byCompany = new Map<string, number>();
     for (const r of mine) byCompany.set(names.get(r.companyId ?? '') ?? 'Unbekannt', (byCompany.get(names.get(r.companyId ?? '') ?? 'Unbekannt') ?? 0) + r.netCents!);

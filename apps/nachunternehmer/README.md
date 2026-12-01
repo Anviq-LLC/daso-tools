@@ -12,14 +12,11 @@ Isolierter Prototyp zur Einbettung durch euren Entwickler. Originaltools und Que
 
 ## Aktueller Stand
 
-Die aktualisierte API liefert jetzt unter **GET /api/sub-teams?month=YYYY-MM** echte Teams, Tagesstunden, Personen, Projekte, Umsätze und Kosten. Oktober und November 2026 wurden ausschließlich lesend übernommen. Der Einteilungs-Projektstamm ist seit v10 über den vorhandenen GET /api/catalog verfügbar (siehe integration/Projektstamm.md). Der statische Prototyp verwendet den aktuellen datierten Snapshot, keinen laufenden Live-Abruf. Für laufende Synchronisierung serverseitigen Proxy wie unter `integration/` anbinden; API-Schlüssel niemals ins Frontend.
+Teams, Tagesstunden, Umsätze und Kosten liest der Worker direkt aus der Aufmaß-Datenbank (Binding `AUFMASS`, nur SELECT) und stellt sie unter `GET /api/aufmass-nu` bereit. Das Ergebnis wird fünf Minuten in der Tabelle `state` (Zeile `source`) zwischengespeichert. Berechnet wird mit demselben Code wie im Aufmaßtool und im Dashboard; er wird direkt aus `apps/aufmass/lib` und `apps/dashboard/src/calc` importiert, es gibt keine Kopien. Ab `NU_SOURCE_FROM` (Standard 2026-10-01) werden Berichte berücksichtigt. Ist die Datenbank nicht lesbar, zeigt die App den datierten Snapshot `dist/aufmass-nu.json`. Die öffentliche API `/api/sub-teams` ist für externe Nutzung gedacht und wird hier nicht benötigt.
 
-| Monat | Teamstunden | NU-Umsatz netto | NU-Kosten netto |
-| --- | ---: | ---: | ---: |
-| Oktober 2026 | 249 | 12.766,85 € | 7.690,00 € |
-| November 2026 | 957,5 | 62.066,02 € | 31.279,00 € |
+Firmen, Teams, Mitarbeiter, Projektvereinbarungen und der Schalter `nuMaster` werden bei jedem Speichern zusätzlich in die Tabellen `nu_firms`, `nu_teams`, `nu_workers`, `nu_agreements` und `nu_settings` geschrieben. Aufmaß, Montageplanung und Dashboard lesen diese Tabellen und fallen auf den gespeicherten Stand zurück, solange sie fehlen. Die Migration `0002_master.sql` füllt sie einmal aus der vorhandenen Zeile. Rechnungsprüfungen, Einbehalte und Wochenkorrekturen bleiben im gespeicherten Stand.
 
-Stand des letzten Abrufs: siehe fetchedAt in `dist/aufmass-nu.json`. Keine Behauptung vollständig erfasster Monate. Beide NU-Umsatzsummen stimmen mit den gleichzeitig gelesenen Monatsübersichten überein. Die Firmenübersicht liefert im November abweichende Kosten (+12.904 €); die UI verwendet die Tages-/Teamkosten und zeigt den Quellenhinweis. Vier Novemberzeilen tragen estimated=true und bleiben als Hinweis sichtbar; alle Aktionen sind trotzdem verfügbar.
+Der Einteilungs-Projektstamm kommt live aus der Montageplanung (`/api/plan-projects`). Geschätzte Werte (`estimated`) bleiben als Hinweis sichtbar und sperren keine Aktion. Keine Daten werden aus Köpfen oder Kosten hochgerechnet, fehlende Werte erscheinen nicht als 0.
 
 ## Freier Ablauf in v6
 

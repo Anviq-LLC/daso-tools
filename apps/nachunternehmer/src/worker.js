@@ -1,6 +1,8 @@
 import { loadState, saveState, loadRow, saveRow } from './state.js';
 import { directory } from './directory.js';
 import { withRatings, ratingsView, setRating } from './ratings.js';
+import { loadExport } from './source.js';
+import { syncMaster } from './master.js';
 
 const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const part = (s) => JSON.parse(new TextDecoder().decode(b64(s)));
@@ -88,13 +90,20 @@ export default {
       return json({ source: 'montageplanung', fetchedAt: new Date().toISOString(), projects: rows });
     }
 
+    // Subcontractor hours, revenue and cost read straight from the Aufmass database; the static file is only the fallback.
+    if (path === '/api/aufmass-nu' && request.method === 'GET') {
+      try { return json(await loadExport(env)); } catch (e) { return json({ error: 'Aufmaßdaten nicht lesbar.' }, 502); }
+    }
+
     if (path === '/api/state') {
       if (request.method === 'GET') {
         const { state, token } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');
         return json({ mode: 'full', state: withRatings(state, ratings || {}), token });
       }
       if (request.method === 'PUT') {
-        const r = await saveState(env.DB, await request.text(), request.headers.get('if-match') || '', email);
+        const text = await request.text();
+        const r = await saveState(env.DB, text, request.headers.get('if-match') || '', email);
+        if (r.status === 200) await syncMaster(env.DB, text);
         return json(r, r.status);
       }
     }
