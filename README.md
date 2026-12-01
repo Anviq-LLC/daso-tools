@@ -23,4 +23,4 @@ app's README.
 
 Dashboard, Lohntool and Nachunternehmer import the revenue calculation from `apps/aufmass/lib` (Nachunternehmer also from `apps/dashboard/src/calc`) instead of keeping copies. Add `apps/aufmass/lib/*` to their build watch paths, and `apps/dashboard/src/calc/*` to the Nachunternehmer's, so a change there rebuilds them.
 
-Under Previews Base in each Worker's build settings, set the preview command to `npx wrangler versions upload`. The default `wrangler preview` needs a separate `previews` block per app and fails without it.
+Builds for preview branches are switched off in every Worker. The default `wrangler preview` needs a separate `previews` block with its own databases per app, so branch builds only fail. Pushes to `main` build and deploy as usual.
