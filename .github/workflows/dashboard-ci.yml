@@ -9,12 +9,7 @@ on:
       - 'apps/montageplanung/drizzle/**'
       - 'apps/aufmass/db/schema.ts'
       - 'apps/aufmass/drizzle/**'
-      - 'apps/aufmass/lib/types.ts'
-      - 'apps/aufmass/lib/business.ts'
-      - 'apps/aufmass/lib/employees.ts'
-      - 'apps/aufmass/lib/report-crews.ts'
-      - 'apps/aufmass/lib/time-reports.ts'
-      - 'apps/aufmass/lib/ids.ts'
+      - 'apps/aufmass/lib/**'
   pull_request:
     paths:
       - 'apps/dashboard/**'
@@ -23,12 +18,7 @@ on:
       - 'apps/montageplanung/drizzle/**'
       - 'apps/aufmass/db/schema.ts'
       - 'apps/aufmass/drizzle/**'
-      - 'apps/aufmass/lib/types.ts'
-      - 'apps/aufmass/lib/business.ts'
-      - 'apps/aufmass/lib/employees.ts'
-      - 'apps/aufmass/lib/report-crews.ts'
-      - 'apps/aufmass/lib/time-reports.ts'
-      - 'apps/aufmass/lib/ids.ts'
+      - 'apps/aufmass/lib/**'
 jobs:
   test:
     runs-on: ubuntu-latest

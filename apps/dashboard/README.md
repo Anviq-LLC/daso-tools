@@ -44,7 +44,7 @@ A cron trigger every 15 minutes recomputes the months touched by changed source 
 running month, and once a night all known months. Past values that change are written to `change_log`.
 The trigger and the R2 binding are configured in `wrangler.jsonc`.
 
-The Aufmass calculation code is vendored with `pnpm sync:aufmass` so both tools compute the same numbers.
+The Aufmass calculation code is imported straight from `apps/aufmass/lib`, so all tools compute the same numbers. The Worker build needs the whole repository, not only this folder.
 
 ## Deploy
 

@@ -1,8 +1,8 @@
 // Turns Aufmass records into revenue facts per service day. Revenue is counted once per report slice;
 // the 90 percent employee value is only a second view of the same customer revenue, never added on top.
-import { crewReports, employeeShares, normalizeFinancialData, reportCost, reportTotals } from '../vendor/aufmass/business.ts';
-import { isTimeReport, reportDays, timePricingComplete, timeWorkers, workMinutes } from '../vendor/aufmass/time-reports.ts';
-import type { Data, Line, Project, Report } from '../vendor/aufmass/types.ts';
+import { crewReports, employeeShares, normalizeFinancialData, reportCost, reportTotals } from '../../../aufmass/lib/business.ts';
+import { isTimeReport, reportDays, timePricingComplete, timeWorkers, workMinutes } from '../../../aufmass/lib/time-reports.ts';
+import type { Data, Line, Project, Report } from '../../../aufmass/lib/types.ts';
 import { allocate, employeeDayRevenue, isBinding, serviceDays, type ApprovalMode } from './rules.ts';
 
 export type SourceRecord = { id: string; kind: string; data: string };

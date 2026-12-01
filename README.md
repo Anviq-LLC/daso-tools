@@ -20,3 +20,5 @@ Run and deploy commands are in each app's README. Deployment runs through Cloudf
 For every Worker, including the Montageplanung, set the root directory to `apps/<app>` and
 the build watch path to `apps/<app>/*`. Build and deploy commands stay as documented in the
 app's README.
+
+Dashboard, Lohntool and Nachunternehmer import the revenue calculation from `apps/aufmass/lib` (Nachunternehmer also from `apps/dashboard/src/calc`) instead of keeping copies. Add `apps/aufmass/lib/*` to their build watch paths, and `apps/dashboard/src/calc/*` to the Nachunternehmer's, so a change there rebuilds them.

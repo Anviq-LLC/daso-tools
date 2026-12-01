@@ -13,7 +13,6 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "dev": "wrangler dev --local",
     "build": "node scripts/ocr-assets.mjs && vite build",
-    "sync:aufmass": "node scripts/sync-aufmass.mjs",
     "dev:api": "wrangler dev --local -c wrangler.api.jsonc"
   },
   "devDependencies": {

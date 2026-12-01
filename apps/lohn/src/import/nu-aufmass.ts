@@ -1,7 +1,7 @@
-import { crewReports, reportCost, reportTotals } from '../vendor/aufmass/business.ts';
-import { defaultTimeRates, isTimeReport, reportDays, timePricingComplete, timeWorkers, workMinutes } from '../vendor/aufmass/time-reports.ts';
-import { workerRate } from '../vendor/aufmass/team-members.ts';
-import type { Data, Report } from '../vendor/aufmass/types.ts';
+import { crewReports, reportCost, reportTotals } from '../../../aufmass/lib/business.ts';
+import { defaultTimeRates, isTimeReport, reportDays, timePricingComplete, timeWorkers, workMinutes } from '../../../aufmass/lib/time-reports.ts';
+import { workerRate } from '../../../aufmass/lib/team-members.ts';
+import type { Data, Report } from '../../../aufmass/lib/types.ts';
 import type { NuRow } from '../calc/month.ts';
 
 export const reportApproved = (report: Report) =>

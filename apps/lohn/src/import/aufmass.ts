@@ -1,8 +1,8 @@
 // Turns Aufmass records into revenue per employee and service day (Mitarbeiterwert, after the 0.9 factor).
 // The displayed shares follow the Aufmass accounting. Bonus eligibility follows the payroll settings.
-import { crewReports, employeeShares, normalizeFinancialData } from '../vendor/aufmass/business.ts';
-import { isTimeReport, reportDays, timePricingComplete } from '../vendor/aufmass/time-reports.ts';
-import type { Data, Line, Project, Report } from '../vendor/aufmass/types.ts';
+import { crewReports, employeeShares, normalizeFinancialData } from '../../../aufmass/lib/business.ts';
+import { isTimeReport, reportDays, timePricingComplete } from '../../../aufmass/lib/time-reports.ts';
+import type { Data, Line, Project, Report } from '../../../aufmass/lib/types.ts';
 import type { NuRow, RevenueRow } from '../calc/month.ts';
 import { importNuAufmass, reportApproved } from './nu-aufmass.ts';
 import { dow } from './plan.ts';

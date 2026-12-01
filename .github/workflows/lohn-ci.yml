@@ -2,9 +2,9 @@ name: lohn-ci
 on:
   push:
     branches: [main]
-    paths: ['apps/lohn/**', '.github/workflows/lohn-ci.yml']
+    paths: ['apps/lohn/**', 'apps/aufmass/lib/**', '.github/workflows/lohn-ci.yml']
   pull_request:
-    paths: ['apps/lohn/**', '.github/workflows/lohn-ci.yml']
+    paths: ['apps/lohn/**', 'apps/aufmass/lib/**', '.github/workflows/lohn-ci.yml']
 jobs:
   test:
     runs-on: ubuntu-latest
