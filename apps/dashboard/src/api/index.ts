@@ -1,10 +1,10 @@
 // Read-only data API for outside tools such as a custom GPT. It binds only the dashboard database, never the
 // source tools, and returns figures without wages, personnel costs or worker names.
-import { guardQuery, safeEqual, sha256Hex } from './guard.ts';
+import { guardQuery, sha256Hex } from './guard.ts';
 import { monthReport } from '../worker/data.ts';
 import { readOnly, type Env, type Identity } from '../worker/auth.ts';
 
-type ApiEnv = { DB: D1Database; PLAN: D1Database; AUFMASS: D1Database; API_KEY_HASH?: string };
+type ApiEnv = { DB: D1Database; PLAN: D1Database; AUFMASS: D1Database };
 
 // Tables of the planning tool that may be read, with the column used for from/to filters.
 const PLAN_TABLES: Record<string, string | null> = { projects: null, resources: null, customers: null, contacts: null, assignments: 'day', punches: 'started', day_entries: 'day', vacation_requests: null };
@@ -51,9 +51,8 @@ export default {
     if (url.pathname === '/openapi.json') return json(spec(url.origin));
     const key = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
     if (!key) return json({ error: 'Nicht autorisiert.' }, 401);
-    // keys are created and revoked in the dashboard (api_key table); the optional secret stays as a fallback
-    const hash = await sha256Hex(key);
-    const known = (env.API_KEY_HASH && safeEqual(hash, env.API_KEY_HASH)) || !!(await env.DB.prepare('SELECT 1 AS n FROM api_key WHERE hash = ? AND revoked = 0').bind(hash).first());
+    // keys are created and revoked in the dashboard (api_key table)
+    const known = await env.DB.prepare('SELECT 1 AS n FROM api_key WHERE hash = ? AND revoked = 0').bind(await sha256Hex(key)).first();
     if (!known) return json({ error: 'Nicht autorisiert.' }, 401);
     const db = readOnly(env.DB);
     const full = { DB: db } as unknown as Env;

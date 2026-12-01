@@ -32,7 +32,6 @@ and `punches` tables locally. `DASO_DEV_IDENTITY` only works while `CF_ACCESS_AU
 | --- | --- |
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Cloudflare Access verification |
 | `DASO_OWNER_EMAIL` | Always has the `gf` role |
-| `API_KEY_HASH` | SHA-256 hex of the data API key (data API Worker only) |
 
 Rules (approval mode, daily target, employer surcharge, holidays) are edited in the app under Einstellungen.
 Holidays are Rheinland-Pfalz. The approval mode is `saved` (a finished report counts) or `customer`
@@ -54,7 +53,6 @@ Pushes to main deploy through Cloudflare Workers Builds. `wrangler.jsonc` applie
 pnpm exec wrangler d1 migrations apply DB --remote
 pnpm exec wrangler deploy
 pnpm exec wrangler deploy -c wrangler.api.jsonc
-printf %s "<key>" | sha256sum    # store the hash as the API_KEY_HASH secret of daso-data-api
 ```
 
 Protect the dashboard Worker with a Cloudflare Access application. The data API Worker uses its own Bearer key.

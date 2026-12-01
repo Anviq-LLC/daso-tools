@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guardQuery, safeEqual, sha256Hex } from '../src/api/guard.ts';
+import { guardQuery } from '../src/api/guard.ts';
 
 const tables = new Set(['fact_emp', 'fact_sub', 'wage', 'roles', 'settings', 'cost_entry']);
 const ok = (q: string) => guardQuery(q, tables);
@@ -30,8 +30,3 @@ test('real tables, schema and pragma are refused, even inside subqueries', () =>
   bad('with x as (select 1) select * from v_sub_day');
 });
 test('a query without a view is refused', () => bad('select 1'));
-test('key hash compare', async () => {
-  const h = await sha256Hex('secret');
-  assert.ok(safeEqual(h, await sha256Hex('secret')));
-  assert.ok(!safeEqual(h, await sha256Hex('other')));
-});
