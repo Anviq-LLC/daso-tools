@@ -29,3 +29,11 @@ test('the local identity reads, and cross-site writes are refused', async () => 
   const post = await worker.fetch(new Request('https://x/api/employees', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, body: '{}' }), env);
   assert.equal(post.status, 403);
 });
+
+test('pasted list: adds new people, skips known names and emails, reports bad lines', async () => {
+  const { listRows } = await import('../src/employees.js');
+  const r = listRows('Name;Funktion;E-Mail\nAnna Beck;Büro;anna@example.com\nmax mustermann;Monteur;\nBen Roth;;anna@example.com\n;Monteur;\nCem Aydin', [{ name: 'Max Mustermann', email: null }]);
+  assert.deepEqual(r.rows.map((e) => [e.name, e.role]), [['Anna Beck', 'Büro'], ['Cem Aydin', 'Monteur']]);
+  assert.equal(r.skipped, 2);
+  assert.equal(r.errors.length, 1);
+});

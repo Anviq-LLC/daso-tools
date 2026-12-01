@@ -13,3 +13,19 @@ export function importRows(planRows, existingIds) {
   const have = new Set(existingIds);
   return planRows.filter((r) => !have.has(r.id)).map((r) => ({ id: r.id, name: r.name, role: r.role || 'Monteur', archived_at: r.archived_at ?? null }));
 }
+
+// Pasted list, one person per line: Name; Funktion; E-Mail. Known names and emails are skipped.
+export function listRows(text, existing) {
+  const names = new Set(existing.map((e) => e.name.toLowerCase())), mails = new Set(existing.map((e) => (e.email || '').toLowerCase()).filter(Boolean));
+  const out = { rows: [], skipped: 0, errors: [] };
+  String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((line, i) => {
+    const [name = '', role = '', email = ''] = line.split(line.includes(';') ? ';' : line.includes('\t') ? '\t' : ',').map((c) => c.trim());
+    if (i === 0 && /^name$/i.test(name)) return;
+    let e;
+    try { e = cleanEmployee({ name, role, email }); } catch (err) { return out.errors.push(`Zeile ${i + 1}: ${err.message}`); }
+    if (names.has(e.name.toLowerCase()) || (e.email && mails.has(e.email))) { out.skipped++; return; }
+    names.add(e.name.toLowerCase()); if (e.email) mails.add(e.email);
+    out.rows.push(e);
+  });
+  return out;
+}

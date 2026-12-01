@@ -1,5 +1,5 @@
 import { accessEmail } from './auth.js';
-import { cleanEmployee, importRows } from './employees.js';
+import { cleanEmployee, importRows, listRows } from './employees.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -154,6 +154,12 @@ async function handle(env, who, request, path, url) {
       }
     } catch { return fail('Diese E-Mail-Adresse gehört schon zu einem Mitarbeiter.', 409); }
     return json(await view(env));
+  }
+  if (path === '/api/employees/bulk') {
+    const existing = (await env.DB.prepare('SELECT name, email FROM employees').all()).results;
+    const r = listRows(body.text, existing);
+    if (r.rows.length) await env.DB.batch(r.rows.map((e) => env.DB.prepare('INSERT INTO employees (id, name, role, email, updated_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), e.name, e.role, e.email, now)));
+    return json({ ...(await view(env)), added: r.rows.length, skipped: r.skipped, errors: r.errors });
   }
   if (path === '/api/employees/archive') {
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();

@@ -112,6 +112,7 @@ async function viewStaff() {
   const data = await api('employees');
   if (!data) return [];
   const f = { id: h('input', { type: 'hidden' }), name: h('input', { maxlength: 100, placeholder: 'Vor- und Nachname', required: true }), role: h('input', { maxlength: 60, placeholder: 'z. B. Monteur oder Büro', list: 'roles' }), email: h('input', { type: 'email', placeholder: 'Login-E-Mail (nur für Büro)' }) };
+  const bulk = h('textarea', { rows: 6, style: 'width:100%', placeholder: 'Max Mustermann; Monteur; max@example.com' });
   const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Mitarbeiter hinzufügen');
   const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Mitarbeiter hinzufügen'; };
   const rows = data.employees.map((e) => h('tr', {},
@@ -129,6 +130,9 @@ async function viewStaff() {
       h('div', { class: 'formgrid', style: 'padding:18px 21px;align-items:end' }, f.id, field('Name', f.name), field('Funktion', f.role), field('E-Mail', f.email),
         h('div', { class: 'actions' }, btn('Speichern', async () => { if (await api('employees', { id: f.id.value, name: f.name.value, role: f.role.value, email: f.email.value })) { render(); } }, true), btn('Abbrechen', reset))),
       h('datalist', { id: 'roles' }, ['Monteur', 'Obermonteur', 'Büro'].map((r) => h('option', {}, r)))),
+    card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
+      h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Eine Zeile pro Person: Name; Funktion; E-Mail. Bekannte Namen und E-Mail-Adressen werden übersprungen.'), bulk,
+        h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true)))),
     card(null, table(['Name', 'Funktion', 'E-Mail', 'Status', ''], rows, 'Noch keine Mitarbeiter. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
   ];
 }
