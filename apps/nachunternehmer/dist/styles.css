@@ -22,4 +22,4 @@
 .topnavbuttons{margin-left:0}
 .topnavbuttons + *{margin-left:auto}
 /* Same page heading as the other DaSo apps */
-h1{font-size:26px;font-weight:650;letter-spacing:-.4px}
+@media(min-width:701px){h1{font-size:26px;font-weight:650;letter-spacing:-.4px}}

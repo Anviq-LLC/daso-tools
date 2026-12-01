@@ -92,6 +92,6 @@
 .archive-row p{margin:3px 0;color:#435069;overflow-wrap:anywhere}
 .archive-row small{color:#8591a5}
 /* Same page heading, label and tab row as the other DaSo apps */
-h1{font-size:26px;font-weight:650;letter-spacing:-.4px}
-.eyebrow{font-size:10px;letter-spacing:1.8px;color:#492ade;margin-bottom:9px}
+@media(min-width:701px){h1{font-size:26px;font-weight:650;letter-spacing:-.4px}.eyebrow{font-size:10px;letter-spacing:1.8px;margin-bottom:9px}}
+.eyebrow{color:#492ade}
 .people-tabs [data-slot=tabs-trigger]{white-space:nowrap}

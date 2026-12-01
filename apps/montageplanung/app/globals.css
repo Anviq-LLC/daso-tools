@@ -178,6 +178,4 @@ html,body{overflow-x:hidden;max-width:100vw}body{margin:0;font-family:"IBM Plex 
 .eyebrow{font-size:10px;letter-spacing:1.8px;color:#492ade;margin-bottom:9px}
 .page-title h1{font-size:24px;letter-spacing:-.4px}
 /* Same heading size and left-aligned tab row as the other DaSo apps */
-.page-title h1{font-size:26px;font-weight:650;letter-spacing:-.4px}
-.topbar{justify-content:flex-start;gap:35px}
-.topbar>.main-nav{margin-right:auto}
+@media(min-width:701px){.page-title h1{font-size:26px;font-weight:650;letter-spacing:-.4px}.topbar{justify-content:flex-start;gap:35px}.topbar>.main-nav{margin-right:auto}}
