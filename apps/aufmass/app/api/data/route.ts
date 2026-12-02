@@ -177,22 +177,27 @@ async function syncPlanProjects(){
    teams=teams.filter(t=>!(contractorNames.has(t.company.trim().toLowerCase())&&!assignedNames.has(t.company.trim().toLowerCase())&&teamMembers(t).every(m=>m.hourlyRate===null)&&!teamMembers(t).some(m=>m.name)&&!used.has(t.code)));
   }
   const codes=new Set(teams.map(t=>t.code)),added:ProjectTeam[]=[];
+  const doneFirms=new Set<string>();
   for(const a of mine){
    const name=a.name.trim(),workers:TeamMember[]=[name,...(a.max>=2?[name+' 2']:[])].map(n=>({name:n,role:'fitter',hourlyRate:null})),t=teams.find(x=>x.planId===a.contractorId)||teams.find(x=>!x.planId&&x.company.trim().toLowerCase()===name.toLowerCase());
    const nts=nuDir?nuTeams(nuDir,name,p.planId!):null;
    if(nts?.teams.length){
-    // One team per Nachunternehmer team, labelled with its name plus the firm's short tag; a clash with another firm's tag adds the next letter.
-    const firm=[...teams,...added].filter(x=>x.planId===a.contractorId),letters=name.replace(/[^\p{L}]/gu,'').toUpperCase()||'X',legacy=(c:string)=>/^T\d+/.test(c)?c.replace(/^T\d+/,''):'',others=new Set([...teams,...added].filter(x=>x.planId!==a.contractorId).map(x=>x.tag??legacy(x.code)).filter(Boolean));
-    let tag=firm.map(x=>x.tag).find(Boolean)||'';if(!tag){let len=1;while(len<letters.length&&others.has(letters.slice(0,len)))len++;tag=letters.slice(0,len);}
+    // One set of teams per Nachunternehmer firm, however many Einteilung entries or spellings point to it.
+    if(doneFirms.has(nts.companyId)){for(const list of [teams,added])for(let i=list.length-1;i>=0;i--)if(list[i].planId===a.contractorId&&list[i].nuId!==nts.companyId)list.splice(i,1);continue;}
+    doneFirms.add(nts.companyId);
+    const sameFirm=new Set(mine.filter(x=>nuDir&&nuTeams(nuDir,x.name.trim(),p.planId!)?.companyId===nts.companyId).map(x=>x.contractorId)),norm=(v:string)=>v.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+    const firm=()=>[...teams,...added].filter(x=>x.planId&&sameFirm.has(x.planId)),letters=name.replace(/[^\p{L}]/gu,'').toUpperCase()||'X',legacy=(c:string)=>/^T\d+/.test(c)?c.replace(/^T\d+/,''):'',others=new Set([...teams,...added].filter(x=>!(x.planId&&sameFirm.has(x.planId))).map(x=>x.tag??legacy(x.code)).filter(Boolean));
+    let tag=firm().map(x=>x.tag).find(Boolean)||'';if(!tag){let len=1;while(len<letters.length&&others.has(letters.slice(0,len)))len++;tag=letters.slice(0,len);}
+    const old=firm().filter(x=>!x.nuTeamId);
     for(const g of nts.teams){
-     const nu={companyId:nts.companyId,members:g.members};let hit=[...teams,...added].find(x=>x.nuTeamId===g.id&&x.planId===a.contractorId);
-     // A team made before per-team sync keeps its code, so saved reports still match.
-     if(!hit&&nts.teams.indexOf(g)===0)hit=firm.find(x=>!x.nuTeamId);
+     const nu={companyId:nts.companyId,members:g.members};let hit=firm().find(x=>x.nuTeamId===g.id);
+     // A team made before per-team sync is matched by its people and keeps its code, so saved reports still match.
+     if(!hit){const names=new Set(g.members.map(m=>norm(m.name)));hit=old.find(x=>teamMembers(x).some(m=>names.has(norm(m.name))));if(hit)old.splice(old.indexOf(hit),1);}
      if(hit){hit.planId=a.contractorId;hit.company=name;hit.nuTeamId=g.id;hit.tag=hit.tag||tag;Object.assign(hit,applyNuTeam(hit,nu,teamMembers(hit)));continue;}
      let code=g.name+' '+tag,n=2;while(codes.has(code))code=g.name+' '+tag+' '+n++;codes.add(code);added.push(applyNuTeam({code,company:name,planId:a.contractorId,nuTeamId:g.id,tag,members:[] as TeamMember[]},nu,[]));
     }
-    // Teams that no longer exist in Nachunternehmer disappear here; saved reports keep their own copy.
-    const live=new Set(nts.teams.map(g=>g.id));for(const list of [teams,added])for(let i=list.length-1;i>=0;i--)if(list[i].planId===a.contractorId&&list[i].nuTeamId&&!live.has(list[i].nuTeamId!))list.splice(i,1);
+    // Old teams that match nothing in Nachunternehmer, and teams NU has dropped, disappear; saved reports keep their own copy.
+    const live=new Set(nts.teams.map(g=>g.id));for(const list of [teams,added])for(let i=list.length-1;i>=0;i--){const x=list[i];if(x.planId&&sameFirm.has(x.planId)&&(x.nuTeamId?!live.has(x.nuTeamId):old.includes(x)))list.splice(i,1);}
     continue;
    }
    const nt=nuDir?nuTeam(nuDir,name,p.planId!):null;
