@@ -37,7 +37,7 @@ export async function checkTimeReports({call,state,upload,mf,headers,business,pd
 
  const nativeFetch=globalThis.fetch;const dailyPDF=await pdf.makePacket(project,[weekly],[]);await writeFile('/tmp/aufmass-tests/time-week.pdf',dailyPDF);const doc=await PDFDocument.load(dailyPDF);assert(doc.getPages().every(page=>page.getWidth()>page.getHeight()));assert.equal(doc.getForm().getFields().filter(f=>/^(Pruefvermerk_|Datum_|Name_)/.test(f.getName())).length,0);
  const attachment=await upload('Arbeitszeichnung.pdf',dailyPDF,'attachment',weeklyId);assert(attachment.id,'attachments can be added to a finished report');assert.equal((await mf.dispatchFetch('http://test/api/files?id='+attachment.id,{method:'DELETE',headers})).status,200);
- await call('saveProjectTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Marek Müller',role:'foreman',hourlyRate:3500},{name:'Max Meier',role:'fitter',hourlyRate:3500}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
+ await call('seedTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Marek Müller',role:'foreman',hourlyRate:3500},{name:'Max Meier',role:'fitter',hourlyRate:3500}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
  const subBase={...base,kind:'timesheet',employeeMembers:[],team:'T1',teamWork:{code:'T1',company:'Fake company',hourlyRate:1,workers:[{name:'Fake1',hours:0},{name:'Fake2',hours:0}]},timeSheet:{mode:'day',anchorDate:'2026-11-02',factor:0,entries:[]}};
  const subWorkers=time.timeWorkers({...subBase,teamWork:{...subBase.teamWork,workers:[{name:'Marek Müller'},{name:'Max Meier'}]}});assert.deepEqual(subWorkers.map(w=>w.code),['MM','MMA']);
  subBase.timeSheet.entries=subWorkers.map((worker,i)=>({...e1,id:'new-sub-'+i,date:'2026-11-02',workerId:worker.id,role:i?'fitter':'foreman',start:'08:00',end:'16:30',pauseMinutes:30,travelQuantity:1,overnightQuantity:0,task:'Bauteile montiert und geprüft'}));
@@ -67,7 +67,7 @@ data=await state();
  const combinedHTML=ui.renderTime(project,combined);assert.equal((combinedHTML.match(/Angaben sprechen für /g)||[]).length,1);assert(combinedHTML.includes(time.allowanceLabel));assert(!combinedHTML.includes('Übernachtung · Anzahl'));assert(!combinedHTML.includes('Anfahrt · Anzahl'));await call('finalizeReport',{id:combinedId,updatedAt:combined.updatedAt});
  console.log('PASS: one combined allowance per employee/role, count 0/1, authoritative rates and no double charge, preserved legacy values, German voice commands, ambiguous-input handling and per-person targeting across autosaves.');
  // Per-member contractor rate and role.
- await call('saveProjectTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Marek Müller',role:'foreman',hourlyRate:4500},{name:'Max Meier',role:'fitter',hourlyRate:3000}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
+ await call('seedTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Marek Müller',role:'foreman',hourlyRate:4500},{name:'Max Meier',role:'fitter',hourlyRate:3000}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
  const mixed={...subBase,timeSheet:{...subBase.timeSheet,entries:[]},teamWork:{code:'T1',company:'x',workers:[{name:'x',hours:0},{name:'y',hours:0}]}};
  const mixedWorkers=time.timeWorkers({...mixed,teamWork:project.teams[0].members?{...mixed.teamWork,workers:project.teams[0].members.map(m=>({...m,hours:0}))}:mixed.teamWork});
  assert.deepEqual(mixedWorkers.map(w=>[w.contractorRate,w.role]),[[4500,'foreman'],[3000,'fitter']]);
@@ -76,10 +76,10 @@ data=await state();
  const mixedId=(await call('saveReport',{report:mixed})).id;data=await state();const mixedSaved=data.reports.find(r=>r.id===mixedId);
  assert.deepEqual(mixedSaved.teamWork.workers.map(w=>[w.role,w.hourlyRate]),[['foreman',4500],['fitter',3000]]);assert.deepEqual(mixedSaved.timeSheet.entries.map(e=>e.rates.costHourly),[4500,3000]);
  assert.equal(business.teamResult([mixedSaved]).cost-business.teamResult([sub]).cost,4000,'each member is costed at their own rate');
- await call('saveProjectTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Ohne Satz',role:'fitter',hourlyRate:null},{name:'Mit Satz',role:'fitter',hourlyRate:3000}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
+ await call('seedTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Subunternehmen intern',members:[{name:'Ohne Satz',role:'fitter',hourlyRate:null},{name:'Mit Satz',role:'fitter',hourlyRate:3000}]}]});data=await state();project=data.projects.find(p=>p.id===projectId);
  await call('saveReport',{report:{...mixed,id:'',timeSheet:{...mixed.timeSheet,anchorDate:'2026-11-09',entries:[]}}},400);
  // Old two-slot team shape is read as two Monteur members at the team rate.
- await call('saveProjectTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Altbestand',employees:['Alt Eins','Alt Zwei'],hourlyRate:3300}]});data=await state();project=data.projects.find(p=>p.id===projectId);
+ await call('seedTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Altbestand',employees:['Alt Eins','Alt Zwei'],hourlyRate:3300}]});data=await state();project=data.projects.find(p=>p.id===projectId);
  assert.deepEqual(project.teams[0].members,[{name:'Alt Eins',role:'fitter',hourlyRate:3300},{name:'Alt Zwei',role:'fitter',hourlyRate:3300}]);
  const result=await mf.dispatchFetch('http://test/api/data?project='+previous.reports[0].projectId,{headers});assert.equal(JSON.stringify((await result.json()).reports),originalReports,'prior project report drafts and snapshots remain intact');
  console.log('PASS: Mehraufwand/Stundenzettel, day/week and month boundary, secure rate snapshots, time/pause/allowance totals, daily revenue, contractor forms and attachments; existing drafts preserved.');
