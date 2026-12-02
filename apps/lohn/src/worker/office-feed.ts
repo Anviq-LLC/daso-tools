@@ -6,9 +6,11 @@ const ABSENCE = ['vacation', 'unpaid', 'sick', 'homeoffice'];
 // Office staff stamp and record absences in the Mitarbeiter tool. They reach payroll in the same row shapes the
 // Montageplanung uses. A missing binding or missing tables means no office data, never an error.
 export async function officeRows(
-  ma: D1Database | undefined, people: { id: string; role: string }[], days: { from: string; to: string }, punchRange?: { from: string; to: string },
+  ma: D1Database | undefined, people: { id: string; role: string; maId?: string }[], days: { from: string; to: string }, punchRange?: { from: string; to: string },
 ): Promise<{ assignments: Assignment[]; punches: Punch[] }> {
-  const ids = new Set(people.filter((p) => isOfficeRole(p.role)).map((p) => p.id));
+  // maId: the Mitarbeiter id when the payroll person carries another id (matched by name); rows come out under the payroll id.
+  const toPayroll = new Map(people.filter((p) => isOfficeRole(p.role)).map((p) => [p.maId ?? p.id, p.id]));
+  const ids = new Set(toPayroll.keys());
   const none = { assignments: [], punches: [] };
   if (!ma || !ids.size) return none;
   try {
@@ -20,8 +22,8 @@ export async function officeRows(
         : Promise.resolve({ results: [] as { employee_id: string; started: string; ended: string; pause: number | null }[] }),
     ]);
     return {
-      assignments: absences.results.filter((a) => ids.has(a.employee_id) && ABSENCE.includes(a.type)).map((a) => ({ resource_id: a.employee_id, project_id: null, day: a.day, assignment_type: a.type })),
-      punches: punches.results.filter((p) => ids.has(p.employee_id)).map((p) => ({ resource_id: p.employee_id, project_id: null, started: p.started, ended: p.ended, pause: p.pause })),
+      assignments: absences.results.filter((a) => ids.has(a.employee_id) && ABSENCE.includes(a.type)).map((a) => ({ resource_id: toPayroll.get(a.employee_id)!, project_id: null, day: a.day, assignment_type: a.type })),
+      punches: punches.results.filter((p) => ids.has(p.employee_id)).map((p) => ({ resource_id: toPayroll.get(p.employee_id)!, project_id: null, started: p.started, ended: p.ended, pause: p.pause })),
     };
   } catch {
     return none;
