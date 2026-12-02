@@ -1,5 +1,5 @@
 import { accessEmail } from './auth.js';
-import { cleanEmployee, importRows, listRows } from './employees.js';
+import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -166,10 +166,39 @@ async function handle(env, who, request, path, url) {
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
     return json(await view(env));
   }
+  if (path === '/api/employees/delete') {
+    const id = String(body.id || '');
+    const emp = await env.DB.prepare('SELECT id, name, archived_at FROM employees WHERE id = ?').bind(id).first();
+    const one = async (db, sql) => (await db.prepare(sql).bind(id).first())?.n ?? 0;
+    let counts;
+    try {
+      counts = {
+        punches: await one(env.DB, 'SELECT COUNT(*) AS n FROM punches WHERE employee_id = ?'),
+        absences: await one(env.DB, 'SELECT COUNT(*) AS n FROM absences WHERE employee_id = ?'),
+        vacations: await one(env.DB, 'SELECT COUNT(*) AS n FROM vacation_requests WHERE employee_id = ?'),
+      };
+      if (env.PLAN) Object.assign(counts, {
+        planAssignments: await one(env.PLAN, 'SELECT COUNT(*) AS n FROM assignments WHERE resource_id = ?'),
+        planPunches: await one(env.PLAN, 'SELECT COUNT(*) AS n FROM punches WHERE resource_id = ?'),
+        planEntries: await one(env.PLAN, 'SELECT COUNT(*) AS n FROM day_entries WHERE resource_id = ?'),
+        planVacations: await one(env.PLAN, 'SELECT COUNT(*) AS n FROM vacation_requests WHERE resource_id = ?'),
+        planUsers: await one(env.PLAN, 'SELECT COUNT(*) AS n FROM users WHERE resource_id = ?'),
+      });
+    } catch { return fail('Löschen nicht möglich: Verknüpfungen konnten nicht geprüft werden.', 503); }
+    const blockers = deleteBlockers(emp, counts);
+    if (blockers.length) return fail(blockers[0], emp ? 409 : 404);
+    // The tombstone keeps "Aus der Einteilung übernehmen" from bringing the person back.
+    await env.DB.batch([
+      env.DB.prepare('INSERT OR REPLACE INTO deleted_employees (id, name, deleted_at, deleted_by) VALUES (?, ?, ?, ?)').bind(emp.id, emp.name, now, who.email),
+      env.DB.prepare('DELETE FROM employees WHERE id = ? AND archived_at IS NOT NULL').bind(emp.id),
+    ]);
+    return json(await view(env));
+  }
   if (path === '/api/import') {
     const plan = (await env.PLAN.prepare("SELECT id, name, role, archived_at FROM resources WHERE kind = 'employee'").all()).results;
     const have = (await env.DB.prepare('SELECT id FROM employees').all()).results.map((r) => r.id);
-    const rows = importRows(plan, have);
+    const gone = (await env.DB.prepare('SELECT id FROM deleted_employees').all().catch(() => ({ results: [] }))).results.map((r) => r.id);
+    const rows = importRows(plan, have, gone);
     if (rows.length) await env.DB.batch(rows.map((r) => env.DB.prepare('INSERT INTO employees (id, name, role, archived_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(r.id, r.name, r.role, r.archived_at, now)));
     return json({ ...(await view(env)), imported: rows.length });
   }

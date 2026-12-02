@@ -6,6 +6,7 @@ import { toCsv } from './export.ts';
 import { KEYS, MONTHLY_PAYROLL_HOURS, MONTHLY_REVENUE_BONUS, OTHER_PAYMENT_LABEL, PAYROLL_ABSENCE_NOTES } from '../calc/payroll.ts';
 import { databaseSources, type PayrollSources } from './sources.ts';
 import { loadSubBonus, subBonusWeeks, subTermsFor } from './sub-bonus.ts';
+import { maStaff } from './staff.ts';
 import { activePayrollEmployee, annualAllowances, manualPayrollEmployees, payrollInputChange } from './payroll.ts';
 
 const SECURITY = {
@@ -166,7 +167,8 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     if (method === 'GET') {
       const selected = url.searchParams.get('month') ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' }).format().slice(0, 7);
       const period = month(selected);
-      const [planned, local] = await Promise.all([sources.employees(), manualPayrollEmployees(env)]);
+      const [plannedOnly, local] = await Promise.all([sources.employees(), manualPayrollEmployees(env)]);
+      const planned = [...plannedOnly, ...(await maStaff(env, plannedOnly, local)).extras];
       const includeRemoved = url.searchParams.get('includeRemoved') === 'true';
       const localById = new Map(local.map(person => [person.id, person]));
       const emp = [...planned, ...local.filter(person =>
@@ -362,7 +364,8 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     const manualHours = hourly && b.monthlyHoursHundredths != null ? monthlyHours(b.monthlyHoursHundredths, pay) : null;
     const hoursPatch = hourly && b.monthlyHoursHundredths !== undefined ? { [MONTHLY_PAYROLL_HOURS]: manualHours } : null;
     await assertOpen(env, period);
-    const [planned, local] = await Promise.all([sources.employees(), manualPayrollEmployees(env)]);
+    const [plannedOnly, local] = await Promise.all([sources.employees(), manualPayrollEmployees(env)]);
+    const planned = [...plannedOnly, ...(await maStaff(env, plannedOnly, local)).extras];
     if (b.resourceId) {
       const resourceId = text(b.resourceId, 80);
       const person = planned.find(employee => employee.id === resourceId) ?? local.find(employee => employee.id === resourceId && activePayrollEmployee(employee, period));
