@@ -35,12 +35,26 @@ const MA = () => d1(`
   INSERT INTO employees VALUES ('r2','Max Monteur','Monteur','monti@dasoluft.com',NULL),
     ('e5','Berta Büro','Büro','berta@dasoluft.com',NULL),
     ('e6','Gerd Geschäftsführer','Geschäftsführer','gf@dasoluft.com',NULL),
-    ('e7','Alt Archiv','Büro','alt@dasoluft.com','2026-01-01');
+    ('e7','Alt Archiv','Büro','alt@dasoluft.com','2026-01-01'),
+    ('e8','Ohne Mail','Helfer',NULL,NULL),('e9','Leer Mail','Helfer','  ',NULL);
   INSERT INTO punches VALUES ('x','e5','2026-12-02T06:30:00Z',NULL);
   INSERT INTO absences VALUES ('r2','2026-12-10','sick',''),('r2','2026-12-11','other','Seminar');
   INSERT INTO vacation_requests VALUES ('v1','r2','2026-12-22','2026-12-24','pending'),('v2','r2','2026-01-05','2026-01-06','approved'),('v3','e5','2026-12-28','2026-12-30','pending');
 `);
-const env = (extra = {}) => ({ PLAN: PLAN(), MA_DB: MA(), ...extra });
+const NU = () => d1(`
+  CREATE TABLE nu_firms(id TEXT, name TEXT, archived INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE nu_teams(id TEXT, company_id TEXT, name TEXT);
+  INSERT INTO nu_firms VALUES ('f1','A',0),('f2','B',0),('f3','Alt',1);
+  INSERT INTO nu_teams VALUES ('t1','f1','x'),('t2','f1','y'),('t3','f2','z'),('t4','f3','alt');
+`);
+const AUF = () => d1(`
+  CREATE TABLE records (id TEXT, kind TEXT, project_id TEXT, data TEXT, updated_at TEXT);
+  INSERT INTO records VALUES ('r1','report','p','{"state":"draft","createdAt":"2026-12-02T05:00:00Z"}',''),
+    ('r2','report','p','{"state":"ready","createdAt":"2026-12-02T06:00:00Z"}',''),
+    ('r3','report','p','{"state":"draft","createdAt":"2026-11-30T06:00:00Z"}',''),
+    ('r4','project','p','{"state":"draft"}','');
+`);
+const env = (extra = {}) => ({ PLAN: PLAN(), MA_DB: MA(), NU_DB: NU(), AUFMASS_DB: AUF(), ...extra });
 const NOW = new Date('2026-12-02T08:00:00Z');
 const page = async (e, email) => { const r = await render(e, email, NOW); return { status: r.status, html: await r.text() }; };
 
@@ -63,7 +77,10 @@ test('tiles per role, with workers.dev links and overrides', () => {
   assert.deepEqual(keys('obermonteur'), ['einteilung', 'aufmass', 'nachunternehmer']);
   assert.ok(!keys('monteur').includes('lohn') && !keys('obermonteur').includes('lohn') && !keys('buero').includes('dashboard'));
   assert.ok(keys('gf').includes('dashboard') && keys('gf').includes('lohn'));
-  assert.deepEqual(keys('planer'), ['dashboard']);
+  assert.deepEqual(keys('planer'), ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'dashboard', 'datenqualitaet']);
+  for (const r of ['monteur', 'obermonteur', 'buero', 'gf']) assert.ok(!keys(r).includes('datenqualitaet'), r);
+  assert.equal(toolUrls({}).datenqualitaet, 'https://daso-datenqualitaet.dasoluft.workers.dev');
+  assert.equal(toolUrls({ PORTAL_URLS: '{"datenqualitaet":"https://dq.example.com"}' }).datenqualitaet, 'https://dq.example.com');
   assert.equal(toolUrls({}).dashboard, 'https://daso-admin-dashboard.dasoluft.workers.dev');
   assert.equal(toolUrls({}).aufmass, 'https://daso-aufmasstool.dasoluft.workers.dev');
   const o = toolUrls({ PORTAL_URLS: '{"lohn":"https://lohn.dasoluft.com/","aufmass":"javascript:x","nope":"https://x"}' });
@@ -97,6 +114,8 @@ test('Büro sees punch status, pending requests and Lohn, archived staff has no 
   assert.match(html, /Eingestempelt seit/);
   assert.match(html, /Offene Urlaubsanträge<\/b><span class="pill ">2</);
   assert.match(html, /daso-lohntool/);
+  assert.match(html, /ohne E-Mail-Adresse<\/b><span class="pill ">2</);
+  assert.match(html, /class="cardlink" href="https:\/\/daso-mitarbeiter/);
   assert.equal((await page(env(), 'alt@dasoluft.com')).status, 403);
 });
 
@@ -106,13 +125,41 @@ test('Geschäftsführung gets Dashboard and Lohn but no personal Einteilung bloc
   assert.match(html, /daso-admin-dashboard/);
   assert.match(html, /daso-lohntool/);
   assert.doesNotMatch(html, /Meine Einteilung/);
+  assert.match(html, /Offene Urlaubsanträge/);
+  assert.match(html, /ohne E-Mail-Adresse<\/b>/);
 });
 
-test('Planer only gets the pointer to the dashboard', async () => {
+test('Planer sees all tiles and read-only summary cards', async () => {
   const { html } = await page(env(), 'plan@dasoluft.com');
   assert.match(html, /Hallo Paula/);
-  assert.match(html, /daso-admin-dashboard\.dasoluft\.workers\.dev/);
-  assert.doesNotMatch(html, /daso-aufmasstool|Meine Einteilung/);
+  for (const h of ['daso-montageplanung', 'daso-aufmasstool', 'daso-nachunternehmer', 'daso-mitarbeiter', 'daso-lohntool', 'daso-admin-dashboard', 'daso-datenqualitaet']) assert.match(html, new RegExp(h + '\\.dasoluft\\.workers\\.dev'), h);
+  assert.match(html, /Schule Nord<\/span><span class="pill">heute 2<\/span> <span class="pill">Woche 3</, 'Mo 30.11. - So 06.12.: a1, a2 of r2 plus a5 of r3; a3 is vacation');
+  assert.match(html, /<em>2<\/em> offene Urlaubsanträge/);
+  assert.match(html, /<em>2<\/em> ohne E-Mail-Adresse/);
+  assert.match(html, /<em>2<\/em> aktive Firmen/);
+  assert.match(html, /<em>3<\/em> Teams/);
+  assert.match(html, /<em>2<\/em> Berichte im Entwurf/);
+  assert.match(html, /<em>2<\/em> heute erstellt/);
+  assert.doesNotMatch(html, /iframe|Meine Einteilung/);
+});
+
+test('Datenqualität tile and summary cards stay Planer only', async () => {
+  for (const m of ['monti@dasoluft.com', 'ober@dasoluft.com', 'berta@dasoluft.com', 'gf@dasoluft.com']) {
+    const { html } = await page(env(), m);
+    assert.doesNotMatch(html, /datenqualitaet|Einsätze nach Projekt|aktive Firmen/, m);
+  }
+});
+
+test('a failing query leaves only its Planer card empty', async () => {
+  const broken = { prepare: () => ({ bind() { return this; }, first: async () => { throw new Error('x'); }, all: async () => { throw new Error('x'); } }) };
+  const { status, html } = await page(env({ NU_DB: broken, AUFMASS_DB: broken }), 'plan@dasoluft.com');
+  assert.equal(status, 200);
+  assert.equal((html.match(/Keine Daten verfügbar/g) || []).length, 2);
+  assert.match(html, /Schule Nord/);
+  assert.match(html, /<em>2<\/em> ohne E-Mail-Adresse/);
+  const none = await page({ PLAN: env().PLAN, MA_DB: env().MA_DB }, 'plan@dasoluft.com');
+  assert.equal(none.status, 200);
+  assert.equal((none.html.match(/Keine Daten verfügbar/g) || []).length, 2, 'unbound DBs leave their cards empty');
 });
 
 test('unknown email gets a friendly Kein Zugriff page', async () => {
