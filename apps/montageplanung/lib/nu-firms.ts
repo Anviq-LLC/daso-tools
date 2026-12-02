@@ -9,6 +9,11 @@ export function nuFirmName(firms: NuFirm[], name: string): string | null {
   return firms.find((f) => [f.name, ...f.aliases].some((n) => key(n) === k))?.name ?? null
 }
 
+// Active contractors whose name matches no active nachunternehmer firm (by name or alias). Display only, nothing is changed.
+export function unmatchedContractors(contractors: { id: string; name: string }[], firms: NuFirm[]): string[] {
+  return contractors.filter((c) => !nuFirmName(firms, c.name)).map((c) => c.id)
+}
+
 // Contractors still carrying an old spelling of a firm get the nachunternehmer spelling, unless that name is already taken.
 export function contractorRenames(contractors: { id: string; name: string }[], firms: NuFirm[]): { id: string; name: string }[] {
   const taken = new Set(contractors.map((c) => key(c.name)))
