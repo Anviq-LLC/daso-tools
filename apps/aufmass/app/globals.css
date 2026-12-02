@@ -95,3 +95,5 @@
 @media(min-width:701px){h1{font-size:26px;font-weight:650;letter-spacing:-.4px}.eyebrow{font-size:10px;letter-spacing:1.8px;margin-bottom:9px}}
 .eyebrow{color:#492ade}
 .people-tabs [data-slot=tabs-trigger]{white-space:nowrap}
+
+.crew-button b:only-child{border-right:0;padding-right:0}.crew-names{display:block;flex-basis:100%;color:#7b8799;font-size:12px;font-weight:400}
