@@ -46,7 +46,10 @@ for (const f of (await readdir(root + 'migrations')).sort()) {
   for (const s of (await readFile(root + 'migrations/' + f, 'utf8')).split(';')) if (s.trim()) await db.prepare(s.trim()).run();
 }
 // The columns of the Einteilung users table that matter here.
-await plan.prepare('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL DEFAULT "", access_role TEXT NOT NULL DEFAULT "monteur", resource_id TEXT)').run();
+// Like the real schema: users.resource_id is a foreign key to resources, and office staff have no resource row.
+await plan.prepare('CREATE TABLE resources (id TEXT PRIMARY KEY)').run();
+await plan.prepare('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL DEFAULT "", access_role TEXT NOT NULL DEFAULT "monteur", resource_id TEXT REFERENCES resources(id))').run();
+for (const id of ['p1', 'p2', 'm1', 'm2']) await plan.prepare('INSERT INTO resources (id) VALUES (?)').bind(id).run();
 await plan.prepare('CREATE UNIQUE INDEX user_email ON users (email)').run();
 await plan.prepare('CREATE UNIQUE INDEX user_resource ON users (resource_id)').run();
 
@@ -58,6 +61,7 @@ await emp('m1', 'Max Monteur', 'Monteur', 'max@example.test');
 await emp('m2', 'Mia Neu', 'Obermonteur', 'mia@example.test');
 await emp('m3', 'Ohne Mail', 'Monteur', null);
 await emp('m4', 'Alt Archiv', 'Monteur', 'alt@example.test', '2026-01-01');
+await emp('o1', 'Berta Büro', 'Büro', 'berta@example.test');
 await login('u-p1', 'paula@example.test', 'planer', 'p1');
 await login('u-p2', 'peter@example.test', 'planer', 'p2');
 await login('u-m1', 'max@example.test', 'monteur', 'm1');
@@ -100,6 +104,14 @@ test('role change: validated, written to the Einteilung and audited', async () =
   assert.equal((await audit()).length, 1);
 });
 
+test('office staff without a planning resource still get a login, just not linked', async () => {
+  assert.equal((await call('boss@example.test', '/api/employees/access', { id: 'o1', accessRole: 'monteur' })).status, 200);
+  const row = await plan.prepare('SELECT * FROM users WHERE email = ?').bind('berta@example.test').first();
+  assert.deepEqual([row.access_role, row.resource_id], ['monteur', null]);
+  assert.equal((await call('boss@example.test', '/api/employees/access', { id: 'o1', accessRole: 'obermonteur' })).status, 200);
+  assert.equal(await roleOf('berta@example.test'), 'obermonteur');
+});
+
 test('an employee with an email but no login gets a users row linked to the employee id', async () => {
   assert.equal(await roleOf('mia@example.test'), null);
   assert.equal((await call('boss@example.test', '/api/employees/access', { id: 'm2', accessRole: 'obermonteur' })).status, 200);
@@ -113,6 +125,7 @@ test('no email, archived people and foreign logins are refused', async () => {
   assert.equal((await call('boss@example.test', '/api/employees/access', { id: 'm4', accessRole: 'monteur' })).status, 409);
   // m3 gets an email that a login of somebody else already uses (case-insensitive match).
   await db.prepare("UPDATE employees SET email = 'Dup@example.test' WHERE id = 'm3'").run();
+  await plan.prepare("INSERT INTO resources (id) VALUES ('someone-else')").run();
   await login('u-dup', 'dup@example.test', 'monteur', 'someone-else');
   assert.equal((await call('boss@example.test', '/api/employees/access', { id: 'm3', accessRole: 'obermonteur' })).status, 409);
 });
