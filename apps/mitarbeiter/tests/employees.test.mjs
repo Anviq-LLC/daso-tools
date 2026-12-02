@@ -30,10 +30,18 @@ test('the local identity reads, and cross-site writes are refused', async () => 
   assert.equal(post.status, 403);
 });
 
-test('pasted list: adds new people, skips known names and emails, reports bad lines', async () => {
+test('pasted list: adds new people with a company email, skips known ones, reports bad lines', async () => {
   const { listRows } = await import('../src/employees.js');
-  const r = listRows('Name;Funktion;E-Mail\nAnna Beck;Büro;anna@example.com\nmax mustermann;Monteur;\nBen Roth;;anna@example.com\n;Monteur;\nCem Aydin', [{ name: 'Max Mustermann', email: null }]);
-  assert.deepEqual(r.rows.map((e) => [e.name, e.role]), [['Anna Beck', 'Büro'], ['Cem Aydin', 'Monteur']]);
+  const r = listRows('Name;Funktion;E-Mail\nAnna Beck;Büro;anna@dasoluft.com\nmax mustermann;Monteur;max@dasoluft.com\nBen Roth;;anna@dasoluft.com\n;Monteur;\nCem Aydin;;cem@gmail.com\nDora Ohne', [{ name: 'Max Mustermann', email: null }]);
+  assert.deepEqual(r.rows.map((e) => [e.name, e.role]), [['Anna Beck', 'Büro']]);
   assert.equal(r.skipped, 2);
-  assert.equal(r.errors.length, 1);
+  assert.equal(r.errors.length, 3, 'empty name, foreign domain and missing email are refused');
+});
+
+test('new employees need a dasoluft.com email, existing ones may still be edited without', async () => {
+  assert.throws(() => cleanEmployee({ name: 'Neu Person' }, { creating: true }), /Firmen-E-Mail/);
+  assert.throws(() => cleanEmployee({ name: 'Neu Person', email: 'neu@gmail.com' }, { creating: true }), /Firmen-E-Mail/);
+  assert.equal(cleanEmployee({ name: 'Neu Person', email: ' Neu@DasoLuft.com ' }, { creating: true }).email, 'neu@dasoluft.com');
+  assert.equal(cleanEmployee({ id: 'x', name: 'Alt Person' }).email, null, 'an existing entry without email can be renamed');
+  assert.throws(() => cleanEmployee({ id: 'x', name: 'Alt Person', email: 'alt@gmail.com' }), /Firmen-E-Mail/);
 });

@@ -144,7 +144,8 @@ async function handle(env, who, request, path, url) {
   if (!who.admin) return fail('Kein Zugriff.', 403);
   if (get && path === '/api/employees') return json(await view(env));
   if (path === '/api/employees') {
-    const e = cleanEmployee(body);
+    let e;
+    try { e = cleanEmployee(body, { creating: !body?.id }); } catch (err) { return fail(err.message, 400); }
     try {
       if (e.id) {
         const done = await env.DB.prepare('UPDATE employees SET name = ?, role = ?, email = ?, updated_at = ? WHERE id = ?').bind(e.name, e.role, e.email, now, e.id).run();
