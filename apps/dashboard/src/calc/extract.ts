@@ -3,6 +3,7 @@
 import { crewReports, employeeShares, normalizeFinancialData, reportCost, reportTotals } from '../../../aufmass/lib/business.ts';
 import { isTimeReport, reportDays, timePricingComplete, timeWorkers, workMinutes } from '../../../aufmass/lib/time-reports.ts';
 import type { Data, Line, Project, Report } from '../../../aufmass/lib/types.ts';
+import { nuFirmName, type NuFirm } from '../../../montageplanung/lib/nu-firms.ts';
 import { allocate, employeeDayRevenue, isBinding, serviceDays, type ApprovalMode } from './rules.ts';
 
 export type SourceRecord = { id: string; kind: string; data: string };
@@ -15,7 +16,9 @@ export type SubFact = {
   cost: number | null; heads: number | null; minutes: number | null; binding: boolean; estimated: boolean;
   basis?: 'performance' | 'hourly';
 };
-export type Extract = { emp: EmpFact[]; sub: SubFact[]; warnings: string[] };
+// unknownFirms are report firm names no directory knows; they are judged again at read time, so they are not stored as warnings.
+export type Extract = { emp: EmpFact[]; sub: SubFact[]; warnings: string[]; unknownFirms: string[] };
+export const UNLINKED_NOTE = ' ist im Aufmaßtool nicht mit der Montageplanung verknüpft.';
 
 export function parseRecords(rows: SourceRecord[]): Data {
   const data = { projects: [], positions: [], reports: [], files: [], audit: [] } as unknown as Data;
@@ -40,7 +43,7 @@ function dayReports(r: Report): Report[] {
   return [...groups].map(([d, lines]) => (d ? { ...r, date: d, endDate: d, lines } : { ...r, lines }));
 }
 
-const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+const norm = (s: string) => s.trim().normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
 
 function distance(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -52,20 +55,23 @@ function distance(a: string, b: string): number {
   return prev[b.length];
 }
 
-// Canonical firm name: manual alias first, then the planning tool's contractor list (exact, else one unambiguous near match).
-export function resolveFirm(raw: string, contractors: string[] = [], aliases: Record<string, string> = {}): string | null {
+// Canonical firm name: manual alias first, then the planning tool's contractor list, then the firm names and
+// aliases of the Nachunternehmer tool (exact), finally one unambiguous near match in the contractor list.
+export function resolveFirm(raw: string, contractors: string[] = [], aliases: Record<string, string> = {}, nuFirms: NuFirm[] = []): string | null {
   const key = norm(raw);
   if (aliases[key]) return aliases[key];
   const exact = contractors.find((c) => norm(c) === key);
   if (exact) return exact;
+  const nu = nuFirmName(nuFirms, raw);
+  if (nu) return contractors.find((c) => norm(c) === norm(nu)) ?? nu;
   const near = contractors.filter((c) => distance(key, norm(c)) <= (key.length >= 10 ? 3 : 1));
   return near.length === 1 ? near[0] : null;
 }
 
 export function extract(
-  data: Data, month: string | null, opts: { mode?: ApprovalMode; aliases?: Record<string, string>; contractors?: string[] } = {},
+  data: Data, month: string | null, opts: { mode?: ApprovalMode; aliases?: Record<string, string>; contractors?: string[]; nuFirms?: NuFirm[] } = {},
 ): Extract {
-  const out: Extract = { emp: [], sub: [], warnings: [] };
+  const out: Extract = { emp: [], sub: [], warnings: [], unknownFirms: [] };
   const mode = opts.mode ?? 'saved';
   const projects = new Map<string, Project>(data.projects.map((p) => [p.id, p]));
   const planOf = new Map<string, string>();
@@ -76,7 +82,7 @@ export function extract(
   }
   const unknownFirms = new Set<string>();
   const firmName = (raw: string) => {
-    const hit = resolveFirm(raw, opts.contractors, opts.aliases);
+    const hit = resolveFirm(raw, opts.contractors, opts.aliases, opts.nuFirms);
     if (hit) return hit;
     if (opts.contractors) unknownFirms.add(raw.trim());
     return raw.trim();
@@ -145,7 +151,7 @@ export function extract(
       }
     }
   }
-  for (const n of unknownFirms) out.warnings.push(`Nachunternehmer "${n}" steht nicht in der Montageplanung. Bitte im Aufmaß den Namen aus der Einteilung wählen oder unter Einstellungen zuordnen.`);
-  for (const n of unlinked) out.warnings.push(`${n} ist im Aufmaßtool nicht mit der Montageplanung verknüpft.`);
+  out.unknownFirms = [...unknownFirms];
+  for (const n of unlinked) out.warnings.push(`${n}${UNLINKED_NOTE}`);
   return out;
 }
