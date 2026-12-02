@@ -108,6 +108,22 @@ Copy the layout of a small app such as `apps/portal` (`src/worker.js`, `dist/`, 
 workflow). In Cloudflare create the Worker with Workers Builds, add it as a destination of the shared Access
 application and fill `CF_ACCESS_AUD`. The app README lists the exact bindings it needs.
 
+## Setup notes and known limits
+
+- **One-time login** depends on Cloudflare Access, not on code. Every tool Worker, including the Portal and
+  Datenqualität, has to be a destination of the same Access application (same identity provider, same
+  policy). The Dashboard has its own Access application; align it if planners should not sign in twice.
+- **Mitarbeiter to Einteilung** is a pull: the planning tool copies employee changes every two minutes while
+  Mitarbeiter is switched to "führend". It never deletes or archives a person that is missing, never copies
+  office staff, and never archives a planner's own resource. Office staff therefore have a login but no
+  planning resource, so `users.resource_id` stays empty for them.
+- **Merging** moves records but does not clean up after you: two subcontractor agreements for the same
+  project stay two agreements, and merged Aufmaß projects keep duplicate position numbers. Check the
+  preview and the result.
+- **Email changes** on an employee are not copied to the planning `users` row yet.
+- The deploy pipeline builds only the apps whose files changed. A change to shared code in `apps/aufmass/lib`
+  rebuilds Dashboard, Lohn and Nachunternehmer through their watch paths.
+
 ## Conventions
 
 - UI text is German, code and commit messages are English.
