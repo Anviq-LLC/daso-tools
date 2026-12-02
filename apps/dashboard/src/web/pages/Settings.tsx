@@ -43,6 +43,10 @@ export function Settings({ me, month }: { me: Me; month: string }) {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try { await api('/api/aliases', { method: 'POST', json: f }); (e.target as HTMLFormElement).reset(); load(); } catch (x) { setMsg((x as Error).message); }
   };
+  const removeAlias = async (alias: string) => {
+    if (!confirm(`Zuordnung „${alias}“ wirklich entfernen?`)) return;
+    try { await api(`/api/aliases?alias=${encodeURIComponent(alias)}`, { method: 'DELETE' }); load(); } catch (x) { setMsg((x as Error).message); }
+  };
   return (
     <>
       {msg && <div className="warn">{msg}</div>}
@@ -66,9 +70,9 @@ export function Settings({ me, month }: { me: Me; month: string }) {
 
       <section className="card">
         <h2>Sub-Firmen zusammenführen</h2>
-        <table><thead><tr><th>Schreibweise</th><th>zählt als</th></tr></thead><tbody>{aliases.map((a) => <tr key={a.alias}><td>{a.alias}</td><td>{a.canonical}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Schreibweise</th><th>zählt als</th>{gf && <th></th>}</tr></thead><tbody>{aliases.map((a) => <tr key={a.alias}><td>{a.alias}</td><td>{a.canonical}</td>{gf && <td><button className="btn" onClick={() => removeAlias(a.alias)}>Entfernen</button></td>}</tr>)}</tbody></table>
         {gf && <form className="row" onSubmit={addAlias} style={{ marginTop: 8 }}><label>Schreibweise<input name="alias" required /></label><label>Nachunternehmer<input name="canonical" required /></label><button className="btn primary">Hinzufügen</button></form>}
-        <small className="muted">Im Aufmaß-Tool ist der Nachunternehmer Freitext. Neue Zuordnungen wirken nach dem nächsten Aktualisieren des Monats.</small>
+        <small className="muted">Im Aufmaß-Tool ist der Nachunternehmer Freitext. Zuordnungen gelten sofort für alle Monate, ein Aktualisieren ist nicht nötig. Auch Namen und Schreibweisen aus dem Nachunternehmer-Tool werden automatisch erkannt.</small>
       </section>
 
       {gf && <>

@@ -65,6 +65,8 @@ function MonthDetails({ d, month }: { d: MonthData; month: string }) {
       {d.costForecast !== null && <div className="tile"><small>Prognose Kosten</small><strong>{money(d.costForecast)}</strong><small>Fix voll, variabel nach Umsatz</small></div>}
     </div>
     {warnings.length > 0 && <div className="warn"><strong>Hinweise</strong><ul>{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></div>}
+    {d.notes.length > 0 && <div className="warn"><strong>Offene Hinweise aus allen Monaten</strong>
+      <ul>{d.notes.map((n, i) => <li key={i}>{n.text}<br /><small>{n.kind === 'firm' ? 'Betrifft' : 'Gemeldet in'}: {n.months.map((m) => m.slice(5) + '/' + m.slice(0, 4)).join(', ')}</small></li>)}</ul></div>}
     {f && <section className="card"><h2>Annahmen der Prognose</h2><ul>{f.assumptions.map((a, i) => <li key={i}>{a}</li>)}<li>Kostenprognose: Fixkosten voll, variable Kosten im Verhältnis zum prognostizierten Umsatz.</li></ul>
       <small className="muted">Stand {d.dataDate}{d.lastIngest ? `, Daten zuletzt abgeglichen ${new Date(d.lastIngest).toLocaleString('de-DE')}` : ''}. Freigabe: {d.approval === 'saved' ? 'gespeichertes Aufmaß zählt' : 'Kundenfreigabe zählt'}.</small></section>}
     <section className="card">

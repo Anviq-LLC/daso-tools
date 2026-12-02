@@ -2,6 +2,7 @@
 import type { Env } from './auth.ts';
 import { extract, parseRecords, type SourceRecord } from '../calc/extract.ts';
 import { absenceFacts, hoursFacts, type Assignment, type Punch } from '../calc/plan.ts';
+import { loadFirmDirectory } from './firms.ts';
 import { loadSettings } from './settings.ts';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -17,20 +18,18 @@ export async function refreshMonth(env: Env, month: string, reason = 'Neu berech
   const [y, m] = month.split('-').map(Number);
   const lo = addDays(first, -2) + 'T00:00:00Z', hi = new Date(Date.UTC(y, m, 3)).toISOString();
 
-  const [recs, res, prj, ass, pun, aliasRows, oldEmp, oldSub] = await Promise.all([
+  const [recs, res, prj, ass, pun, dir, oldEmp, oldSub] = await Promise.all([
     env.AUFMASS.prepare("SELECT id, kind, data FROM records WHERE kind = 'project' OR (kind = 'report' AND json_extract(data, '$.date') <= ? AND COALESCE(json_extract(data, '$.endDate'), json_extract(data, '$.date')) >= ?)")
       .bind(addDays(first, 110), addDays(first, -8)).all<SourceRecord>(),
     env.PLAN.prepare('SELECT id, name, role, kind, archived_at FROM resources').all<{ id: string; name: string; role: string; kind: string; archived_at: string | null }>(),
     env.PLAN.prepare('SELECT id, name, project_number, address, archived_at FROM projects').all<{ id: string; name: string; project_number: string | null; address: string; archived_at: string | null }>(),
     env.PLAN.prepare('SELECT resource_id, project_id, day, assignment_type FROM assignments WHERE day >= ? AND day <= ?').bind(first, last).all<Assignment>(),
     env.PLAN.prepare('SELECT resource_id, project_id, started, ended, pause FROM punches WHERE started >= ? AND started <= ?').bind(lo, hi).all<Punch>(),
-    env.DB.prepare('SELECT alias, canonical FROM sub_alias').all<{ alias: string; canonical: string }>(),
+    loadFirmDirectory(env),
     env.DB.prepare('SELECT day, report_id, resource_id, customer_cents, binding FROM fact_emp WHERE month = ?').bind(month).all<{ day: string; report_id: string; resource_id: string; customer_cents: number; binding: number }>(),
     env.DB.prepare('SELECT day, report_id, team, customer_cents, binding FROM fact_sub WHERE month = ?').bind(month).all<{ day: string; report_id: string; team: string; customer_cents: number; binding: number }>(),
   ]);
-  const aliases = Object.fromEntries(aliasRows.results.map((a) => [a.alias, a.canonical]));
-  const contractors = res.results.filter((r) => r.kind === 'contractor').map((r) => r.name);
-  const x = extract(parseRecords(recs.results), month, { mode: s.approval, aliases, contractors });
+  const x = extract(parseRecords(recs.results), month, { mode: s.approval, aliases: dir.aliases, contractors: dir.contractors, nuFirms: dir.nuFirms });
   const hours = hoursFacts(pun.results, month), absence = absenceFacts(ass.results, month);
 
   // change log: the effective (binding) amount per key before and after

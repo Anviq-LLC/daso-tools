@@ -9,6 +9,8 @@ import { absenceCredit } from '../calc/rules.ts';
 import { subCalendarDays } from '../calc/sub-calendar.ts';
 import { contractorHeadcounts, projectWeek } from '../calc/project-dashboard.ts';
 import type { Assignment, HoursFact, PlanDayEntry } from '../calc/plan.ts';
+import { loadFirmDirectory, resolveWith } from './firms.ts';
+import { UNLINKED_NOTE } from '../calc/extract.ts';
 import { holidaySet, loadSettings, targetFor, type Settings } from './settings.ts';
 
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(',');
@@ -31,7 +33,30 @@ export async function loadFacts(env: Env, months: string[]) {
     env.DB.prepare('SELECT resource_id, valid_from, hourly_cents FROM wage').all<{ resource_id: string; valid_from: string; hourly_cents: number }>().then((r) => r.results),
     env.DB.prepare("SELECT id, name, code, archived FROM dim_resource WHERE kind = 'employee'").all<{ id: string; name: string; code: string; archived: number }>().then((r) => r.results),
   ]);
-  return { emp, sub, hours, absence, warn, costTypes, entries, wages, resources };
+  // Firm snapshots are resolved again on every read, so renames and new aliases apply to all months without a refresh.
+  const dir = await loadFirmDirectory(env);
+  const firms = new Map<string, string>();
+  const firmOf = (raw: string) => firms.get(raw) ?? (firms.set(raw, resolveWith(dir, raw) ?? raw), firms.get(raw)!);
+  return { emp, sub: sub.map((r) => ({ ...r, firm: firmOf(r.firm) })), hours, absence, warn, costTypes, entries, wages, resources };
+}
+
+export type Note = { kind: 'firm' | 'unlinked'; text: string; months: string[] };
+
+// Hints that are about the data of all months, not only the one on screen: unknown firms and unlinked Aufmass people.
+export async function allMonthNotes(env: Env): Promise<Note[]> {
+  const [dir, firmRows, warnRows] = await Promise.all([
+    loadFirmDirectory(env),
+    env.DB.prepare('SELECT DISTINCT month, firm FROM fact_sub').all<{ month: string; firm: string }>().then((r) => r.results),
+    env.DB.prepare('SELECT month, text FROM ingest_warning').all<{ month: string; text: string }>().then((r) => r.results),
+  ]);
+  const firms = new Map<string, Set<string>>();
+  for (const r of firmRows) if (!resolveWith(dir, r.firm)) (firms.get(r.firm.trim()) ?? firms.set(r.firm.trim(), new Set()).get(r.firm.trim())!).add(r.month);
+  const unlinked = new Map<string, Set<string>>();
+  for (const r of warnRows) if (r.text.endsWith(UNLINKED_NOTE)) (unlinked.get(r.text) ?? unlinked.set(r.text, new Set()).get(r.text)!).add(r.month);
+  const out: Note[] = [];
+  for (const [n, m] of firms) out.push({ kind: 'firm', text: `Nachunternehmer "${n}" ist unbekannt. Bitte im Aufmaß den Namen aus der Einteilung wählen oder unter Einstellungen zuordnen.`, months: [...m].sort() });
+  for (const [t, m] of unlinked) out.push({ kind: 'unlinked', text: t, months: [...m].sort() });
+  return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.text.localeCompare(b.text));
 }
 
 function monthInput(f: Facts, month: string, s: Settings, showPersonnel: boolean) {
@@ -74,7 +99,7 @@ export async function monthReport(env: Env, who: Identity, month: string) {
   }
   const ingested = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('ingested:' + month).first<{ value: string }>();
   return {
-    ...report, forecast, costForecast, ingestWarnings: f.warn.map((w) => w.text), lastIngest: ingested?.value || null,
+    ...report, forecast, costForecast, ingestWarnings: f.warn.map((w) => w.text).filter((t) => !t.endsWith(UNLINKED_NOTE) && !t.startsWith('Nachunternehmer "')), notes: await allMonthNotes(env), lastIngest: ingested?.value || null,
     approval: s.approval, dataDate: berlinToday(),
   };
 }
