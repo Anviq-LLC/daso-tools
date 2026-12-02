@@ -12,6 +12,7 @@ dependencies, Cloudflare Worker and deploy settings.
 | `apps/nachunternehmer` | daso-nachunternehmer | Subcontractor handling |
 | `apps/mitarbeiter` | daso-mitarbeiter | Employee master data |
 | `apps/portal` | daso-portal | One start page and login for all staff, links to the tools per role |
+| `apps/datenqualitaet` | daso-datenqualitaet | Read-only list of data problems across the tools |
 
 Run and deploy commands are in each app's README. Deployment runs through Cloudflare Workers Builds (see below). GitHub Actions in
 `.github/workflows` only run the tests, per app and only when files under that app change.

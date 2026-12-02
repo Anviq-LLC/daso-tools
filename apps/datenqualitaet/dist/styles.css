@@ -1,0 +1,35 @@
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:400;font-display:swap;src:url("vendor/ibm-plex-sans-latin-400-normal.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:600;font-display:swap;src:url("vendor/ibm-plex-sans-latin-600-normal.woff2") format("woff2")}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--font)}
+.top{display:flex;align-items:center;gap:16px;padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top img{height:44px;width:auto}
+.top div{display:flex;flex-direction:column;flex:1}
+.top span,.muted{color:var(--muted);font-size:12px}
+button,select{font:inherit;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:8px 12px;cursor:pointer;color:var(--ink)}
+button:hover{border-color:var(--focus)}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+#msg{color:var(--err);min-height:1.2em;margin:0 0 8px}
+.badges{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:16px}
+.badge{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-lg);padding:14px 16px;box-shadow:var(--shadow)}
+.badge strong{display:block;font-size:26px;font-weight:600;line-height:1.1}
+.badge span{font-size:12px;color:var(--muted)}
+.badge.hoch strong{color:var(--err)}
+.badge.mittel strong{color:#a77327}
+.badge.niedrig strong{color:var(--muted)}
+.badge.ok strong{color:var(--ok)}
+.filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.item{background:var(--panel);border:1px solid var(--line);border-left-width:5px;border-radius:var(--radius);padding:14px 16px;margin-bottom:10px}
+.item.hoch{border-left-color:var(--err)}
+.item.mittel{border-left-color:var(--amber)}
+.item.niedrig{border-left-color:var(--line)}
+.item h2{font-size:14px;margin:0 0 4px;font-weight:600}
+.item p{margin:0 0 8px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:5px;background:var(--soft);color:var(--accent);margin-right:6px}
+.tag.hoch{background:#fcefee;color:var(--err)}
+.tag.mittel{background:#fff4e3;color:#a77327}
+.item ul{margin:0 0 8px;padding-left:18px;columns:2;column-gap:24px}
+.item .fix{font-size:12px;color:var(--muted)}
+.item a{color:var(--accent);font-weight:600}
+.empty{padding:40px;text-align:center;color:var(--ok)}
+@media(max-width:640px){.top{padding:10px 16px;flex-wrap:wrap}.item ul{columns:1}}
