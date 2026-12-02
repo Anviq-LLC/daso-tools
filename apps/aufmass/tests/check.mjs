@@ -14,6 +14,7 @@ import {checkCompanyAdjustments} from './company-adjustments.mjs';
 import {checkSharedEmployees} from './shared-employees.mjs';
 import {checkAttachmentStorage} from './attachment-storage.mjs';
 import {linkPlan} from './plan-seed.mjs';
+import {checkProjectMerge} from './project-merge.mjs';
 
 const require=createRequire(import.meta.url),out='/tmp/aufmass-tests';
 await mkdir(out,{recursive:true});
@@ -177,4 +178,5 @@ try{
  await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;}});
  await checkApprovedLVDescriptions({Miniflare,script:worker.script,sql,headers,project:p});
  await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui,assignEmployeeCodes:(await import(out+'/modules/employees.js')).assignEmployeeCodes});
+ await checkProjectMerge({call,state,upload,mf,db,plan,headers,setProjectId:x=>{projectId=x;}});
 }finally{await mf.dispose();}

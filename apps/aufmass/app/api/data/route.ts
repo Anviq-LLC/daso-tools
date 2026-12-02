@@ -11,7 +11,7 @@ import {contactText,validateProjectContacts} from '@/lib/project-contacts';
 import {manualPositionDetails,positionNumberKey} from '@/lib/manual-positions';
 import {approvedLVDescriptionChanges} from '@/lib/approved-lv-descriptions';
 import {canonicalCrews,reportCrews,measurementHoursIssues} from '@/lib/report-crews';
-import {readPlan,readNuDirectory} from '@/lib/plan';
+import {readPlan,readNuDirectory,type PlanProject} from '@/lib/plan';
 import {nuTeam,nuTeams,applyNuTeam,addNuTeam} from '@/lib/nu-team';
 import {env} from 'cloudflare:workers';
 
@@ -30,6 +30,27 @@ async function purgeStaleDrafts(projectId:string,user:string){
  await commit(projectId,'purgeDrafts',user,puts,deletes,`${stale.size} Entwürfe nach 24 Stunden gelöscht`);
  await Promise.all(keys.map(k=>bucket().delete(k).catch(()=>{})));
 }
+// Master data a linked project takes over from Einteilung (the sync applies the same fields).
+function planMaster(m:PlanProject,p:Project){return{name:m.name||p.name,number:m.number||p.number,orderNumber:m.orderNumber,customer:m.customer,address:m.address,foremanName:m.foreman};}
+async function planLinkedTo(planId:string,exceptId:string){return db().prepare("SELECT id,json_extract(data,'$.name') AS name FROM records WHERE kind = 'project' AND json_extract(data,'$.planId') = ? AND id != ?").bind(planId,exceptId).first<{id:string;name:string}>();}
+// What merging `source` into the project `targetId` would do. Used for the preview and, unchanged, for the merge itself.
+async function mergePlan(source:Project,targetId:string){
+ need(targetId&&targetId!==source.id,'Bitte ein anderes Zielprojekt wählen.');
+ const row=await db().prepare("SELECT data FROM records WHERE id = ? AND kind = 'project'").bind(targetId).first<{data:string}>();need(row,'Zielprojekt nicht gefunden.');
+ const target=JSON.parse(row.data) as Project;need(!target.archivedAt,'Das Zielprojekt ist archiviert. Bitte zuerst wiederherstellen.');
+ need(!(source.planId&&target.planId&&source.planId!==target.planId),'Beide Projekte sind mit verschiedenen Einteilungs-Projekten verknüpft. Bitte bei einem zuerst die Verknüpfung lösen.');
+ const counts=(await db().prepare("SELECT kind,COUNT(*) AS n FROM records WHERE project_id = ? AND kind != 'project' GROUP BY kind").bind(source.id).all<{kind:string;n:number}>()).results;
+ const numbers=async(id:string)=>(await db().prepare("SELECT json_extract(data,'$.number') AS number FROM records WHERE project_id = ? AND kind = 'position'").bind(id).all<{number:string}>()).results.map(r=>String(r.number));
+ const have=new Set(await numbers(targetId)),duplicatePositions=(await numbers(source.id)).filter(n=>have.has(n)).length;
+ const teams=target.teams||[],teamsAdded=(source.teams||[]).filter(t=>!teams.some(x=>x.code===t.code)),teamConflicts=(source.teams||[]).filter(t=>teams.some(x=>x.code===t.code&&x.company!==t.company)).map(t=>t.code);
+ let planAction:'none'|'adopt'|'drop'='none',master:ReturnType<typeof planMaster>|undefined;
+ if(source.planId){
+  const m=target.planId?undefined:(await readPlan()).projects.find(x=>x.id===source.planId);
+  if(m){planAction='adopt';master=planMaster(m,target);}else planAction='drop';
+ }
+ const kinds=Object.fromEntries(counts.map(c=>[c.kind,c.n]));
+ return{target,teamsAdded,teamConflicts,planAction,master,duplicatePositions,impact:{reports:kinds.report||0,files:kinds.file||0,positions:kinds.position||0,deletedReports:kinds.deletedreport||0,other:counts.filter(c=>!['report','file','position','deletedreport'].includes(c.kind)).reduce((a,c)=>a+c.n,0)}};
+}
 export async function GET(request:Request){try{const user=await actor(request);await syncPlanProjects().catch(()=>{});const project=new URL(request.url).searchParams.get('project')||undefined;if(project)await purgeStaleDrafts(project,user).catch(()=>{});return Response.json(await readData(project),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'Daten konnten nicht geladen werden.'},{status:400});}}
 export async function POST(request:Request){try{
  const user=await actor(request);need(Number(request.headers.get('content-length')||0)<3_000_000,'Import ist zu groß. Bitte aufteilen.');const b=await request.json() as {action:string;projectId:string;project:Project;positions:Position[];report:Report;id:string;updatedAt:string;reason:string;note:string;week:string;amount:number;number:string;date:string;closureId:string;reference:string;reportIds:string[];versions:Record<string,string>;area:string;fileId:string;to:string;cc:string;subject:string;body:string;includeSummary:boolean};const action=text(b.action,50),now=new Date().toISOString();let projectId=text(b.projectId,100);
@@ -41,7 +62,18 @@ export async function POST(request:Request){try{
   p.employees=employees;const changed=directory.token.startsWith('legacy-')||JSON.stringify(employees)!==JSON.stringify(directory.employees),next=changed?{...directory,employees,token:crypto.randomUUID(),updatedAt:now}:undefined;
   await createProject(p,user,next,directory.token);return Response.json({id});
  }
- if(['archiveProject','deleteProject','projectImpact'].includes(action))await planner(request);
+ if(action==='listPlanDeleted'||action==='allowPlanProject'){
+  await planner(request);
+  if(action==='listPlanDeleted'){
+   const rows=(await db().prepare("SELECT id,updated_at AS at FROM records WHERE kind = 'plandeleted' ORDER BY updated_at DESC").all<{id:string;at:string}>()).results,plan=await readPlan();
+   return Response.json({items:rows.map(r=>{const planId=r.id.slice(8),m=plan.projects.find(x=>x.id===planId);return{planId,name:m?.name||'',number:m?.number||'',customer:m?.customer||'',inPlan:!!m,at:r.at};})});
+  }
+  const planId=text((b as unknown as {planId:string}).planId,100);need(planId,'Bitte ein Einteilungs-Projekt wählen.');
+  const m=(await readPlan()).projects.find(x=>x.id===planId);
+  const gone=await db().batch([db().prepare("DELETE FROM records WHERE id = ? AND kind = 'plandeleted'").bind('plandel:'+planId),db().prepare('INSERT INTO audit (id,project_id,action,user,detail,at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(),'system','Einteilungs-Projekt wieder zugelassen',user,m?`${m.number||'ohne Nummer'} · ${m.name}`:planId,now)]);
+  need(gone[0].meta.changes,'Dieses Projekt ist nicht gesperrt.');lastSync=0;return Response.json({ok:true});
+ }
+ if(['archiveProject','deleteProject','projectImpact','linkProject','unlinkProject','mergeImpact','mergeProjects'].includes(action))await planner(request);
  need(projectId,'Bitte ein Projekt auswählen.');
  const revision=await db().prepare('SELECT version FROM project_revisions WHERE id = ?').bind(projectId).first<{version:number}>();need(revision,'Projekt nicht gefunden.');const data=await readData(projectId),project=data.projects.find(p=>p.id===projectId);need(project,'Projekt nicht gefunden.');
  const puts:{kind:string;value:{id:string;[key:string]:unknown}}[]=[],deletes:string[]=[];let detail='',id='',extra:Record<string,unknown>={},createdPosition:Position|undefined,directoryChange:{value:EmployeeDirectory;expectedToken:string}|undefined;
@@ -87,6 +119,37 @@ export async function POST(request:Request){try{
    if(action==='finalizeReport'){need(r.state==='draft'&&r.lines.length,'Bitte mindestens eine Leistung eintragen.');let finalized=r;need(!measurementHoursIssues(r).length,measurementHoursIssues(r).join(' '));if(isTimeReport(r)){finalized={...r,timeSheet:canonicalTimeSheet(project,r,r)};finalized.lines=timeLines(finalized);need(!timeReadiness(finalized).length,timeReadiness(finalized).join(' '));}else need(!r.lines.some(adjustmentMissing),'Bitte den prozentualen Zu- oder Abschlag an jeder markierten Position eintragen (0 % ist zulässig).');puts.push({kind:'report',value:{...finalized,state:'ready',updatedAt:now}});}
    if(action==='deleteDraft'){need(!data.reports.some(child=>child.parentReportId===r.id),'Bitte zuerst die verknüpften Mehraufwandberichte entfernen.');need(r.state==='draft','Nur unversandte Entwürfe können gelöscht werden.');need(!data.files.some(f=>f.reportId===r.id),'Bitte zuerst die Anlagen entfernen.');deletes.push(r.id);}
  }
+ else if(action==='linkProject'){
+   need(!project.planId,'Dieses Projekt ist bereits mit der Einteilung verknüpft.');need(!project.archivedAt,'Archivierte Projekte lassen sich nicht verknüpfen. Bitte zuerst wiederherstellen.');
+   const planId=text((b as unknown as {planId:string}).planId,100),m=(await readPlan()).projects.find(x=>x.id===planId);need(m,'Dieses Projekt gibt es in der Einteilung nicht (mehr).');
+   const other=await planLinkedTo(planId,projectId);need(!other,`Dieses Einteilungs-Projekt ist bereits mit „${other?.name}“ verknüpft. Bitte beide Projekte zusammenführen.`);
+   puts.push({kind:'project',value:{...project,...planMaster(m,project),planId,updatedAt:now}});detail=`${project.number} · ${project.name} · mit Einteilung verknüpft: ${m.number||'ohne Nummer'} · ${m.name}`;
+ }
+ else if(action==='unlinkProject'){
+   need(project.planId,'Dieses Projekt ist nicht mit der Einteilung verknüpft.');
+   const {planId:_plan,archivedByPlan:_by,...rest}=project;puts.push({kind:'project',value:{...rest,updatedAt:now}});detail=`${project.number} · ${project.name} · Verknüpfung mit der Einteilung gelöst`;
+ }
+ else if(action==='mergeImpact'||action==='mergeProjects'){
+   const plan=await mergePlan(project,text((b as unknown as {targetId:string}).targetId,100));
+   if(action==='mergeImpact')return Response.json({ok:true,number:project.number,target:{id:plan.target.id,name:plan.target.name,number:plan.target.number},impact:plan.impact,duplicatePositions:plan.duplicatePositions,teamsAdded:plan.teamsAdded.map(t=>t.code),teamConflicts:plan.teamConflicts,planAction:plan.planAction});
+   need(text((b as unknown as {confirmNumber:string}).confirmNumber,100)===project.number,'Bitte die Nummer des Quellprojekts zur Bestätigung eintragen.');
+   const {target}=plan,tRev=await db().prepare('SELECT version FROM project_revisions WHERE id = ?').bind(target.id).first<{version:number}>();need(tRev,'Zielprojekt nicht gefunden.');
+   const sTok=crypto.randomUUID(),tTok=crypto.randomUUID(),guard='EXISTS (SELECT 1 FROM project_revisions WHERE id = ? AND token = ?) AND EXISTS (SELECT 1 FROM project_revisions WHERE id = ? AND token = ?)',g=[projectId,sTok,target.id,tTok];
+   const {planId:_plan,archivedByPlan:_by,...sourceRest}=project,nextSource:Project={...sourceRest,archivedAt:project.archivedAt||now,updatedAt:now};
+   const nextTarget:Project={...target,...(plan.planAction==='adopt'?{...plan.master,planId:project.planId}:{}),teams:[...(target.teams||[]),...plan.teamsAdded],updatedAt:now};
+   const moved=`${plan.impact.reports} Aufmaße, ${plan.impact.files} Dateien, ${plan.impact.positions} Positionen`;
+   const done=await db().batch([
+    db().prepare('UPDATE project_revisions SET version = version + 1, token = ? WHERE id = ? AND version = ?').bind(sTok,projectId,revision.version),
+    db().prepare('UPDATE project_revisions SET version = version + 1, token = ? WHERE id = ? AND version = ? AND EXISTS (SELECT 1 FROM project_revisions WHERE id = ? AND token = ?)').bind(tTok,target.id,tRev.version,projectId,sTok),
+    db().prepare(`UPDATE records SET project_id = ?, data = json_set(data,'$.projectId',?) WHERE project_id = ? AND kind != 'project' AND json_extract(data,'$.projectId') IS NOT NULL AND ${guard}`).bind(target.id,target.id,projectId,...g),
+    db().prepare(`UPDATE records SET project_id = ? WHERE project_id = ? AND kind != 'project' AND ${guard}`).bind(target.id,projectId,...g),
+    db().prepare(`UPDATE records SET data = ?, updated_at = ? WHERE id = ? AND kind = 'project' AND ${guard}`).bind(JSON.stringify(nextTarget),now,target.id,...g),
+    db().prepare(`UPDATE records SET data = ?, updated_at = ? WHERE id = ? AND kind = 'project' AND ${guard}`).bind(JSON.stringify(nextSource),now,projectId,...g),
+    db().prepare(`INSERT INTO audit (id,project_id,action,user,detail,at) SELECT ?,?,?,?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),target.id,'Projekte zusammengeführt',user,`${project.number} · ${project.name} → hierher übernommen: ${moved}`,now,...g),
+    db().prepare(`INSERT INTO audit (id,project_id,action,user,detail,at) SELECT ?,?,?,?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),projectId,'Projekte zusammengeführt',user,`${moved} nach ${target.number} · ${target.name} verschoben, Projekt archiviert`,now,...g)]);
+   need(done[0].meta.changes&&done[1].meta.changes,'Eines der Projekte wurde gleichzeitig geändert. Bitte aktualisieren und erneut versuchen.');
+   return Response.json({ok:true,id:target.id});
+ }
  else if(action==='archiveProject'){
    const archived=(b as unknown as {archived:boolean}).archived===true,{archivedAt:_old,archivedByPlan:_by,...rest}=project;puts.push({kind:'project',value:{...rest,...(archived?{archivedAt:now}:{}),updatedAt:now}});detail=`${project.number} · ${project.name} · ${archived?'archiviert':'wiederhergestellt'}`;
  }
@@ -129,7 +192,7 @@ async function syncPlanProjects(){
   if(!p.planId)continue;
   const m=plan.projects.find(x=>x.id===p.planId),now=new Date().toISOString();let next:Project|undefined;
   if(m){
-   const master={name:m.name||p.name,number:m.number||p.number,orderNumber:m.orderNumber,customer:m.customer,address:m.address,foremanName:m.foreman};
+   const master=planMaster(m,p);
    const differs=(Object.keys(master) as (keyof typeof master)[]).some(k=>(p[k]||'')!==master[k]);
    if(differs||(p.archivedByPlan&&p.archivedAt)){const {archivedAt,archivedByPlan,...rest}=p;next={...rest,...master,...(!archivedByPlan&&archivedAt?{archivedAt}:{}),updatedAt:now} as Project;}
   }else if(!p.archivedAt)next={...p,archivedAt:now,archivedByPlan:true,updatedAt:now};
