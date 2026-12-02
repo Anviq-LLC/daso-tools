@@ -193,7 +193,12 @@ async function syncPlanProjects(){
      const nu={companyId:nts.companyId,members:g.members};let hit=firm().find(x=>x.nuTeamId===g.id);
      // A team made before per-team sync is matched by its people and keeps its code, so saved reports still match.
      if(!hit){const names=new Set(g.members.map(m=>norm(m.name)));hit=old.find(x=>teamMembers(x).some(m=>names.has(norm(m.name))));if(hit)old.splice(old.indexOf(hit),1);}
-     if(hit){hit.planId=a.contractorId;hit.company=name;hit.nuTeamId=g.id;hit.tag=hit.tag||tag;Object.assign(hit,applyNuTeam(hit,nu,teamMembers(hit)));continue;}
+     if(hit){
+      hit.planId=a.contractorId;hit.company=name;hit.nuTeamId=g.id;hit.tag=hit.tag||tag;
+      // An old-style code (T1, T2A …) becomes "Team name + firm tag"; saved reports keep the code they were written with.
+      if(/^T\d+/.test(hit.code)){let code=g.name+' '+hit.tag,n=2;while([...teams,...added].some(x=>x!==hit&&x.code===code))code=g.name+' '+hit.tag+' '+n++;codes.delete(hit.code);codes.add(code);hit.legacyCodes=[...new Set([...(hit.legacyCodes||[]),hit.code])];hit.code=code;}
+      Object.assign(hit,applyNuTeam(hit,nu,teamMembers(hit)));continue;
+     }
      let code=g.name+' '+tag,n=2;while(codes.has(code))code=g.name+' '+tag+' '+n++;codes.add(code);added.push(applyNuTeam({code,company:name,planId:a.contractorId,nuTeamId:g.id,tag,members:[] as TeamMember[]},nu,[]));
     }
     // Old teams that match nothing in Nachunternehmer, and teams NU has dropped, disappear; saved reports keep their own copy.
