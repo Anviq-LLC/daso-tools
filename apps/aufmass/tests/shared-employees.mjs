@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {as,accessBindings} from './access.mjs';
 import {linkPlan} from './plan-seed.mjs';
 
-export async function checkSharedEmployees({Miniflare,script,sql,headers,project,ui}){
+export async function checkSharedEmployees({Miniflare,script,sql,headers,project,ui,assignEmployeeCodes}){
  const mf=new Miniflare({modules:true,script,bindings:{DASO_OWNER_EMAIL:'test-user@example.invalid',...accessBindings},d1Databases:['DB','PLAN_DB'],r2Buckets:['BUCKET'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat']});
  try{
   const db=await mf.getD1Database('DB');for(const statement of sql.split('--> statement-breakpoint'))await db.prepare(statement.trim()).run();
@@ -14,7 +14,8 @@ export async function checkSharedEmployees({Miniflare,script,sql,headers,project
   const get=async id=>{const r=await mf.dispatchFetch('http://test/api/data?project='+id,{headers});assert.equal(r.status,200);return r.json();};
   const post=async(action,projectId,payload={},expected=200)=>{const r=await mf.dispatchFetch('http://test/api/data',{method:'POST',headers,body:JSON.stringify({action,projectId,...payload})});const body=await r.json();assert.equal(r.status,expected,JSON.stringify(body));return body;};
   const own=(data,id)=>data.projects.find(p=>p.id===id);
-  const saveRoster=async(id,employees)=>{const data=await get(id);return post('saveProjectEmployees',id,{employees,updatedAt:own(data,id).updatedAt,employeeDirectoryToken:data.employeeDirectory.token});};
+  // The roster changes only through Montageplanung's sync; this writes what that sync would write.
+  const saveRoster=async(id,employees)=>{const data=await get(id),prev=data.employeeDirectory.employees,next=assignEmployeeCodes(employees.map(e=>({...prev.find(x=>x.id===e.id),...e,code:''})),prev),at=new Date(Date.now()+1).toISOString();await db.batch([...(await db.prepare("SELECT id,data FROM records WHERE kind = 'project'").all()).results.map(r=>db.prepare('UPDATE records SET data = ? WHERE id = ?').bind(JSON.stringify({...JSON.parse(r.data),employees:next,updatedAt:at}),r.id)),db.prepare("INSERT INTO records (id,kind,project_id,data,updated_at) VALUES ('daso:employee-directory','employee-directory','system',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at").bind(JSON.stringify({employees:next,token:crypto.randomUUID(),updatedAt:at}),at)]);};
   let data=await get(first.id);const bootstrap=data.employeeDirectory.employees;
   assert.equal(bootstrap.length,2,'existing entries from all projects are included once');assert.equal(new Set(bootstrap.map(e=>e.code)).size,2,'legacy abbreviation collisions are resolved');assert(bootstrap.find(e=>e.id===alias.id).legacyIds.includes(a.id));assert.deepEqual(own(data,first.id).employees,own(data,second.id).employees);
   assert.deepEqual(data.reports[0].employeeMembers,oldReport.employeeMembers,'bootstrap leaves historical members intact');
@@ -40,13 +41,12 @@ export async function checkSharedEmployees({Miniflare,script,sql,headers,project
   data=await get(subsequent);assert.equal(data.employeeDirectory.employees.length,2);assert(!own(data,subsequent).employees.some(e=>e.id===added.id),'removed employees are not revived from older project records');
   const nu={code:'T1',company:'Projektfirma',members:[{name:'Monteur 1',role:'fitter',hourlyRate:3200},{name:'Monteur 2',role:'foreman',hourlyRate:4100}]},beforeTeamToken=data.employeeDirectory.token;
   data=await get(first.id);{const seed=await mf.getD1Database('DB'),row=await seed.prepare("SELECT data FROM records WHERE id = ? AND kind = 'project'").bind(first.id).first(),at=new Date(Date.now()+1).toISOString();await seed.prepare('UPDATE records SET data = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify({...JSON.parse(row.data),teams:[nu],updatedAt:at}),at,first.id).run();}data=await get(second.id);assert.equal(own(data,first.id).teams[0].company,nu.company);assert.deepEqual(own(data,first.id).teams[0].members,nu.members);assert.equal(own(data,second.id).teams.length,0);assert.equal(data.employeeDirectory.token,beforeTeamToken,'contractor-only edits leave the shared roster untouched');
-  // Two people save different project forms based on the same shared roster.
+  // Roster edits sent by a client are ignored; only the planning sync changes the roster.
   const attempts=[first.id,second.id].map((id,i)=>({id,employee:{id:'race-'+i,firstName:i?'Bernd':'Boris',lastName:'Sommer',code:''},teams:[{...nu,company:'Attempt '+i}]}));
   const oldTeams=new Map(data.projects.map(p=>[p.id,p.teams]));
-  const results=await Promise.all(attempts.map(async attempt=>{const r=await mf.dispatchFetch('http://test/api/data',{method:'POST',headers,body:JSON.stringify({action:'saveProjectPeople',projectId:attempt.id,employees:[...data.employeeDirectory.employees,attempt.employee],teams:attempt.teams,updatedAt:own(data,attempt.id).updatedAt,employeeDirectoryToken:data.employeeDirectory.token})});return{status:r.status,body:await r.json()};}));
-  assert.deepEqual(results.map(r=>r.status).sort(),[200,400],'concurrent roster writes cannot silently overwrite each other');
-  const winner=results.findIndex(r=>r.status===200),loser=1-winner;data=await get(first.id);
-  assert(data.employeeDirectory.employees.some(e=>e.id===attempts[winner].employee.id));assert(!data.employeeDirectory.employees.some(e=>e.id===attempts[loser].employee.id));assert.deepEqual(own(data,attempts[loser].id).teams,oldTeams.get(attempts[loser].id),'a rejected shared update does not partly save project teams');
+  for(const attempt of attempts)await post('saveProjectPeople',attempt.id,{employees:[...data.employeeDirectory.employees,attempt.employee],teams:attempt.teams,updatedAt:own(data,attempt.id).updatedAt,employeeDirectoryToken:data.employeeDirectory.token});
+  data=await get(first.id);assert(!data.employeeDirectory.employees.some(e=>e.id.startsWith('race-')),'employees cannot be added by hand');
+  for(const attempt of attempts)assert.deepEqual(own(data,attempt.id).teams,oldTeams.get(attempt.id),'teams cannot be edited by hand');
   assert(data.projects.every(p=>JSON.stringify(p.employees)===JSON.stringify(data.employeeDirectory.employees)));assert.deepEqual(data.reports[0].employeeMembers,oldReport.employeeMembers);
   await saveRoster(inherited,data.employeeDirectory.employees.filter(e=>e.id!==alias.id));data=await get(first.id);assert(!own(data,first.id).employees.some(e=>e.id===alias.id));
   await post('saveReport',first.id,{report:data.reports[0]});const retained=(await get(first.id)).reports[0];assert.deepEqual(retained.employeeMembers,oldReport.employeeMembers,'removing a directory entry does not invalidate a historical draft');assert.deepEqual(retained.lines,oldReport.lines);

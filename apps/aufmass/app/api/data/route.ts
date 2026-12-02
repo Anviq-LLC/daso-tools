@@ -37,7 +37,7 @@ export async function POST(request:Request){try{
   const planId=text(b.project?.planId,100);
   need(planId&&(await readPlan()).projects.some(m=>m.id===planId),'Projekte werden in der Einteilung angelegt.');
   need(!await db().prepare("SELECT 1 AS n FROM records WHERE kind = 'project' AND json_extract(data,'$.planId') = ?").bind(planId).first(),'Dieses Projekt ist bereits angelegt.');
-  const id=crypto.randomUUID(),directory=await readEmployeeDirectory(),p=projectValues(b.project,id,now),employees=addDirectoryEmployees(directory.employees,projectEmployees(b.project.employees||[],directory.employees));
+  const id=crypto.randomUUID(),directory=await readEmployeeDirectory(),p=projectValues(b.project,id,now),employees=directory.employees;
   p.employees=employees;const changed=directory.token.startsWith('legacy-')||JSON.stringify(employees)!==JSON.stringify(directory.employees),next=changed?{...directory,employees,token:crypto.randomUUID(),updatedAt:now}:undefined;
   await createProject(p,user,next,directory.token);return Response.json({id});
  }
@@ -47,7 +47,8 @@ export async function POST(request:Request){try{
  const puts:{kind:string;value:{id:string;[key:string]:unknown}}[]=[],deletes:string[]=[];let detail='',id='',extra:Record<string,unknown>={},createdPosition:Position|undefined,directoryChange:{value:EmployeeDirectory;expectedToken:string}|undefined;
  const saveEmployees=(input:ProjectEmployee[])=>{
   const directory=data.employeeDirectory!;need((b as unknown as {employeeDirectoryToken:string}).employeeDirectoryToken===directory.token,'Die DaSo-Mitarbeiterliste wurde geändert. Bitte Daten aktualisieren und erneut bearbeiten.');
-  const employees=projectEmployees(input,directory.employees);directoryChange={value:{...directory,employees,token:crypto.randomUUID(),updatedAt:now},expectedToken:directory.token};return employees;
+  // The roster comes only from Montageplanung; whatever a client sends is ignored.
+  void input;return directory.employees;
  };
  const reportById=(reportId:string)=>{const r=data.reports.find(x=>x.id===reportId);need(r,'Aufmaß nicht gefunden.');return r;};
   if(action==='saveProject'){need(b.project.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte Stammdaten neu öffnen.');puts.push({kind:'project',value:{...projectValues({...b.project,...(project.planId?{planId:project.planId,name:project.name,number:project.number,orderNumber:project.orderNumber,customer:project.customer,address:project.address,foremanName:project.foremanName}:{}),timeRates:b.project.timeRates??project.timeRates,contactPersons:b.project.contactPersons??project.contactPersons},projectId,now),teams:project.teams||[],employees:project.employees||[],...(project.archivedAt?{archivedAt:project.archivedAt}:{}),...(project.archivedByPlan?{archivedByPlan:true}:{})}});if(b.project.factor!==project.factor){for(const r of data.reports)puts.push({kind:'report',value:r});}}

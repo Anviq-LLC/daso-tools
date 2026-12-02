@@ -35,6 +35,10 @@ const headers={'Content-Type':'application/json',...await as('test-user@example.
 let projectId='';
 async function state(){const r=await mf.dispatchFetch('http://test/api/data?project='+projectId,{headers});assert.equal(r.status,200);return r.json();}
 async function call(action,payload={},expected=200,who='test-user'){
+ if(action==='seedEmployees'){// the roster normally comes only from Montageplanung
+  const employees=(await import(out+'/modules/employees.js')).assignEmployeeCodes(payload.employees.map(e=>({...e,code:''})),[]),at=new Date(Date.now()+1).toISOString();
+  const rows=(await db.prepare("SELECT id,data FROM records WHERE kind = 'project'").all()).results;
+  await db.batch([...rows.map(r=>db.prepare('UPDATE records SET data = ? WHERE id = ?').bind(JSON.stringify({...JSON.parse(r.data),employees,updatedAt:at}),r.id)),db.prepare("INSERT INTO records (id,kind,project_id,data,updated_at) VALUES ('daso:employee-directory','employee-directory','system',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at").bind(JSON.stringify({employees,token:crypto.randomUUID(),updatedAt:at}),at)]);return{};}
  if(action==='seedTeams'){const id=payload.projectId??projectId,row=await db.prepare("SELECT data FROM records WHERE id = ? AND kind = 'project'").bind(id).first(),next={...JSON.parse(row.data),teams:payload.teams.map(t=>t.members?t:{code:t.code,company:t.company,members:t.employees.filter(Boolean).map(name=>({name,role:'fitter',hourlyRate:t.hourlyRate??null}))}),updatedAt:new Date(Date.now()+1).toISOString()};await db.prepare("UPDATE records SET data = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(next),next.updatedAt,id).run();return{};}// teams normally come only from Montageplanung and Nachunternehmer
  if(action==='saveProject'&&!(payload.projectId??projectId)&&payload.project&&!payload.project.planId&&expected===200)payload={...payload,project:{...payload.project,planId:await linkPlan(plan,payload.project)}};
  if(['saveProjectEmployees','saveProjectPeople'].includes(action)&&payload.employeeDirectoryToken===undefined)payload={...payload,employeeDirectoryToken:(await state()).employeeDirectory.token};
@@ -64,7 +68,8 @@ try{
  projectId=(await call('saveProject',{project:{name:'Prüfprojekt',number:'TEST-2026',customer:'Kunde',areas:['EG','OG'],factor:.9,measurementEmail:'kunde@example.invalid',contact:'Alexander Pankratz',foremanName:'Alexander Pankratz'}})).id;
  assert.equal(await create({name:'Doppelt',number:'TEST-2026',factor:.9,planId:(await state()).projects[0].planId}),400,'an Einteilung project is linked once');
  const roster=[{id:'regular-a',firstName:'Alexander',lastName:'Pankratz',code:'FAKE'},{id:'regular-b',firstName:'Jan',lastName:'Sommer',code:'FAKE'}];
- await call('saveProjectPeople',{updatedAt:(await state()).projects[0].updatedAt,employees:roster,teams:[]});
+ await call('seedEmployees',{employees:roster});
+ {const before=(await state()),extra=[...roster,{id:'hand',firstName:'Von',lastName:'Hand',code:''}];await call('saveProjectPeople',{updatedAt:before.projects[0].updatedAt,employees:extra,teams:[]});assert.equal((await state()).employeeDirectory.employees.length,2,'employees cannot be added by hand');}
  {
   // Firms, workers and rates come from the Nachunternehmer tool once its switch is on.
   const planned=(await state()).projects[0].planId;
@@ -145,5 +150,5 @@ try{
  await checkAttachmentStorage({call,state,mf,headers,pdf,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;}});
  await checkApprovedLVDescriptions({Miniflare,script:worker.script,sql,headers,project:p});
- await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui});
+ await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui,assignEmployeeCodes:(await import(out+'/modules/employees.js')).assignEmployeeCodes});
 }finally{await mf.dispose();}
