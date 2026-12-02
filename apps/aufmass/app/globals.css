@@ -97,3 +97,5 @@
 .people-tabs [data-slot=tabs-trigger]{white-space:nowrap}
 
 .crew-button b:only-child{border-right:0;padding-right:0}.crew-names{display:block;flex-basis:100%;color:#7b8799;font-size:12px;font-weight:400}
+.link-button{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-decoration:underline}
+.project-link,.project-merge{margin:10px 0}.project-link select,.project-merge select{min-height:36px;max-width:100%;border:1px solid #d5dbe6;border-radius:8px;padding:0 8px;background:inherit;color:inherit}
