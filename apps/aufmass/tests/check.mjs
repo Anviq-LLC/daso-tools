@@ -92,6 +92,12 @@ try{
    await call('addNuTeam',{nuTeamId:'nope'},400);
    await call('addNuTeam',{nuTeamId:'t9'});await call('addNuTeam',{nuTeamId:'t9'});
    const added=(await state()).projects[0].teams.filter(t=>t.nuTeamId==='t9');assert.equal(added.length,1,'adding twice changes nothing');assert.equal(added[0].code,'Team 9 Z');assert.deepEqual(added[0].members.map(m=>m.name),['Zora Neu']);assert.equal(added[0].nuId,'co2');
+  {
+   // Old teams of a firm the Nachunternehmer tool does not hold are dropped once it leads.
+   const cur=(await state()).projects[0],old={id:'old-x',code:'T9',company:'Altfirma',members:[{name:'Niemand',role:'fitter',hourlyRate:null}],planId:cur.planId};
+   await call('seedTeams',{teams:[...cur.teams,old]});
+   assert(!(await state()).projects[0].teams.some(t=>t.id==='old-x'),'legacy teams without a Nachunternehmer match are removed');
+  }
   }assert.deepEqual(mine[0].legacyCodes,['T7F'],'the old code is remembered so saved reports show the new name');}
   await nu.batch(['nu_settings','nu_firms','nu_teams','nu_workers','nu_agreements'].map(t=>nu.prepare('DROP TABLE '+t)));
   await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(true))).run();

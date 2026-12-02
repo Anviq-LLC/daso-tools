@@ -199,9 +199,18 @@ async function syncPlanProjects(){
     const live=new Set(nts.teams.map(g=>g.id));for(const list of [teams,added])for(let i=list.length-1;i>=0;i--){const x=list[i];if(ofFirm(x)&&(x.nuTeamId?!live.has(x.nuTeamId):old.includes(x)))list.splice(i,1);}
     continue;
    }
+   // With Nachunternehmer leading, a firm it does not hold (or holds without teams) gets no placeholder team; its old teams go.
+   if(nuDir){for(const list of [teams,added])for(let i=list.length-1;i>=0;i--)if(list[i].planId===a.contractorId&&!list[i].nuTeamId)list.splice(i,1);continue;}
    const nt=nuDir?nuTeam(nuDir,name,p.planId!):null;
    if(t){t.planId=a.contractorId;t.company=name;if(!teamMembers(t).some(m=>m.name))t.members=workers;if(nt)Object.assign(t,applyNuTeam(t,nt,teamMembers(t)));}
    else if(name){let n=1;while([...codes].some(c=>c.match(/^T(\d+)/)?.[1]===String(n)))n++;const letters=name.replace(/[^\p{L}]/gu,'').toUpperCase(),tags=new Set([...codes].map(c=>c.replace(/^T\d+/,'')));let len=Math.min(1,letters.length);while(len<letters.length&&tags.has(letters.slice(0,len)))len++;const code='T'+n+letters.slice(0,len);codes.add(code);added.push(nt?applyNuTeam({code,company:name,planId:a.contractorId,members:workers},nt,workers):{code,company:name,planId:a.contractorId,members:workers});}
+  }
+  // Old teams without a Nachunternehmer team (firm no longer assigned here, or never in Nachunternehmer): match them by their people, drop the rest.
+  if(nuDir)for(let i=teams.length-1;i>=0;i--){
+   const t=teams[i];if(t.nuTeamId)continue;
+   const firm=nuTeams(nuDir,t.company,p.planId!),names=new Set(teamMembers(t).map(m=>m.name.trim().toLowerCase())),g=firm?.teams.find(x=>x.members.some(m=>names.has(m.name.trim().toLowerCase())));
+   teams.splice(i,1);
+   if(g&&!teams.some(x=>x.nuTeamId===g.id)&&!added.some(x=>x.nuTeamId===g.id)){try{const all=addNuTeam([...teams,...added],nuDir,g.id,p.planId!),fresh=all[all.length-1];fresh.legacyCodes=[...new Set([...(t.legacyCodes||[]),t.code])];added.push(fresh);}catch{/* the team vanished meanwhile */}}
   }
   // Teams added by hand from the Nachunternehmer list follow their team there even when Einteilung does not assign the firm.
   if(nuDir)for(let i=teams.length-1;i>=0;i--){const t=teams[i];if(!t.nuTeamId||!t.nuId||doneFirms.has(t.nuId))continue;const firm=nuDir.companies.find(c=>c.id===t.nuId&&!c.archived),g=firm&&nuTeams(nuDir,firm.name,p.planId!)?.teams.find(x=>x.id===t.nuTeamId);if(!g)teams.splice(i,1);else Object.assign(t,applyNuTeam(t,{companyId:t.nuId,members:g.members},teamMembers(t)));}
