@@ -12,7 +12,7 @@ import {manualPositionDetails,positionNumberKey} from '@/lib/manual-positions';
 import {approvedLVDescriptionChanges} from '@/lib/approved-lv-descriptions';
 import {canonicalCrews,reportCrews,measurementHoursIssues} from '@/lib/report-crews';
 import {readPlan,readNuDirectory} from '@/lib/plan';
-import {nuTeam,applyNuTeam} from '@/lib/nu-team';
+import {nuTeam,nuTeams,applyNuTeam} from '@/lib/nu-team';
 import {env} from 'cloudflare:workers';
 
 function text(v:unknown,max=2000){return String(v??'').trim().slice(0,max);}
@@ -179,6 +179,22 @@ async function syncPlanProjects(){
   const codes=new Set(teams.map(t=>t.code)),added:ProjectTeam[]=[];
   for(const a of mine){
    const name=a.name.trim(),workers:TeamMember[]=[name,...(a.max>=2?[name+' 2']:[])].map(n=>({name:n,role:'fitter',hourlyRate:null})),t=teams.find(x=>x.planId===a.contractorId)||teams.find(x=>!x.planId&&x.company.trim().toLowerCase()===name.toLowerCase());
+   const nts=nuDir?nuTeams(nuDir,name,p.planId!):null;
+   if(nts?.teams.length){
+    // One team per Nachunternehmer team, labelled with its name plus the firm's short tag; a clash with another firm's tag adds the next letter.
+    const firm=[...teams,...added].filter(x=>x.planId===a.contractorId),letters=name.replace(/[^\p{L}]/gu,'').toUpperCase()||'X',legacy=(c:string)=>/^T\d+/.test(c)?c.replace(/^T\d+/,''):'',others=new Set([...teams,...added].filter(x=>x.planId!==a.contractorId).map(x=>x.tag??legacy(x.code)).filter(Boolean));
+    let tag=firm.map(x=>x.tag).find(Boolean)||'';if(!tag){let len=1;while(len<letters.length&&others.has(letters.slice(0,len)))len++;tag=letters.slice(0,len);}
+    for(const g of nts.teams){
+     const nu={companyId:nts.companyId,members:g.members};let hit=[...teams,...added].find(x=>x.nuTeamId===g.id&&x.planId===a.contractorId);
+     // A team made before per-team sync keeps its code, so saved reports still match.
+     if(!hit&&nts.teams.indexOf(g)===0)hit=firm.find(x=>!x.nuTeamId);
+     if(hit){hit.planId=a.contractorId;hit.company=name;hit.nuTeamId=g.id;hit.tag=hit.tag||tag;Object.assign(hit,applyNuTeam(hit,nu,teamMembers(hit)));continue;}
+     let code=g.name+' '+tag,n=2;while(codes.has(code))code=g.name+' '+tag+' '+n++;codes.add(code);added.push(applyNuTeam({code,company:name,planId:a.contractorId,nuTeamId:g.id,tag,members:[] as TeamMember[]},nu,[]));
+    }
+    // Teams that no longer exist in Nachunternehmer disappear here; saved reports keep their own copy.
+    const live=new Set(nts.teams.map(g=>g.id));for(const list of [teams,added])for(let i=list.length-1;i>=0;i--)if(list[i].planId===a.contractorId&&list[i].nuTeamId&&!live.has(list[i].nuTeamId!))list.splice(i,1);
+    continue;
+   }
    const nt=nuDir?nuTeam(nuDir,name,p.planId!):null;
    if(t){t.planId=a.contractorId;t.company=name;if(!teamMembers(t).some(m=>m.name))t.members=workers;if(nt)Object.assign(t,applyNuTeam(t,nt,teamMembers(t)));}
    else if(name){let n=1;while([...codes].some(c=>c.match(/^T(\d+)/)?.[1]===String(n)))n++;const letters=name.replace(/[^\p{L}]/gu,'').toUpperCase(),tags=new Set([...codes].map(c=>c.replace(/^T\d+/,'')));let len=Math.min(1,letters.length);while(len<letters.length&&tags.has(letters.slice(0,len)))len++;const code='T'+n+letters.slice(0,len);codes.add(code);added.push(nt?applyNuTeam({code,company:name,planId:a.contractorId,members:workers},nt,workers):{code,company:name,planId:a.contractorId,members:workers});}

@@ -1,7 +1,16 @@
 import type {TeamMember} from './types';
-export type NuDirectory={companies:{id:string;name:string;aliases?:string[];archived?:boolean}[];workers:{companyId:string;name:string;role?:string;archived?:boolean}[];projectAgreements:{companyId:string;projectId?:string|null;allProjects?:boolean;fitterRateCents?:number|null;foremanRateCents?:number|null}[]};
+export type NuDirectory={companies:{id:string;name:string;aliases?:string[];archived?:boolean}[];teams?:{id:string;companyId:string;name:string}[];workers:{companyId:string;teamId?:string|null;name:string;role?:string;archived?:boolean}[];projectAgreements:{companyId:string;projectId?:string|null;allProjects?:boolean;fitterRateCents?:number|null;foremanRateCents?:number|null}[]};
 const key=(v:string)=>v.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 // A firm's people and rates as the Nachunternehmer tool holds them; a project agreement wins over the all-projects rate.
+// The firm's teams as the Nachunternehmer tool holds them; workers without a team form one team of their own.
+export function nuTeams(dir:NuDirectory,firm:string,planProjectId:string):{companyId:string;name:string;teams:{id:string;name:string;members:TeamMember[]}[]}|null{
+ const nu=nuTeam(dir,firm,planProjectId);if(!nu)return null;
+ const own=(dir.teams||[]).filter(t=>t.companyId===nu.companyId),ids=new Set(own.map(t=>t.id)),workers=dir.workers.filter(w=>w.companyId===nu.companyId&&!w.archived&&w.name.trim());
+ const byName=new Map(nu.members.map(m=>[m.name,m])),groups=own.map(t=>({id:t.id,name:t.name.trim()||'Team',members:workers.filter(w=>w.teamId===t.id).map(w=>byName.get(w.name.trim())).filter((m):m is TeamMember=>!!m)}));
+ const loose=workers.filter(w=>!w.teamId||!ids.has(w.teamId)).map(w=>byName.get(w.name.trim())).filter((m):m is TeamMember=>!!m);
+ if(loose.length)groups.push({id:'none',name:own.length?'Ohne Team':'Team 1',members:loose});
+ return{companyId:nu.companyId,name:nu.name,teams:groups.filter(g=>g.members.length)};
+}
 export function nuTeam(dir:NuDirectory,firm:string,planProjectId:string):{companyId:string;name:string;members:TeamMember[]}|null{
  const company=dir.companies.find(c=>!c.archived&&[c.name,...(c.aliases||[])].some(n=>key(n)===key(firm)));if(!company)return null;
  const own=dir.projectAgreements.filter(a=>a.companyId===company.id),agreement=own.find(a=>!a.allProjects&&a.projectId===planProjectId)??own.find(a=>a.allProjects);
