@@ -7,6 +7,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const targets = [
   'apps/nachunternehmer/dist/daso-tokens.css',
   'apps/mitarbeiter/dist/daso-tokens.css',
+  'apps/portal/dist/daso-tokens.css',
 ];
 for (const t of targets) copyFileSync(join(root, 'design/daso-tokens.css'), join(root, t));
 console.log('synced', targets.length, 'copies');
