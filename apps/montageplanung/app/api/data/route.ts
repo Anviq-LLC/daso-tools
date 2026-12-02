@@ -1,6 +1,7 @@
 import { db, currentUser, dataVersion, bumpVersion, readNuFirms, readMitarbeiter, type CurrentUser } from '@/db/raw';
 import { employeeMirror } from '@/lib/employee-mirror';
 import { nuFirmName, contractorRenames } from '@/lib/nu-firms';
+import { mergeContractorStatements } from '@/lib/merge-contractors';
 import { z } from 'zod';
 import { workdays } from '@/lib/workdays';
 const id=z.string().uuid();
@@ -9,13 +10,14 @@ const geo=z.object({lat:z.number().min(-90).max(90),lng:z.number().min(-180).max
 const accessRole=z.enum(['planer','obermonteur','monteur','buchhaltung']);
 const managementActions=new Set(['customer','contact','resource','reorderResources','reorderProjects','archiveProject','archiveResource','project','deleteContact','deleteCustomer','assign','deleteAssignment','unassign','delete','copyWeek','moveAssignment']);
 function out(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}})}
-const logged=new Set(['user','deleteUser','employee','resource','archiveResource','archiveProject','project','delete','assign','deleteAssignment','unassign','customer','contact','deleteCustomer','deleteContact','requestVacation','withdrawVacation','decideVacation','copyWeek','moveAssignment']);
+const logged=new Set(['user','deleteUser','employee','resource','archiveResource','mergeContractors','archiveProject','project','delete','assign','deleteAssignment','unassign','customer','contact','deleteCustomer','deleteContact','requestVacation','withdrawVacation','decideVacation','copyWeek','moveAssignment']);
 const nameOf=async(d:D1Database,sql:string,...args:unknown[])=>((await d.prepare(sql).bind(...args).first<any>())?.name as string|undefined)||'';
 const assignmentName="SELECT r.name||', '||a.day||', '||COALESCE(p.name,a.assignment_type) AS name FROM assignments a JOIN resources r ON r.id=a.resource_id LEFT JOIN projects p ON p.id=a.project_id WHERE a.id=?";
 async function auditTarget(d:D1Database,b:any):Promise<string>{
   switch(b.action){
     case 'user':case 'employee':case 'resource':case 'project':case 'customer':case 'contact':return String(b.name||b.email||'');
     case 'deleteUser':return nameOf(d,'SELECT email AS name FROM users WHERE id=?',b.id);
+    case 'mergeContractors':return nameOf(d,'SELECT name FROM resources WHERE id=?',b.fromId);
     case 'archiveResource':return nameOf(d,'SELECT name FROM resources WHERE id=?',b.id);
     case 'archiveProject':return nameOf(d,'SELECT name FROM projects WHERE id=?',b.id);
     case 'delete':return nameOf(d,b.kind==='resource'?'SELECT name FROM resources WHERE id=?':'SELECT name FROM projects WHERE id=?',b.id);
@@ -100,6 +102,12 @@ else if(b.action==='resource'){const v=z.object({id:id.optional(),name:z.string(
 else if(b.action==='reorderResources'){const v=z.object({resourceIds:z.array(id).min(1)}).parse(b);await d.batch(v.resourceIds.map((resourceId,index)=>d.prepare('UPDATE resources SET sort_order=? WHERE id=?').bind(index,resourceId)))}
 else if(b.action==='project'){const v=z.object({id:id.optional(),name:z.string().trim().min(1).max(120),address:z.string().max(300),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),customerId:id.nullable().optional(),foremanId:id.nullable().optional(),projectEmail:z.string().email().or(z.literal('')).nullable().optional(),orderNumber:z.string().max(80).optional(),projectNumber:z.string().max(80).optional(),hourlyRate:z.string().max(40).optional(),notes:z.string().max(2000).optional(),customerName:z.string().max(160).optional(),customerAddress:z.string().max(300).optional()}).parse(b);let customerId=v.customerId||null;if(!customerId&&v.customerName){customerId=crypto.randomUUID();await d.prepare('INSERT INTO customers(id,name,address) VALUES(?,?,?)').bind(customerId,v.customerName,v.customerAddress||'').run()}if(v.id)await d.prepare('UPDATE projects SET name=?,address=?,color=?,customer_id=?,foreman_id=?,project_email=?,order_number=?,project_number=?,hourly_rate=?,notes=? WHERE id=?').bind(v.name,v.address,v.color,customerId,v.foremanId||null,v.projectEmail||null,v.orderNumber||null,v.projectNumber||null,v.hourlyRate||null,v.notes||null,v.id).run();else await d.prepare('INSERT INTO projects(id,name,address,color,customer_id,foreman_id,project_email,order_number,project_number,hourly_rate,notes,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MIN(sort_order),0)-1 FROM projects))').bind(crypto.randomUUID(),v.name,v.address,v.color,customerId,v.foremanId||null,v.projectEmail||null,v.orderNumber||null,v.projectNumber||null,v.hourlyRate||null,v.notes||null).run()}
 else if(b.action==='reorderProjects'){const v=z.object({projectIds:z.array(id).min(1)}).parse(b);await d.batch(v.projectIds.map((projectId,index)=>d.prepare('UPDATE projects SET sort_order=? WHERE id=?').bind(index,projectId)))}
+else if(b.action==='mergeContractors'){
+ // Two entries for the same firm become one: plannings move to the target (same project and day add up), then the duplicate is archived.
+ const v=z.object({fromId:id,intoId:id}).parse(b);if(v.fromId===v.intoId)return out({error:'Bitte zwei verschiedene Einträge wählen.'},400);
+ const both=(await d.prepare("SELECT id FROM resources WHERE kind='contractor' AND archived_at IS NULL AND id IN (?,?)").bind(v.fromId,v.intoId).all<{id:string}>()).results;if(both.length!==2)return out({error:'Beide Nachunternehmer müssen aktiv sein.'},400);
+ await d.batch(mergeContractorStatements(v.fromId,v.intoId,new Date().toISOString()).map(x=>d.prepare(x.sql).bind(...x.args)));
+}
 else if(b.action==='archiveResource'){const v=z.object({id,archived:z.boolean()}).parse(b);await d.prepare('UPDATE resources SET archived_at=? WHERE id=?').bind(v.archived?new Date().toISOString():null,v.id).run()}
 else if(b.action==='employee'){const v=z.object({id:id.optional(),name:z.string().trim().min(1).max(100),role:z.enum(['Monteur','Obermonteur']),email:z.union([z.string().trim().email(),z.literal('')]),accessRole}).parse(b);const email=v.email.toLowerCase(),rid=v.id||crypto.randomUUID();const existing=v.id?await d.prepare('SELECT id FROM users WHERE resource_id=?').bind(rid).first<any>():null;if(existing&&existing.id===user.id&&v.accessRole!=='planer')return out({error:'Die eigene Planer-Rolle kann nicht geändert werden.'},400);const stmts=[v.id?d.prepare("UPDATE resources SET name=?,role=? WHERE id=? AND kind='employee'").bind(v.name,v.role,rid):d.prepare('INSERT INTO resources(id,name,kind,role) VALUES(?,?,?,?)').bind(rid,v.name,'employee',v.role)];if(email)stmts.push(existing?d.prepare('UPDATE users SET email=?,name=?,access_role=? WHERE id=?').bind(email,v.name,v.accessRole,existing.id):d.prepare('INSERT INTO users(id,email,name,access_role,resource_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),email,v.name,v.accessRole,rid));try{await d.batch(stmts)}catch{return out({error:'Diese E-Mail-Adresse hat bereits einen Zugang.'},409)}}
 else if(b.action==='archiveProject'){const v=z.object({id,archived:z.boolean()}).parse(b);await d.prepare('UPDATE projects SET archived_at=? WHERE id=?').bind(v.archived?new Date().toISOString():null,v.id).run()}
