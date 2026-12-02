@@ -1,4 +1,4 @@
-import type {TeamMember} from './types';
+import type {ProjectTeam,TeamMember} from './types';
 export type NuDirectory={companies:{id:string;name:string;aliases?:string[];archived?:boolean;rate?:number|null}[];teams?:{id:string;companyId:string;name:string}[];workers:{companyId:string;teamId?:string|null;name:string;role?:string;archived?:boolean;rate?:number|null}[];projectAgreements:{companyId:string;projectId?:string|null;allProjects?:boolean;fitterRateCents?:number|null;foremanRateCents?:number|null}[]};
 const key=(v:string)=>v.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 // A firm's people and rates as the Nachunternehmer tool holds them. A project agreement wins over the all-projects rate; without one the worker's own rate, then the firm's standard rate (both stored in euros there) apply.
@@ -22,4 +22,22 @@ export function nuTeam(dir:NuDirectory,firm:string,planProjectId:string):{compan
 export function applyNuTeam<T extends {members?:TeamMember[];employees?:[string,string];hourlyRate?:number|null;nuId?:string}>(team:T,nu:{companyId:string;members:TeamMember[]},current:TeamMember[]):T{
  if(!nu.members.length)return team;
  return{...team,nuId:nu.companyId,members:nu.members.map(m=>({...m,hourlyRate:m.hourlyRate??current.find(c=>c.name===m.name)?.hourlyRate??null}))};
+}
+
+// Every active firm with its teams, for the "Nachunternehmer hinzufügen" picker. No rates.
+export function nuTeamChoices(dir:NuDirectory):{companyId:string;company:string;teams:{id:string;name:string;people:number}[]}[]{
+ return dir.companies.filter(c=>!c.archived).map(c=>{const t=nuTeams(dir,c.name,'');return t?{companyId:t.companyId,company:t.name,teams:t.teams.map(g=>({id:g.id,name:g.name,people:g.members.length}))}:null;}).filter((x):x is NonNullable<typeof x>=>!!x&&x.teams.length>0).sort((a,b)=>a.company.localeCompare(b.company,'de'));
+}
+// Adds one Nachunternehmer team to a project: team name plus the firm's short tag, unique inside the project.
+export function addNuTeam(teams:ProjectTeam[],dir:NuDirectory,nuTeamId:string,planProjectId:string):ProjectTeam[]{
+ for(const c of dir.companies.filter(x=>!x.archived)){
+  const firm=nuTeams(dir,c.name,planProjectId),g=firm?.teams.find(x=>x.id===nuTeamId);if(!firm||!g)continue;
+  if(teams.some(t=>t.nuTeamId===nuTeamId))return teams;
+  const mine=teams.filter(t=>t.nuId===firm.companyId||t.company===firm.name),legacy=(c:string)=>/^T\d+/.test(c)?c.replace(/^T\d+/,''):'',others=new Set(teams.filter(t=>!mine.includes(t)).map(t=>t.tag??legacy(t.code)).filter(Boolean)),letters=firm.name.replace(/[^\p{L}]/gu,'').toUpperCase()||'X';
+  let tag=mine.map(t=>t.tag).find(Boolean)||'';if(!tag){let len=1;while(len<letters.length&&others.has(letters.slice(0,len)))len++;tag=letters.slice(0,len);}
+  let code=g.name+' '+tag,n=2;while(teams.some(t=>t.code===code))code=g.name+' '+tag+' '+n++;
+  const planId=mine.find(t=>t.planId)?.planId;
+  return[...teams,applyNuTeam({code,company:firm.name,...(planId?{planId}:{}),nuTeamId,tag,members:[] as TeamMember[]},{companyId:firm.companyId,members:g.members},[])];
+ }
+ throw Error('Dieses Team gibt es im Nachunternehmer-Tool nicht.');
 }

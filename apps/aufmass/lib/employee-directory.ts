@@ -32,3 +32,30 @@ export async function employeeDirectory(projects:Project[],stored?:EmployeeDirec
  const employees=mergeProjectEmployees(projects),hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(employees)));
  return{id:EMPLOYEE_DIRECTORY_ID,employees,token:'legacy-'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''),updatedAt:''};
 }
+
+// The same person written differently ("Müller Jan", "jan  muller") gets the same key.
+export const personKey=(name:string)=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(' ');
+// Makes the roster follow Montageplanung: links people by id or by (loosely compared) name, folds doubles into the linked entry
+// (the old id stays as an alias so saved reports still resolve), and hides entries Montageplanung does not know.
+export function reconcilePlanEmployees(current:ProjectEmployee[],people:{id:string;name:string}[]):{employees:ProjectEmployee[];incoming:ProjectEmployee[];changed:boolean}{
+ const employees=current.map(e=>({...e})),incoming:ProjectEmployee[]=[];let changed=false;
+ const full=(e:{firstName:string;lastName:string})=>personKey(e.firstName+' '+e.lastName);
+ for(const person of people){
+  const parts=person.name.trim().split(/\s+/);if(parts.length<2)continue;
+  const firstName=parts.slice(0,-1).join(' '),lastName=parts[parts.length-1],key=personKey(person.name);
+  const hit=employees.find(e=>e.planId===person.id)||employees.find(e=>!e.planId&&full(e)===key);
+  if(hit){if(hit.planId!==person.id||hit.firstName!==firstName||hit.lastName!==lastName||hit.inactive){hit.planId=person.id;hit.firstName=firstName;hit.lastName=lastName;delete hit.inactive;changed=true;}}
+  else incoming.push({id:crypto.randomUUID(),firstName,lastName,code:'',planId:person.id});
+ }
+ // Doubles: an unlinked entry with the same person as a linked one is folded into the linked entry.
+ if(people.length){
+  for(const linked of employees.filter(e=>e.planId)){
+   for(let i=employees.length-1;i>=0;i--){const e=employees[i];if(e.planId||full(e)!==full(linked))continue;linked.legacyIds=[...new Set([...(linked.legacyIds||[]),e.id,...(e.legacyIds||[])])];employees.splice(i,1);changed=true;}
+  }
+  const known=new Set(people.map(x=>x.id));
+  for(const e of employees)if(e.planId&&!known.has(e.planId)&&!e.inactive){e.inactive=true;changed=true;}
+  // Entries Montageplanung does not know stay for old reports but are no longer offered.
+  for(const e of employees)if(!e.planId&&!e.inactive){e.inactive=true;changed=true;}
+ }
+ return{employees,incoming,changed};
+}
