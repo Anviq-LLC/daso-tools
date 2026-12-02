@@ -4,7 +4,7 @@ export async function checkLinkedExtras({call,state,upload,business,weeks,pdf,PD
  const linked=await import('/tmp/aufmass-tests/modules/linked-extras.js'),time=await import('/tmp/aufmass-tests/modules/time-reports.js'),drafts=await import('/tmp/aufmass-tests/modules/report-drafts.js');
  const rates=time.defaultTimeRates();for(const role of ['fitter','foreman'])Object.assign(rates[role],{billingHourly:role==='fitter'?6000:7000,allowanceBilling:1000});
  const projectId=(await call('saveProject',{projectId:'',project:{name:'Aufmaß mit Mehraufwand',number:'LINKED-2026',factor:.9,deadlineDays:2,timeRates:rates}})).id;setProjectId(projectId);let data=await state(),project=data.projects.find(p=>p.id===projectId);
- await call('saveProjectTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Montagepartner',employees:['Karl Monteur','Klaus Monteur'],hourlyRate:3200}]});
+ await call('seedTeams',{updatedAt:project.updatedAt,teams:[{code:'T1',company:'Montagepartner',employees:['Karl Monteur','Klaus Monteur'],hourlyRate:3200}]});
  await call('importLV',{positions:[{number:'1.10',description:'Wickelfalzrohr NW 100',unit:'m',price:10000}]});data=await state();project=data.projects.find(p=>p.id===projectId);const person=project.employees[0],position=data.positions[0];
  const parentId=(await call('saveReport',{report:{date:'2026-10-19',endDate:'2026-10-19',team:'',crews:[{id:'own',team:person.code,employeeMembers:[{employeeId:person.id,trial:false}],teamWork:null,share:5000},{id:'sub',team:'T1',employeeMembers:[],teamWork:{code:'T1',company:'fake',hourlyRate:1,workers:[{name:'fake',hours:6},{name:'fake',hours:6}]},share:5000}],author:'Obermonteur',area:'EG',note:'Aufmaß',lines:[{positionId:position.id,quantity:10,remark:''}]}})).id;
  {

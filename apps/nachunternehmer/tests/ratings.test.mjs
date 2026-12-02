@@ -131,3 +131,22 @@ test('ratingsView, withRatings and setRating on their own', () => {
   assert.equal(seedState.workers[0].assessment, null, 'input stays untouched');
   assert.throws(() => setRating({}, seedState, 'zz', good, 'a@x', 'now'), /nicht gefunden/);
 });
+
+test('Obermonteur adds teams and workers to existing firms only', async () => {
+  const { call } = await setup();
+  const before = await (await call('boss@x.invalid', 'GET', '/api/state')).json();
+  const t = await call('ober@x.invalid', 'POST', '/api/roster', { op: 'team', companyId: 'c1', name: 'Team 2' });
+  assert.equal(t.status, 200);
+  const view = (await t.json()).state, team = view.teams.find((x) => x.name === 'Team 2');
+  assert.ok(team);
+  assert.equal((await call('ober@x.invalid', 'POST', '/api/roster', { op: 'team', companyId: 'c1', name: 'team 2' })).status, 400, 'duplicate team');
+  const w = await call('ober@x.invalid', 'POST', '/api/roster', { op: 'worker', companyId: 'c1', teamId: team.id, name: 'Neu Monteur', role: 'Obermonteur', rate: 99 });
+  assert.equal(w.status, 200);
+  const full = await (await call('boss@x.invalid', 'GET', '/api/state')).json();
+  assert.notEqual(full.token, before.token);
+  const added = full.state.workers.find((x) => x.name === 'Neu Monteur');
+  assert.deepEqual([added.role, added.teamId, added.rate], ['Obermonteur', team.id, null], 'no rate can be set');
+  for (const bad of [{ op: 'company', name: 'Neue Firma' }, { op: 'team', companyId: 'nope', name: 'X' }, { op: 'worker', companyId: 'c1', teamId: 't9', name: 'Ab Cd', role: 'Monteur' }, { op: 'worker', companyId: 'c1', teamId: 't1', name: 'Max Muster', role: 'Monteur' }, { op: 'worker', companyId: 'c1', teamId: 't1', name: 'Einname', role: 'Monteur' }]) assert.equal((await call('ober@x.invalid', 'POST', '/api/roster', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await call('monteur@x.invalid', 'POST', '/api/roster', { op: 'team', companyId: 'c1', name: 'Z' })).status, 401);
+  assert.equal((await (await call('boss@x.invalid', 'GET', '/api/state')).json()).state.companies.length, 1);
+});

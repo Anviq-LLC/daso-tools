@@ -3,6 +3,7 @@ import { directory } from './directory.js';
 import { withRatings, ratingsView, setRating } from './ratings.js';
 import { loadExport } from './source.js';
 import { syncMaster } from './master.js';
+import { addToRoster } from './roster.js';
 
 const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const part = (s) => JSON.parse(new TextDecoder().decode(b64(s)));
@@ -51,6 +52,27 @@ async function saveRating(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
+async function saveRoster(request, env, email) {
+  const text = await request.text();
+  let body;
+  try { body = text.length < 5_000 ? JSON.parse(text) : null; } catch { body = null; }
+  if (!body) return json({ error: 'Ungültige Anfrage.' }, 400);
+  for (let i = 0; i < 3; i++) {
+    const { state, token } = await loadState(env.DB);
+    if (!state) return json({ error: 'Keine Daten vorhanden.' }, 400);
+    let next;
+    try { next = addToRoster(state, body, crypto.randomUUID()); } catch (e) { return json({ error: e.message }, 400); }
+    const data = JSON.stringify(next), r = await saveState(env.DB, data, token, email);
+    if (r.status === 200) {
+      await syncMaster(env.DB, data);
+      const { state: ratings } = await loadRow(env.DB, 'ratings');
+      return json({ ok: true, state: ratingsView(withRatings(next, ratings || {})) });
+    }
+    if (r.status !== 409) return json({ error: 'Nicht gespeichert.' }, r.status);
+  }
+  return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -76,6 +98,7 @@ export default {
     if (!email) return json({ error: 'Bitte anmelden.' }, 401);
 
     if (path === '/api/ratings' && request.method === 'PUT') return saveRating(request, env, email);
+    if (path === '/api/roster' && request.method === 'POST') return saveRoster(request, env, email);
     if (role !== 'full') {
       if (path === '/api/state' && request.method === 'GET') {
         const { state } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');

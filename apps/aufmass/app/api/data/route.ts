@@ -163,11 +163,14 @@ async function syncPlanProjects(){
  // Contractors become teams only in projects where Montageplanung assigns them.
  const rows2=await db().prepare("SELECT data FROM records WHERE kind = 'project'").all<{data:string}>();
  const cleaned=await db().prepare("SELECT 1 AS n FROM records WHERE id = 'migration:plan-teams-1'").first();
+ const manualGone=await db().prepare("SELECT 1 AS n FROM records WHERE id = 'migration:manual-teams-1'").first();
  const nuDir=await readNuDirectory();
  for(const row of rows2.results){
   const p=JSON.parse(row.data) as Project;if(!p.planId)continue;
   const mine=plan.assigned.filter(a=>a.projectId===p.planId),assignedNames=new Set(mine.map(a=>a.name.trim().toLowerCase())),contractorNames=new Set(plan.contractors.map(c=>c.name.trim().toLowerCase()));
   let teams=(p.teams||[]).map(t=>({...t}));
+  // Teams typed in by hand in earlier versions are removed once; saved reports keep their own snapshot.
+  if(!manualGone)teams=teams.filter(t=>t.planId||t.nuId);
   if(!cleaned){
    // Remove placeholder teams that an earlier version added to every project, unless a report already uses them.
    const used=new Set((await db().prepare("SELECT data FROM records WHERE kind = 'report' AND project_id = ?").bind(p.id).all<{data:string}>()).results.flatMap(r=>reportCrews(JSON.parse(r.data) as Report).map(c=>c.team)));
@@ -184,6 +187,7 @@ async function syncPlanProjects(){
   if(JSON.stringify(next)!==JSON.stringify(p.teams||[])){try{await commit(p.id,'Nachunternehmer aus Montageplanung','Montageplanung',[{kind:'project',value:{...p,teams:next,updatedAt:new Date().toISOString()} as Project}],[],added.map(t=>t.company).join(', '));}catch{/* retried on the next load */}}
  }
  if(!cleaned)await db().prepare("INSERT OR IGNORE INTO records (id,kind,project_id,data,updated_at) VALUES ('migration:plan-teams-1','migration','system','{}',?)").bind(new Date().toISOString()).run();
+ if(!manualGone)await db().prepare("INSERT OR IGNORE INTO records (id,kind,project_id,data,updated_at) VALUES ('migration:manual-teams-1','migration','system','{}',?)").bind(new Date().toISOString()).run();
 }
 
 function projectValues(v:Project,id:string,now:string):Project{
@@ -192,7 +196,8 @@ function projectValues(v:Project,id:string,now:string):Project{
 
 // An unreachable planning database must not block saving; the names are then not checked.
 async function planContractors(){try{return (await readPlan()).contractors;}catch{return [];}}
-function projectTeams(input:ProjectTeam[],previous:ProjectTeam[]=[],contractors:{id:string;name:string}[]=[]):ProjectTeam[]{need(Array.isArray(input)&&input.length<=100,'Bitte höchstens 100 Teams hinterlegen.');const codes=new Set<string>();const teams:ProjectTeam[]=input.map(t=>{const code=text(t.code,80);need(code&&!codes.has(code),'Teamkürzel fehlt oder ist doppelt.');codes.add(code);const locked=previous.find(x=>x.code===code&&x.nuId);if(locked)return locked;const members=teamMembers(t);need(members.length<=20,'Bitte höchstens 20 Mitarbeiter je Team hinterlegen.');const cleanMembers=members.map(m=>{need(m.role==='fitter'||m.role==='foreman','Bitte Monteur oder Obermonteur auswählen.');return{name:text(m.name,160),role:m.role,hourlyRate:m.hourlyRate===null||m.hourlyRate===undefined?null:integer(m.hourlyRate,1e8)};}),prior=previous.find(x=>x.code===code&&x.planId);let company=prior?prior.company:text(t.company,200),planId=prior?.planId;if(!prior&&contractors.length){const key=(v:string)=>v.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' '),hit=contractors.find(c=>c.id===t.planId||key(c.name)===key(company));need(hit,'Nachunternehmer bitte aus der Montageplanung auswählen.');company=hit!.name;planId=hit!.id;}return{code,company,members:cleanMembers,...(planId?{planId}:{})};});for(const prior of previous)if(prior.planId&&!codes.has(prior.code))teams.push(prior);return teams;}
+// Teams come only from Montageplanung and the Nachunternehmer tool; whatever a client sends is ignored.
+function projectTeams(_input:ProjectTeam[],previous:ProjectTeam[]=[],_contractors:{id:string;name:string}[]=[]):ProjectTeam[]{return previous;}
 
 function projectEmployees(input:ProjectEmployee[],previous:ProjectEmployee[]=[]):ProjectEmployee[]{
  need(Array.isArray(input)&&input.length<=500,'Bitte höchstens 500 Mitarbeiter hinterlegen.');const ids=new Set<string>();
