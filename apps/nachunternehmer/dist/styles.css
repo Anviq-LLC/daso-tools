@@ -23,3 +23,6 @@
 .topnavbuttons + *{margin-left:auto}
 /* Same page heading as the other DaSo apps */
 @media(min-width:701px){h1{font-size:26px;font-weight:650;letter-spacing:-.4px}}
+
+/* Abmelden: plain link, Cloudflare Access ends the app and team session */
+.logout{color:var(--accent);font-size:12px;font-weight:500;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;padding:0 8px}.logout:hover{text-decoration:underline}
