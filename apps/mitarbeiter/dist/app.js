@@ -116,7 +116,7 @@ async function viewStaff() {
   const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Mitarbeiter hinzufügen');
   const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Mitarbeiter hinzufügen'; };
   const rows = data.employees.map((e) => h('tr', {},
-    h('td', {}, e.name), h('td', {}, e.role), h('td', {}, e.email || ''),
+    h('td', {}, e.name), h('td', {}, e.role), h('td', {}, e.email || 'E-Mail fehlt'),
     h('td', {}, h('span', { class: 'pill ' + (e.archived_at ? 'amber' : 'green') }, e.archived_at ? 'Archiviert' : 'Aktiv')),
     h('td', {}, h('div', { class: 'actions' },
       btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Mitarbeiter bearbeiten'; f.name.focus(); }),
