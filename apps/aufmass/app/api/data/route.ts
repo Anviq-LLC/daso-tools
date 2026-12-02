@@ -4,7 +4,7 @@ import {weekOf,weekStart,defaultTemplate} from '@/lib/business';
 import {teamMembers} from '@/lib/team-members';
 import type {TeamMember,Project,ProjectTeam,ProjectEmployee,EmployeeDirectory,Position,Report,Line} from '@/lib/types';
 import {assignEmployeeCodes,TRIAL_EMPLOYEE_ID,findEmployee} from '@/lib/employees';
-import {addDirectoryEmployees} from '@/lib/employee-directory';
+import {addDirectoryEmployees,reconcilePlanEmployees} from '@/lib/employee-directory';
 import {remarkAdjustment,adjustedPrice,adjustmentMissing,percentRemark} from '@/lib/line-adjustments';
 import {reportKind,isTimeReport,canonicalTimeSheet,timeLines,timeReportBounds,timeReadiness,validateTimeRates,workMinutes,defaultTimeRates} from '@/lib/time-reports';
 import {contactText,validateProjectContacts} from '@/lib/project-contacts';
@@ -151,15 +151,7 @@ async function syncPlanProjects(){
  const anchor=await db().prepare("SELECT id FROM records WHERE kind = 'project' ORDER BY id LIMIT 1").first<{id:string}>();
  if(!anchor)return;
  try{
-  const directory=await readEmployeeDirectory(),norm=(first:string,last:string)=>(first+' '+last).trim().toLowerCase().replace(/\s+/g,' '),employees=directory.employees.map(e=>({...e})),active=new Set(plan.employees.map(e=>e.id)),incoming:ProjectEmployee[]=[];
-  const byPlan=new Map(employees.filter(e=>e.planId).map(e=>[e.planId!,e])),byName=new Map(employees.filter(e=>!e.planId).map(e=>[norm(e.firstName,e.lastName),e]));let changed=false;
-  for(const person of plan.employees){
-   const parts=person.name.trim().split(/\s+/);if(parts.length<2)continue;
-   const firstName=parts.slice(0,-1).join(' '),lastName=parts[parts.length-1],hit=byPlan.get(person.id)||byName.get(norm(firstName,lastName));
-   if(hit){if(hit.planId!==person.id||hit.firstName!==firstName||hit.lastName!==lastName||hit.inactive){hit.planId=person.id;hit.firstName=firstName;hit.lastName=lastName;delete hit.inactive;changed=true;}byName.delete(norm(firstName,lastName));}
-   else incoming.push({id:crypto.randomUUID(),firstName,lastName,code:'',planId:person.id});
-  }
-  for(const e of employees)if(e.planId&&!active.has(e.planId)&&!e.inactive){e.inactive=true;changed=true;}
+  const directory=await readEmployeeDirectory(),{employees,incoming,changed}=reconcilePlanEmployees(directory.employees,plan.employees.map(e=>({id:e.id,name:e.name})));
   if(changed||incoming.length)await commit(anchor.id,'Mitarbeiter aus Montageplanung','Montageplanung',[],[],incoming.length+' neu',undefined,{value:{...directory,employees:incoming.length?addDirectoryEmployees(employees,incoming):employees,token:crypto.randomUUID(),updatedAt:new Date().toISOString()},expectedToken:directory.token});
  }catch{/* retried on the next load */}
  // Contractors become teams only in projects where Montageplanung assigns them.

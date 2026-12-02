@@ -110,6 +110,17 @@ try{
   dir.projectAgreements=[{companyId:'c',allProjects:true,fitterRateCents:3000,foremanRateCents:null}];
   assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3000,3000,3000],'a project agreement wins');
  }
+ {
+  // The roster follows Einteilung: doubles fold into the linked entry, loose name matches link, unknown people are hidden.
+  const {reconcilePlanEmployees}=await import(out+'/modules/employee-directory.js'),e=(id,first,last,extra={})=>({id,firstName:first,lastName:last,code:'',...extra});
+  const r=reconcilePlanEmployees([e('u1','Jan','Müller'),e('l1','Jan','Muller',{planId:'p1'}),e('u2','Sommer','Karl'),e('u3','Karl','Alt')],[{id:'p1',name:'Jan Muller'},{id:'p2',name:'Karl Sommer'},{id:'p3',name:'Anna Neu'},{id:'p4',name:'Rafal'}]);
+  assert.deepEqual(r.employees.map(x=>x.id).sort(),['l1','u2','u3']);
+  const jan=r.employees.find(x=>x.id==='l1');assert(jan.legacyIds.includes('u1'),'the folded double stays resolvable');
+  const karl=r.employees.find(x=>x.id==='u2');assert.equal(karl.planId,'p2');assert.equal(karl.firstName,'Karl','written the way Einteilung has it');assert(!karl.inactive);
+  assert(r.employees.find(x=>x.id==='u3').inactive,'unknown unlinked people are hidden');
+  assert.deepEqual(r.incoming.map(x=>x.firstName),['Anna'],'single-name entries are skipped');
+  assert.equal(reconcilePlanEmployees([e('u3','Karl','Alt')],[]).employees[0].inactive,undefined,'an empty planning never hides anyone');
+ }
  await call('importLV',{positions:[{number:'1.1',description:'Spiralrohr DN 200 bis 3,5m',unit:'m',price:2383},{number:'1.2',description:'Spiralrohr DN 200 bis 5,5m',unit:'m',price:2860}]});
  let s=await state();const position=s.positions.find(p=>p.number==='1.1');
  const members=[{employeeId:'regular-a',name:'x',code:'FAKE',trial:false},{employeeId:'regular-b',name:'x',code:'FAKE',trial:false}];
