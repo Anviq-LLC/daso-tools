@@ -35,6 +35,7 @@ const headers={'Content-Type':'application/json',...await as('test-user@example.
 let projectId='';
 async function state(){const r=await mf.dispatchFetch('http://test/api/data?project='+projectId,{headers});assert.equal(r.status,200);return r.json();}
 async function call(action,payload={},expected=200,who='test-user'){
+ if(action==='seedTeams'){const id=payload.projectId??projectId,row=await db.prepare("SELECT data FROM records WHERE id = ? AND kind = 'project'").bind(id).first(),next={...JSON.parse(row.data),teams:payload.teams.map(t=>t.members?t:{code:t.code,company:t.company,members:t.employees.filter(Boolean).map(name=>({name,role:'fitter',hourlyRate:t.hourlyRate??null}))}),updatedAt:new Date(Date.now()+1).toISOString()};await db.prepare("UPDATE records SET data = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(next),next.updatedAt,id).run();return{};}// teams normally come only from Montageplanung and Nachunternehmer
  if(action==='saveProject'&&!(payload.projectId??projectId)&&payload.project&&!payload.project.planId&&expected===200)payload={...payload,project:{...payload.project,planId:await linkPlan(plan,payload.project)}};
  if(['saveProjectEmployees','saveProjectPeople'].includes(action)&&payload.employeeDirectoryToken===undefined)payload={...payload,employeeDirectoryToken:(await state()).employeeDirectory.token};
  const r=await mf.dispatchFetch('http://test/api/data',{method:'POST',headers:{'Content-Type':'application/json',...await as(who+'@example.invalid')},body:JSON.stringify({action,projectId,...payload})});
@@ -86,6 +87,7 @@ try{
   assert.deepEqual((await state()).projects[0].teams.find(t=>t.code===team.code).members,team.members,'a Nachunternehmer team cannot be edited here');
   await plan.batch([plan.prepare("DELETE FROM assignments WHERE resource_id='nu-res'"),plan.prepare("DELETE FROM resources WHERE id='nu-res'")]);await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(false))).run();
  }
+ {const cur=(await state()).projects[0];await call('saveProjectTeams',{updatedAt:cur.updatedAt,teams:[...cur.teams,{code:'T9',company:'Von Hand',members:[{name:'X Y',role:'fitter',hourlyRate:1}]}]});assert(!(await state()).projects[0].teams.some(t=>t.code==='T9'),'teams cannot be added by hand');}
  await call('importLV',{positions:[{number:'1.1',description:'Spiralrohr DN 200 bis 3,5m',unit:'m',price:2383},{number:'1.2',description:'Spiralrohr DN 200 bis 5,5m',unit:'m',price:2860}]});
  let s=await state();const position=s.positions.find(p=>p.number==='1.1');
  const members=[{employeeId:'regular-a',name:'x',code:'FAKE',trial:false},{employeeId:'regular-b',name:'x',code:'FAKE',trial:false}];

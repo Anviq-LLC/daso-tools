@@ -20,6 +20,14 @@ export async function putRating(id, assessment) {
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).error) || 'Speichern fehlgeschlagen (' + res.status + ')');
 }
 
+// Obermonteure add teams and workers through their own call; the server returns the refreshed list.
+export async function postRoster(body) {
+  const res = await fetch('/api/roster', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || 'Speichern fehlgeschlagen (' + res.status + ')');
+  return j.state;
+}
+
 function lock() {
   locked = true;
   document.body.insertAdjacentHTML('afterbegin', '<div style="position:fixed;z-index:99999;inset:0 0 auto 0;background:#b42318;color:#fff;padding:14px;text-align:center;font:600 15px sans-serif">Die Daten wurden von jemand anderem geändert. Eigene Änderungen wurden nicht gespeichert. Bitte Seite neu laden.</div>');
