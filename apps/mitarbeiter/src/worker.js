@@ -184,12 +184,14 @@ async function handle(env, who, request, path, url) {
     const blocked = roleGuard({ actorEmail: who.email, target: emp, current: user?.access_role ?? null, next });
     if (blocked) return fail(blocked[1], blocked[0]);
     if (user?.access_role === next) return json(await view(env));
+    // Office staff are not planned on sites, so they have no resource row; the foreign key on users.resource_id would reject the link.
+    const link = (await env.PLAN.prepare('SELECT id FROM resources WHERE id = ?').bind(emp.id).first()) ? emp.id : null;
     let done;
     try {
       done = user
         // One statement checks and writes, so two admins cannot demote the last two Planer at once.
-        ? await env.PLAN.prepare("UPDATE users SET access_role = ?, resource_id = COALESCE(resource_id, ?) WHERE id = ? AND access_role = ? AND (access_role <> 'planer' OR (SELECT COUNT(*) FROM users WHERE access_role = 'planer') > 1)").bind(next, emp.id, user.id, user.access_role).run()
-        : await env.PLAN.prepare('INSERT INTO users (id, email, name, access_role, resource_id) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), emp.email, emp.name, next, emp.id).run();
+        ? await env.PLAN.prepare("UPDATE users SET access_role = ?, resource_id = COALESCE(resource_id, ?) WHERE id = ? AND access_role = ? AND (access_role <> 'planer' OR (SELECT COUNT(*) FROM users WHERE access_role = 'planer') > 1)").bind(next, link, user.id, user.access_role).run()
+        : await env.PLAN.prepare('INSERT INTO users (id, email, name, access_role, resource_id) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), emp.email, emp.name, next, link).run();
     } catch { return fail('Der Zugang konnte nicht gespeichert werden (E-Mail oder Mitarbeiter hat in der Einteilung schon einen Zugang).', 409); }
     if (!done.meta.changes) return fail(user.access_role === 'planer' ? 'Der letzte Planer kann nicht entfernt werden.' : 'Die Rolle wurde inzwischen geändert. Bitte neu laden.', 409);
     try {
