@@ -1,6 +1,6 @@
 import { accessEmail } from './auth.js';
-import { resolveRole, tilesFor } from './roles.js';
-import { lookup, einteilung, ownLeave, openPunch, pendingRequests, isoDay } from './data.js';
+import { resolveRole, tilesFor, toolUrls } from './roles.js';
+import { lookup, einteilung, ownLeave, openPunch, pendingRequests, isoDay, planOverview, employeesWithoutEmail, nuOverview, aufmassOverview } from './data.js';
 import { startPage, planerPage, noAccess } from './view.js';
 
 const html = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
@@ -11,17 +11,21 @@ export async function render(env, email, now = new Date()) {
   if (!role) return html(noAccess(email), 403);
   const name = employee?.name || planUser?.name || email;
   const tiles = tilesFor(role, env);
-  if (role === 'planer') return html(planerPage(name, tiles));
   const from = isoDay(now);
+  if (role === 'planer') {
+    const [plan, requests, noEmail, nu, aufmass] = await Promise.all([planOverview(env, from), pendingRequests(env).catch(() => null), employeesWithoutEmail(env), nuOverview(env), aufmassOverview(env, from)]);
+    return html(planerPage({ name, from, tiles, plan, requests, noEmail, nu, aufmass }));
+  }
   const employeeId = employee?.id || planUser?.resource_id || null;
   const gf = role === 'gf';
-  const [rows, leave, punch, pending] = await Promise.all([
+  const [rows, leave, punch, pending, noEmail] = await Promise.all([
     gf ? null : einteilung(env, planUser?.resource_id || employee?.id, from),
     !gf && employeeId ? ownLeave(env, employeeId, from) : null,
     role === 'buero' && employee ? openPunch(env, employee.id) : undefined,
     role === 'buero' || gf ? pendingRequests(env) : undefined,
+    role === 'buero' || gf ? employeesWithoutEmail(env) : undefined,
   ]);
-  return html(startPage({ name, role, from, rows, leave, punch, pending, tiles }));
+  return html(startPage({ name, role, from, rows, leave, punch, pending, noEmail, tiles, urls: toolUrls(env) }));
 }
 
 export default {

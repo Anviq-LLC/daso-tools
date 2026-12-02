@@ -12,6 +12,7 @@ export const TOOLS = {
   mitarbeiter: { name: 'Mitarbeiter', text: 'Meine Daten, Urlaub, Anwesenheit', host: 'daso-mitarbeiter' },
   lohn: { name: 'Lohn', text: 'Lohnvorbereitung', host: 'daso-lohntool' },
   dashboard: { name: 'Dashboard', text: 'Umsatz und Kosten', host: 'daso-admin-dashboard' },
+  datenqualitaet: { name: 'Datenqualität', text: 'Lücken und Fehler in den Daten', host: 'daso-datenqualitaet' },
 };
 
 // Which tiles each role sees, in this order. Each tool still checks access itself, this only hides links.
@@ -20,7 +21,8 @@ export const ROLE_TOOLS = {
   obermonteur: ['einteilung', 'aufmass', 'nachunternehmer'],
   buero: ['mitarbeiter', 'einteilung', 'aufmass', 'nachunternehmer', 'lohn'],
   gf: ['dashboard', 'einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn'],
-  planer: ['dashboard'],
+  // Planer has access to everything; Datenqualität is for Planer only.
+  planer: ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'dashboard', 'datenqualitaet'],
 };
 
 export function toolUrls(env = {}) {

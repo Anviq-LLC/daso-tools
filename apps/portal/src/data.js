@@ -37,3 +37,39 @@ export async function pendingRequests(env) {
   const r = await env.MA_DB?.prepare("SELECT COUNT(*) AS n FROM vacation_requests WHERE status = 'pending'").first().catch(QUIET);
   return r?.n ?? 0;
 }
+
+// ---- Planer summary cards. Read only SELECTs; each helper returns null when its query fails, so only that card stays empty.
+const monday = (day) => { const wd = (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7; return addDays(day, -wd); };
+
+// Project assignments today and this week (Mo-So), per project.
+export async function planOverview(env, today) {
+  if (!env.PLAN) return null;
+  const from = monday(today);
+  const res = await env.PLAN.prepare(
+    "SELECT COALESCE(p.name, 'Ohne Projekt') AS project, SUM(CASE WHEN a.day = ? THEN 1 ELSE 0 END) AS today, COUNT(*) AS week FROM assignments a LEFT JOIN projects p ON p.id = a.project_id WHERE COALESCE(a.assignment_type, 'project') = 'project' AND a.day >= ? AND a.day <= ? GROUP BY a.project_id, p.name ORDER BY today DESC, week DESC, project LIMIT 12",
+  ).bind(today, from, addDays(from, 6)).all().catch(() => null);
+  return res ? res.results : null;
+}
+
+export async function employeesWithoutEmail(env) {
+  if (!env.MA_DB) return null;
+  const r = await env.MA_DB.prepare("SELECT COUNT(*) AS n FROM employees WHERE archived_at IS NULL AND (email IS NULL OR trim(email) = '')").first().catch(QUIET);
+  return r ? r.n : null;
+}
+
+// Active subcontractor firms and teams of active firms (read only binding NU_DB).
+export async function nuOverview(env) {
+  if (!env.NU_DB) return null;
+  const f = await env.NU_DB.prepare('SELECT COUNT(*) AS n FROM nu_firms WHERE archived = 0').first().catch(QUIET);
+  const t = await env.NU_DB.prepare('SELECT COUNT(*) AS n FROM nu_teams WHERE company_id IN (SELECT id FROM nu_firms WHERE archived = 0)').first().catch(QUIET);
+  return f && t ? { firms: f.n, teams: t.n } : null;
+}
+
+// Aufmaß reports in draft and created today (read only binding AUFMASS_DB, table records, kind report, JSON data).
+export async function aufmassOverview(env, today) {
+  if (!env.AUFMASS_DB) return null;
+  const r = await env.AUFMASS_DB.prepare(
+    "SELECT SUM(CASE WHEN json_extract(data, '$.state') = 'draft' THEN 1 ELSE 0 END) AS drafts, SUM(CASE WHEN substr(json_extract(data, '$.createdAt'), 1, 10) = ? THEN 1 ELSE 0 END) AS created FROM records WHERE kind = 'report'",
+  ).bind(today).first().catch(QUIET);
+  return r ? { drafts: r.drafts ?? 0, created: r.created ?? 0 } : null;
+}
