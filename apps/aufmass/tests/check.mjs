@@ -35,6 +35,10 @@ const headers={'Content-Type':'application/json',...await as('test-user@example.
 let projectId='';
 async function state(){const r=await mf.dispatchFetch('http://test/api/data?project='+projectId,{headers});assert.equal(r.status,200);return r.json();}
 async function call(action,payload={},expected=200,who='test-user'){
+ if(action==='seedEmployees'){// the roster normally comes only from Montageplanung
+  const employees=(await import(out+'/modules/employees.js')).assignEmployeeCodes(payload.employees.map(e=>({...e,code:''})),[]),at=new Date(Date.now()+1).toISOString();
+  const rows=(await db.prepare("SELECT id,data FROM records WHERE kind = 'project'").all()).results;
+  await db.batch([...rows.map(r=>db.prepare('UPDATE records SET data = ? WHERE id = ?').bind(JSON.stringify({...JSON.parse(r.data),employees,updatedAt:at}),r.id)),db.prepare("INSERT INTO records (id,kind,project_id,data,updated_at) VALUES ('daso:employee-directory','employee-directory','system',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at").bind(JSON.stringify({employees,token:crypto.randomUUID(),updatedAt:at}),at)]);return{};}
  if(action==='seedTeams'){const id=payload.projectId??projectId,row=await db.prepare("SELECT data FROM records WHERE id = ? AND kind = 'project'").bind(id).first(),next={...JSON.parse(row.data),teams:payload.teams.map(t=>t.members?t:{code:t.code,company:t.company,members:t.employees.filter(Boolean).map(name=>({name,role:'fitter',hourlyRate:t.hourlyRate??null}))}),updatedAt:new Date(Date.now()+1).toISOString()};await db.prepare("UPDATE records SET data = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(next),next.updatedAt,id).run();return{};}// teams normally come only from Montageplanung and Nachunternehmer
  if(action==='saveProject'&&!(payload.projectId??projectId)&&payload.project&&!payload.project.planId&&expected===200)payload={...payload,project:{...payload.project,planId:await linkPlan(plan,payload.project)}};
  if(['saveProjectEmployees','saveProjectPeople'].includes(action)&&payload.employeeDirectoryToken===undefined)payload={...payload,employeeDirectoryToken:(await state()).employeeDirectory.token};
@@ -64,7 +68,8 @@ try{
  projectId=(await call('saveProject',{project:{name:'Prüfprojekt',number:'TEST-2026',customer:'Kunde',areas:['EG','OG'],factor:.9,measurementEmail:'kunde@example.invalid',contact:'Alexander Pankratz',foremanName:'Alexander Pankratz'}})).id;
  assert.equal(await create({name:'Doppelt',number:'TEST-2026',factor:.9,planId:(await state()).projects[0].planId}),400,'an Einteilung project is linked once');
  const roster=[{id:'regular-a',firstName:'Alexander',lastName:'Pankratz',code:'FAKE'},{id:'regular-b',firstName:'Jan',lastName:'Sommer',code:'FAKE'}];
- await call('saveProjectPeople',{updatedAt:(await state()).projects[0].updatedAt,employees:roster,teams:[]});
+ await call('seedEmployees',{employees:roster});
+ {const before=(await state()),extra=[...roster,{id:'hand',firstName:'Von',lastName:'Hand',code:''}];await call('saveProjectPeople',{updatedAt:before.projects[0].updatedAt,employees:extra,teams:[]});assert.equal((await state()).employeeDirectory.employees.length,2,'employees cannot be added by hand');}
  {
   // Firms, workers and rates come from the Nachunternehmer tool once its switch is on.
   const planned=(await state()).projects[0].planId;
@@ -78,7 +83,16 @@ try{
   await nu.batch([nu.prepare("INSERT INTO nu_settings VALUES ('nuMaster','1')"),nu.prepare("INSERT INTO nu_firms VALUES ('co1','Firma Eins GmbH','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t1','co1','Team 1')"),nu.prepare("INSERT INTO nu_teams VALUES ('t2','co1','Team 2')"),nu.prepare("INSERT INTO nu_workers VALUES ('w1','co1','t1','Max Mustermann','Monteur',0)"),nu.prepare("INSERT INTO nu_workers VALUES ('w2','co1','t2','Zweite Kraft','Monteur',0)"),nu.prepare("INSERT INTO nu_agreements VALUES ('a1','co1',NULL,1,3600,4600)")]);
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
   assert.deepEqual(team.members,[{name:'Max Mustermann',role:'fitter',hourlyRate:3600}],'the master tables win over the saved state');
-  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');assert.deepEqual(mine.map(t=>t.code),['Team 1 F','Team 2 F'],'an old-style code becomes team name plus firm tag');assert(!(await state()).projects[0].teams.some(t=>t.code==='T7F'));assert.deepEqual(mine[0].legacyCodes,['T7F'],'the old code is remembered so saved reports show the new name');}
+  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');assert.deepEqual(mine.map(t=>t.code),['Team 1 F','Team 2 F'],'an old-style code becomes team name plus firm tag');assert(!(await state()).projects[0].teams.some(t=>t.code==='T7F'));
+  {
+   // A team of a firm Einteilung did not assign can be added from the Nachunternehmer list only.
+   await nu.batch([nu.prepare("INSERT INTO nu_firms VALUES ('co2','Zweitfirma','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t9','co2','Team 9')"),nu.prepare("INSERT INTO nu_workers VALUES ('w9','co2','t9','Zora Neu','Monteur',0)")]);
+   const listRes=await mf.dispatchFetch('http://test/api/nu-teams',{headers}),list=await listRes.json();assert.equal(listRes.status,200,JSON.stringify(list));
+   assert(list.firms.some(f=>f.company==='Zweitfirma'&&f.teams[0].id==='t9'),JSON.stringify(list));assert(!JSON.stringify(list).includes('Rate'),'no rates in the picker list');
+   await call('addNuTeam',{nuTeamId:'nope'},400);
+   await call('addNuTeam',{nuTeamId:'t9'});await call('addNuTeam',{nuTeamId:'t9'});
+   const added=(await state()).projects[0].teams.filter(t=>t.nuTeamId==='t9');assert.equal(added.length,1,'adding twice changes nothing');assert.equal(added[0].code,'Team 9 Z');assert.deepEqual(added[0].members.map(m=>m.name),['Zora Neu']);assert.equal(added[0].nuId,'co2');
+  }assert.deepEqual(mine[0].legacyCodes,['T7F'],'the old code is remembered so saved reports show the new name');}
   await nu.batch(['nu_settings','nu_firms','nu_teams','nu_workers','nu_agreements'].map(t=>nu.prepare('DROP TABLE '+t)));
   await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(true))).run();
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
@@ -95,6 +109,17 @@ try{
   assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3500,4000,3500]);
   dir.projectAgreements=[{companyId:'c',allProjects:true,fitterRateCents:3000,foremanRateCents:null}];
   assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3000,3000,3000],'a project agreement wins');
+ }
+ {
+  // The roster follows Einteilung: doubles fold into the linked entry, loose name matches link, unknown people are hidden.
+  const {reconcilePlanEmployees}=await import(out+'/modules/employee-directory.js'),e=(id,first,last,extra={})=>({id,firstName:first,lastName:last,code:'',...extra});
+  const r=reconcilePlanEmployees([e('u1','Jan','Müller'),e('l1','Jan','Muller',{planId:'p1'}),e('u2','Sommer','Karl'),e('u3','Karl','Alt')],[{id:'p1',name:'Jan Muller'},{id:'p2',name:'Karl Sommer'},{id:'p3',name:'Anna Neu'},{id:'p4',name:'Rafal'}]);
+  assert.deepEqual(r.employees.map(x=>x.id).sort(),['l1','u2','u3']);
+  const jan=r.employees.find(x=>x.id==='l1');assert(jan.legacyIds.includes('u1'),'the folded double stays resolvable');
+  const karl=r.employees.find(x=>x.id==='u2');assert.equal(karl.planId,'p2');assert.equal(karl.firstName,'Karl','written the way Einteilung has it');assert(!karl.inactive);
+  assert(r.employees.find(x=>x.id==='u3').inactive,'unknown unlinked people are hidden');
+  assert.deepEqual(r.incoming.map(x=>x.firstName),['Anna'],'single-name entries are skipped');
+  assert.equal(reconcilePlanEmployees([e('u3','Karl','Alt')],[]).employees[0].inactive,undefined,'an empty planning never hides anyone');
  }
  await call('importLV',{positions:[{number:'1.1',description:'Spiralrohr DN 200 bis 3,5m',unit:'m',price:2383},{number:'1.2',description:'Spiralrohr DN 200 bis 5,5m',unit:'m',price:2860}]});
  let s=await state();const position=s.positions.find(p=>p.number==='1.1');
@@ -145,5 +170,5 @@ try{
  await checkAttachmentStorage({call,state,mf,headers,pdf,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;}});
  await checkApprovedLVDescriptions({Miniflare,script:worker.script,sql,headers,project:p});
- await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui});
+ await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui,assignEmployeeCodes:(await import(out+'/modules/employees.js')).assignEmployeeCodes});
 }finally{await mf.dispose();}
