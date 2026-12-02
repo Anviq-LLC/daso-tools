@@ -69,7 +69,8 @@ Deleting always asks you to archive first and refuses, with the reason, while an
 
 Every Worker checks the Cloudflare Access JWT itself and never trusts a header it did not verify. The role of a
 person comes from the Einteilung `users` table (`planer`, `obermonteur`, `monteur`) and the Mitarbeiter role (office,
-management). The Portal only shows or hides links, each tool still enforces its own rules.
+management). The Portal only shows or hides links, each tool still enforces its own rules. Access roles are edited in one place, the Mitarbeiter tool, and only by a Planer or an admin
+email: the last Planer cannot be removed, nobody can demote themselves, and every change is logged.
 
 Sign-in is meant to happen once: all tool Workers belong to one Access application, so a PIN entered for one
 tool is accepted by the others. The Portal is just the link people bookmark.
