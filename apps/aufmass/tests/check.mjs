@@ -78,7 +78,7 @@ try{
   await nu.batch([nu.prepare("INSERT INTO nu_settings VALUES ('nuMaster','1')"),nu.prepare("INSERT INTO nu_firms VALUES ('co1','Firma Eins GmbH','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t1','co1','Team 1')"),nu.prepare("INSERT INTO nu_teams VALUES ('t2','co1','Team 2')"),nu.prepare("INSERT INTO nu_workers VALUES ('w1','co1','t1','Max Mustermann','Monteur',0)"),nu.prepare("INSERT INTO nu_workers VALUES ('w2','co1','t2','Zweite Kraft','Monteur',0)"),nu.prepare("INSERT INTO nu_agreements VALUES ('a1','co1',NULL,1,3600,4600)")]);
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
   assert.deepEqual(team.members,[{name:'Max Mustermann',role:'fitter',hourlyRate:3600}],'the master tables win over the saved state');
-  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');}
+  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');}
   await nu.batch(['nu_settings','nu_firms','nu_teams','nu_workers','nu_agreements'].map(t=>nu.prepare('DROP TABLE '+t)));
   await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(true))).run();
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
