@@ -83,7 +83,16 @@ try{
   await nu.batch([nu.prepare("INSERT INTO nu_settings VALUES ('nuMaster','1')"),nu.prepare("INSERT INTO nu_firms VALUES ('co1','Firma Eins GmbH','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t1','co1','Team 1')"),nu.prepare("INSERT INTO nu_teams VALUES ('t2','co1','Team 2')"),nu.prepare("INSERT INTO nu_workers VALUES ('w1','co1','t1','Max Mustermann','Monteur',0)"),nu.prepare("INSERT INTO nu_workers VALUES ('w2','co1','t2','Zweite Kraft','Monteur',0)"),nu.prepare("INSERT INTO nu_agreements VALUES ('a1','co1',NULL,1,3600,4600)")]);
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
   assert.deepEqual(team.members,[{name:'Max Mustermann',role:'fitter',hourlyRate:3600}],'the master tables win over the saved state');
-  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');assert.deepEqual(mine.map(t=>t.code),['Team 1 F','Team 2 F'],'an old-style code becomes team name plus firm tag');assert(!(await state()).projects[0].teams.some(t=>t.code==='T7F'));assert.deepEqual(mine[0].legacyCodes,['T7F'],'the old code is remembered so saved reports show the new name');}
+  {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');assert.deepEqual(mine.map(t=>t.code),['Team 1 F','Team 2 F'],'an old-style code becomes team name plus firm tag');assert(!(await state()).projects[0].teams.some(t=>t.code==='T7F'));
+  {
+   // A team of a firm Einteilung did not assign can be added from the Nachunternehmer list only.
+   await nu.batch([nu.prepare("INSERT INTO nu_firms VALUES ('co2','Zweitfirma','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t9','co2','Team 9')"),nu.prepare("INSERT INTO nu_workers VALUES ('w9','co2','t9','Zora Neu','Monteur',0)")]);
+   const listRes=await mf.dispatchFetch('http://test/api/nu-teams',{headers}),list=await listRes.json();assert.equal(listRes.status,200,JSON.stringify(list));
+   assert(list.firms.some(f=>f.company==='Zweitfirma'&&f.teams[0].id==='t9'),JSON.stringify(list));assert(!JSON.stringify(list).includes('Rate'),'no rates in the picker list');
+   await call('addNuTeam',{nuTeamId:'nope'},400);
+   await call('addNuTeam',{nuTeamId:'t9'});await call('addNuTeam',{nuTeamId:'t9'});
+   const added=(await state()).projects[0].teams.filter(t=>t.nuTeamId==='t9');assert.equal(added.length,1,'adding twice changes nothing');assert.equal(added[0].code,'Team 9 Z');assert.deepEqual(added[0].members.map(m=>m.name),['Zora Neu']);assert.equal(added[0].nuId,'co2');
+  }assert.deepEqual(mine[0].legacyCodes,['T7F'],'the old code is remembered so saved reports show the new name');}
   await nu.batch(['nu_settings','nu_firms','nu_teams','nu_workers','nu_agreements'].map(t=>nu.prepare('DROP TABLE '+t)));
   await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(true))).run();
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');

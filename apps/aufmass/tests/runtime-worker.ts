@@ -5,5 +5,6 @@ import * as plan from '../app/api/plan/route';
 import * as me from '../app/api/me/route';
 import * as contractors from '../app/api/contractors/route';
 import * as archive from '../app/api/archive/route';
-const routes:Record<string,object>={'/api/company':company,'/api/files':files,'/api/plan':plan,'/api/me':me,'/api/contractors':contractors,'/api/archive':archive};
+import * as nuTeams from '../app/api/nu-teams/route';
+const routes:Record<string,object>={'/api/company':company,'/api/files':files,'/api/plan':plan,'/api/me':me,'/api/contractors':contractors,'/api/archive':archive,'/api/nu-teams':nuTeams};
 export default {fetch(request:Request){const handler=((routes[new URL(request.url).pathname]||data) as Record<string,(r:Request)=>Response|Promise<Response>>)[request.method];return handler?handler(request):new Response('Not found',{status:404});}};
