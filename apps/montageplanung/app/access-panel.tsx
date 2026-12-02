@@ -14,7 +14,7 @@ type Person = { id: string; name: string; role: string; archived_at?: string | n
 const roles: Record<string, string> = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
 const actions: Record<string, string> = {
   user: 'Zugang gespeichert', deleteUser: 'Zugang entfernt', employee: 'Mitarbeiter gespeichert',
-  resource: 'Ressource gespeichert', archiveResource: 'Mitarbeiter archiviert', restoreResource: 'Mitarbeiter wiederhergestellt',
+  resource: 'Ressource gespeichert', archiveResource: 'Ressource archiviert', restoreResource: 'Ressource wiederhergestellt', mergeContractors: 'Nachunternehmer zusammengeführt', mergeProjects: 'Projekte zusammengeführt',
   deleteResource: 'Ressource gelöscht', project: 'Projekt gespeichert', archiveProject: 'Projekt archiviert',
   restoreProject: 'Projekt wiederhergestellt', deleteProject: 'Projekt gelöscht', assign: 'Einteilung angelegt',
   deleteAssignment: 'Einteilung gelöscht', unassign: 'Einteilungen entfernt', moveAssignment: 'Einteilung verschoben', copyWeek: 'Vorwoche übernommen', customer: 'Kunde gespeichert',
