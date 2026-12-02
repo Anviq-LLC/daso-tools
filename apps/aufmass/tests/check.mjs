@@ -19,9 +19,9 @@ const require=createRequire(import.meta.url),out='/tmp/aufmass-tests';
 await mkdir(out,{recursive:true});
 const banner={js:"import { createRequire as testCreateRequire } from 'node:module'; const require = testCreateRequire(import.meta.url);"};
 await build({entryPoints:['tests/runtime-worker.ts'],outfile:out+'/worker.mjs',bundle:true,format:'esm',platform:'neutral',mainFields:['module','main'],external:['cloudflare:workers'],define:{'process.env.NODE_ENV':'"production"'}});
-await build({entryPoints:['lib/ids.ts','lib/business.ts','lib/employees.ts','lib/import-lv.ts','lib/pdf.ts','lib/speech.ts','lib/plan-crew.ts','lib/manual-positions.ts','lib/employee-directory.ts','lib/time-reports.ts','lib/time-speech.ts','lib/report-drafts.ts','lib/company.ts','lib/line-adjustments.ts','lib/attachment-orientation.ts','lib/project-contacts.ts','lib/approved-lv-descriptions.ts','lib/report-crews.ts','lib/linked-extras.ts'],outdir:out+'/modules',bundle:true,format:'esm',platform:'node',banner});
+await build({entryPoints:['lib/ids.ts','lib/business.ts','lib/employees.ts','lib/import-lv.ts','lib/pdf.ts','lib/speech.ts','lib/plan-crew.ts','lib/manual-positions.ts','lib/employee-directory.ts','lib/time-reports.ts','lib/time-speech.ts','lib/report-drafts.ts','lib/company.ts','lib/line-adjustments.ts','lib/attachment-orientation.ts','lib/project-contacts.ts','lib/approved-lv-descriptions.ts','lib/report-crews.ts','lib/linked-extras.ts','lib/nu-team.ts'],outdir:out+'/modules',bundle:true,format:'esm',platform:'node',banner});
 await build({entryPoints:['tests/crew-ui.tsx'],outfile:out+'/crew-ui.js',bundle:true,format:'esm',platform:'node',banner});
-const business=await import(out+'/modules/business.js'),pdf=await import(out+'/modules/pdf.js'),ui=await import(out+'/crew-ui.js');
+const nuTeamLib=await import(out+'/modules/nu-team.js'),business=await import(out+'/modules/business.js'),pdf=await import(out+'/modules/pdf.js'),ui=await import(out+'/crew-ui.js');
 const {PDFDocument}=require('pdf-lib');
 const nativeFetch=globalThis.fetch;globalThis.fetch=async url=>typeof url==='string'&&url.startsWith('/')?new Response(await readFile('public'+url)):nativeFetch(url);
 
@@ -89,6 +89,13 @@ try{
   await plan.batch([plan.prepare("DELETE FROM assignments WHERE resource_id='nu-res'"),plan.prepare("DELETE FROM resources WHERE id='nu-res'")]);await nu.prepare("UPDATE state SET data=? WHERE id='main'").bind(JSON.stringify(nuState(false))).run();
  }
  {const cur=(await state()).projects[0];await call('saveProjectTeams',{updatedAt:cur.updatedAt,teams:[...cur.teams,{code:'T9',company:'Von Hand',members:[{name:'X Y',role:'fitter',hourlyRate:1}]}]});assert(!(await state()).projects[0].teams.some(t=>t.code==='T9'),'teams cannot be added by hand');}
+ {
+  // Without a project agreement a worker's own rate (euros in the Nachunternehmer tool) applies, then the firm's standard rate.
+  const dir={companies:[{id:'c',name:'F',rate:40}],teams:[],workers:[{companyId:'c',name:'Eigen',rate:35},{companyId:'c',name:'Standard'},{companyId:'c',name:'Mark',rate:35}],projectAgreements:[]};
+  assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3500,4000,3500]);
+  dir.projectAgreements=[{companyId:'c',allProjects:true,fitterRateCents:3000,foremanRateCents:null}];
+  assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3000,3000,3000],'a project agreement wins');
+ }
  await call('importLV',{positions:[{number:'1.1',description:'Spiralrohr DN 200 bis 3,5m',unit:'m',price:2383},{number:'1.2',description:'Spiralrohr DN 200 bis 5,5m',unit:'m',price:2860}]});
  let s=await state();const position=s.positions.find(p=>p.number==='1.1');
  const members=[{employeeId:'regular-a',name:'x',code:'FAKE',trial:false},{employeeId:'regular-b',name:'x',code:'FAKE',trial:false}];
