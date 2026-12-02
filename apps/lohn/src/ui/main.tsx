@@ -31,6 +31,7 @@ function App() {
           ))}
         </nav>
         <span className="who">{me.email} · {me.role === 'gf' ? 'Geschäftsführung' : 'Buchhaltung'}</span>
+        <a className="logout" href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
       <main>
         {tab === 'month' && <MonthPage month={month} setMonth={setMonth} role={me.role} />}

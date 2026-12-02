@@ -58,6 +58,7 @@ export function App() {
         </a>
         <nav>{TABS.map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
         {me && <div className="who">{me.email}<br />{{ gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung', viewer: 'Lesezugriff' }[me.role]}</div>}
+        <a className={'logout' + (me ? '' : ' alone')} href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
       <main>
         <h1>{tab}</h1>
