@@ -1,0 +1,27 @@
+name: datenqualitaet-ci
+on:
+  push:
+    branches: [main]
+    paths: ['apps/datenqualitaet/**', '.github/workflows/datenqualitaet-ci.yml']
+  pull_request:
+    paths: ['apps/datenqualitaet/**', '.github/workflows/datenqualitaet-ci.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/datenqualitaet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/datenqualitaet/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/datenqualitaet/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

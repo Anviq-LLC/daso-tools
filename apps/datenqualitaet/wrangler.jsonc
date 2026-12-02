@@ -1,0 +1,29 @@
+{
+  "name": "daso-datenqualitaet",
+  "account_id": "de81ba1a2e7bae6a87821b398353b8dd",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-05-15",
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "dasoluft.cloudflareaccess.com",
+    "DQ_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,pankratz@dasoluft.com",
+    // Audience tag of the Access application for THIS worker (placeholder until the application exists).
+    "CF_ACCESS_AUD": "REPLACE_WITH_ACCESS_AUD_OF_DATENQUALITAET",
+    // Base URLs of the other tools for the deep links. Empty: the finding names the tool without a link.
+    "LINK_EINTEILUNG": "",
+    "LINK_MITARBEITER": "",
+    "LINK_NACHUNTERNEHMER": "",
+    "LINK_AUFMASS": "",
+    "LINK_DASHBOARD": ""
+  },
+  // Read only: the worker only ever runs SELECT statements on these databases.
+  "d1_databases": [
+    { "binding": "MA", "database_name": "daso-mitarbeiter", "database_id": "53475a3c-50b6-443d-99ac-13f797869163" },
+    { "binding": "NU", "database_name": "daso-nachunternehmer", "database_id": "086b2409-9985-4d43-9ce7-18867308ebd4" },
+    { "binding": "PLAN", "database_name": "daso-montageplanung", "database_id": "42f5d224-bb84-4fd2-a1f8-d6abfda88956" },
+    { "binding": "AUFMASS", "database_name": "daso-aufmass-eu", "database_id": "b7dcd995-d426-4809-bb1f-60ffe3d1513b" },
+    { "binding": "DASH", "database_name": "daso-admin-dashboard", "database_id": "74796d95-5ae7-4cdd-8a8b-ae14fe266968" }
+  ]
+}

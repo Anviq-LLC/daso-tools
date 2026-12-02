@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#492ade">
+<title>DaSo · Datenqualität</title>
+<link rel="icon" href="daso-logo.png">
+<link rel="stylesheet" href="daso-tokens.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <img src="daso-logo.png" alt="DaSo Lüftungsbau">
+  <div><strong>Datenqualität</strong><span>Nur lesen. Korrigiert wird im jeweiligen Tool.</span></div>
+  <button id="reload" type="button">Neu prüfen</button>
+</header>
+<main>
+  <p id="msg" role="alert"></p>
+  <section id="badges" class="badges" aria-label="Zusammenfassung"></section>
+  <section id="filters" class="filters" aria-label="Filter"></section>
+  <section id="list"></section>
+  <p id="stamp" class="muted"></p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
