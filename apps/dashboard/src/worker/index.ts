@@ -6,7 +6,7 @@ import { checkSettings, loadSettings, saveSettings } from './settings.ts';
 import { reconcileAll, refreshChanged, refreshMonth } from './ingest.ts';
 import { flows } from './flows.ts';
 import { bucketOf, BUCKETS, checkReport, DEFAULT_MAPPING, pdfLines, suggest, summarize, type Line } from '../calc/bwa.ts';
-import { resolveFirm } from '../calc/extract.ts';
+import { knownFirmNames, loadFirmDirectory, resolveWith } from './firms.ts';
 import { toCsv } from './export.ts';
 import { sha256Hex } from '../api/guard.ts';
 
@@ -29,11 +29,11 @@ async function log(env: Env, who: Identity, action: string, detail = '') {
   await env.DB.prepare('INSERT INTO audit (id, at, actor, action, detail) VALUES (?,?,?,?,?)').bind(crypto.randomUUID(), new Date().toISOString(), who.email, action, detail).run();
 }
 
-// Only firm names from the planning tool are accepted.
+// Only firm names from the planning tool or the Nachunternehmer tool are accepted.
 async function contractor(env: Env, name: string): Promise<string> {
-  const rows = await env.PLAN.prepare("SELECT name FROM resources WHERE kind = 'contractor'").all<{ name: string }>();
-  const hit = resolveFirm(name, rows.results.map((r) => r.name));
-  if (!hit) throw new HttpError(400, `"${name}" steht nicht in der Montageplanung. Erlaubt: ${rows.results.map((r) => r.name).join(', ')}.`);
+  const dir = await loadFirmDirectory(env);
+  const hit = resolveWith({ ...dir, aliases: {} }, name);
+  if (!hit) throw new HttpError(400, `"${name}" ist weder in der Montageplanung noch im Nachunternehmer-Tool bekannt. Erlaubt: ${knownFirmNames(dir).join(', ')}.`);
   return hit;
 }
 
@@ -109,7 +109,8 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     const m = d.slice(0, 7);
     const emp = await env.DB.prepare('SELECT report_id, label, name, customer_cents, binding, estimated FROM fact_emp WHERE month = ? AND day = ? ORDER BY label').bind(m, d).all();
     const sub = await env.DB.prepare('SELECT report_id, label, firm, team, customer_cents, binding, estimated FROM fact_sub WHERE month = ? AND day = ? ORDER BY label').bind(m, d).all();
-    return reply({ day: d, own: emp.results, sub: sub.results });
+    const dir = await loadFirmDirectory(env);
+    return reply({ day: d, own: emp.results, sub: sub.results.map((r) => ({ ...r, firm: resolveWith(dir, String(r.firm)) ?? r.firm })) });
   }
   if (p === '/api/changes' && method === 'GET') {
     const rows = await env.DB.prepare('SELECT at, day, scope, report_id, before_cents, after_cents, reason FROM change_log WHERE month = ? ORDER BY at DESC LIMIT 500').bind(month(q.get('month'))).all();
@@ -184,8 +185,15 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (p === '/api/aliases') {
     if (method === 'GET') return reply((await env.DB.prepare('SELECT alias, canonical FROM sub_alias ORDER BY canonical').all()).results);
     need(can.rules(who));
+    if (method === 'DELETE') {
+      const alias = text(q.get('alias'), 120).toLowerCase().replace(/\s+/g, ' ');
+      await env.DB.prepare('DELETE FROM sub_alias WHERE alias = ?').bind(alias).run();
+      await log(env, who, 'alias-delete', alias);
+      return reply({ ok: true });
+    }
     const b = await body();
     await env.DB.prepare('INSERT INTO sub_alias (alias, canonical) VALUES (?,?) ON CONFLICT(alias) DO UPDATE SET canonical = excluded.canonical').bind(text(b.alias, 120).toLowerCase().replace(/\s+/g, ' '), await contractor(env, text(b.canonical, 120))).run();
+    await log(env, who, 'alias', `${b.alias} -> ${b.canonical}`);
     return reply({ ok: true });
   }
   if (p === '/api/roles') {
