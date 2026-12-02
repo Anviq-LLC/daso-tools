@@ -15,8 +15,9 @@ export function cleanEmployee(v, { creating = false } = {}) {
 }
 
 // Employees planning already knows, with their ids, so every other tool keeps pointing at the same person.
-export function importRows(planRows, existingIds) {
-  const have = new Set(existingIds);
+// Deleted employees stay out (deletedIds), so the import never brings them back.
+export function importRows(planRows, existingIds, deletedIds = []) {
+  const have = new Set([...existingIds, ...deletedIds]);
   return planRows.filter((r) => !have.has(r.id)).map((r) => ({ id: r.id, name: r.name, role: r.role || 'Monteur', archived_at: r.archived_at ?? null }));
 }
 
@@ -34,4 +35,13 @@ export function listRows(text, existing) {
     out.rows.push(e);
   });
   return out;
+}
+
+// Why an employee may not be deleted yet; an empty list means it is safe. counts: { punches, absences, vacations, assignments, ... }.
+const REFS = [['punches', 'Stempelzeiten'], ['absences', 'Abwesenheiten'], ['vacations', 'Urlaubsanträge'], ['planAssignments', 'Einteilungen'], ['planPunches', 'Zeiterfassungen in der Einteilung'], ['planEntries', 'Tageseinträge in der Einteilung'], ['planVacations', 'Urlaubsanträge in der Einteilung'], ['planUsers', 'Logins in der Einteilung']];
+export function deleteBlockers(employee, counts) {
+  if (!employee) return ['Mitarbeiter nicht gefunden.'];
+  if (!employee.archived_at) return ['Nur archivierte Mitarbeiter können endgültig gelöscht werden. Bitte zuerst archivieren.'];
+  const used = REFS.filter(([k]) => counts[k] > 0).map(([k, label]) => `${counts[k]} ${label}`);
+  return used.length ? [`Löschen nicht möglich: ${employee.name} ist noch verknüpft (${used.join(', ')}). Der Mitarbeiter bleibt archiviert.`] : [];
 }

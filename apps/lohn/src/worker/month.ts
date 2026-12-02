@@ -5,7 +5,9 @@ import { computeDay, daysOfMonth, berlinDay, berlin, isOfficeRole, reportVacatio
 import { importAufmass, parseRecords } from '../import/aufmass.ts';
 import type { Env } from './auth.ts';
 import { fullMonth, type NuPeriods } from '../calc/nu-periods.ts';
-import { databaseSources, type PayrollSources } from './sources.ts';
+import { databaseSources, sourceRange, type PayrollSources } from './sources.ts';
+import { maStaff } from './staff.ts';
+import { officeRows } from './office-feed.ts';
 import { activePayrollEmployee, manualPayrollEmployees } from './payroll.ts';
 
 export const DEFAULT_TERMS = (name: string): Terms => ({
@@ -98,7 +100,13 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
   const [{ employees: planned, assignments, punches, entries, projects, records }, local] = await Promise.all([
     sources.month(month), manualPayrollEmployees(env),
   ]);
-  const employees = [...planned, ...local.filter(person => activePayrollEmployee(person, month))];
+  // Office staff from the Mitarbeiter tool join the payroll list; people with the same name keep their payroll entry.
+  const staff = await maStaff(env, planned, local);
+  const { first, last, punchFrom, punchTo } = sourceRange(month);
+  const maOffice = await officeRows(env.MA_DB, staff.links, { from: first, to: last }, { from: punchFrom, to: punchTo });
+  assignments.push(...maOffice.assignments);
+  punches.push(...maOffice.punches);
+  const employees = [...planned, ...staff.extras, ...local.filter(person => activePayrollEmployee(person, month))];
   const settings = await loadSettings(env);
   const holidays = new Set(settings.holidays);
   const names = Object.fromEntries(employees.map((r) => [r.id, r.name]));
@@ -109,7 +117,10 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
   const foremanMinutes: Record<string, Record<string, number>> = {};
   const foremanDaily: Record<string, Record<string, Record<string, number>>> = {};
   const now = berlin(new Date().toISOString());
-  for (const r of planned) {
+  // Only people who actually have Mitarbeiter time data get days, so everyone else is calculated exactly as before.
+  const linked = new Set([...maOffice.assignments, ...maOffice.punches].map(row => row.resource_id));
+  const withDays = [...planned, ...employees.filter(person => linked.has(person.id) && !planned.some(r => r.id === person.id))];
+  for (const r of withDays) {
     days[r.id] = daysOfMonth(month).map(d => computeDay(r.id, d, assignments, punches, entries, holidays, now, officeIds.has(r.id)));
   }
   for (const p of punches) {

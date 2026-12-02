@@ -120,7 +120,8 @@ async function viewStaff() {
     h('td', {}, h('span', { class: 'pill ' + (e.archived_at ? 'amber' : 'green') }, e.archived_at ? 'Archiviert' : 'Aktiv')),
     h('td', {}, h('div', { class: 'actions' },
       btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Mitarbeiter bearbeiten'; f.name.focus(); }),
-      btn(e.archived_at ? 'Wiederherstellen' : 'Archivieren', async () => { if (await api('employees/archive', { id: e.id, archived: !e.archived_at })) render(); })))));
+      btn(e.archived_at ? 'Wiederherstellen' : 'Archivieren', async () => { if (await api('employees/archive', { id: e.id, archived: !e.archived_at })) render(); }),
+      e.archived_at ? btn('Endgültig löschen', async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); }) : null))));
   return [
     card(null, h('div', { class: 'cardhead' },
       h('div', {}, h('strong', {}, data.master ? 'Dieses Tool ist führend.' : 'Dieses Tool ist noch nicht führend.'),
