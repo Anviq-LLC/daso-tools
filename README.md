@@ -5,9 +5,9 @@ subcontractor billing, payroll preparation and management reporting. It is one m
 Cloudflare Worker per app. Everything runs on Cloudflare (Workers, D1, a little R2), and staff sign in
 through Cloudflare Access with a one-time PIN sent to their company email.
 
-The tools used to be separate islands that each kept their own copy of people, firms and teams. The main
-work of the last weeks was to give every kind of master data exactly one owner and make the other tools
-read it from there. The rest of this page describes that setup and how to work on it.
+The tools used to be separate islands that each kept their own copy of people, firms and teams, which led to
+duplicates and mismatched names. Every kind of master data now has exactly one owner and the other tools read it
+from there. This page describes that setup and how to work on it.
 
 ## Apps
 
@@ -67,13 +67,18 @@ Deleting always asks you to archive first and refuses, with the reason, while an
 
 ## Access and roles
 
-Every Worker checks the Cloudflare Access JWT itself and never trusts a header it did not verify. The role of a
-person comes from the Einteilung `users` table (`planer`, `obermonteur`, `monteur`) and the Mitarbeiter role (office,
-management). The Portal only shows or hides links, each tool still enforces its own rules. Access roles are edited in one place, the Mitarbeiter tool, and only by a Planer or an admin
-email: the last Planer cannot be removed, nobody can demote themselves, and every change is logged.
+Every Worker verifies the Cloudflare Access JWT itself and does not trust a header it has not checked. What
+a person may do comes from two places: the access role in the Einteilung `users` table (`planer`, `obermonteur`,
+`monteur`, `buchhaltung`) and the job text in Mitarbeiter (office, management). The Portal only shows or hides
+links; each tool still enforces its own rules.
 
-Sign-in is meant to happen once: all tool Workers belong to one Access application, so a PIN entered for one
-tool is accepted by the others. The Portal is just the link people bookmark.
+Access roles are edited in one place, the Mitarbeiter tool, and only by a Planer or an address in
+`MA_ALLOWED_EMAILS`. The last Planer cannot be removed, nobody can demote themselves, and every change is
+written to an audit log.
+
+Sign-in is meant to happen once. The tool Workers (everything except the Dashboard) are destinations of one
+Access application, so a PIN entered for one tool is accepted by the others. The Portal is simply the link
+people bookmark.
 
 ## Working on it
 
@@ -82,14 +87,14 @@ Requirements: Node 22.13 or newer, pnpm. Each app has its own `package.json` and
 ```sh
 cd apps/<app>
 pnpm install
-pnpm dev        # local Worker with an in-memory identity (see the app README)
+pnpm dev        # local Worker; the app README says how to fake the login
 pnpm typecheck
 pnpm test
 pnpm build      # for the Workers apps a wrangler dry run
 ```
 
-Tests use Miniflare or a fake D1, so they never touch real data. Do not point scripts at production databases,
-change master data through the apps.
+Tests use Miniflare or a fake D1, so they never touch real data. Do not point scripts at the production
+databases; change master data through the apps instead.
 
 ### CI and deployment
 
@@ -128,5 +133,6 @@ application and fill `CF_ACCESS_AUD`. The app README lists the exact bindings it
 
 - UI text is German, code and commit messages are English.
 - One owner per kind of data. If a tool needs people, firms or projects, it reads them, it does not keep a copy.
-- Changes to shared records go through an action with a preview and an audit entry, not through ad hoc SQL.
+- Changes to shared records (merge, link, delete, role change) go through an action with a preview or a
+  confirmation, and where the app has an audit log they are written to it. No ad hoc SQL.
 - A change is done when its tests, typecheck and build are green and the app README still matches.

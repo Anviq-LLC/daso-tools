@@ -45,17 +45,17 @@ export function runChecks(d) {
     const firms = nu.firms.filter(active).map((f) => ({ name: f.name, aliases: f.aliases }));
     const contractors = plan.resources.filter((r) => r.kind === 'contractor' && active(r));
     const orphan = contractors.filter((c) => !nuFirmName(firms, c.name));
-    if (orphan.length) add('hoch', 'nachunternehmer', 'Einteilung ohne NU-Firma', `${orphan.length} Nachunternehmer in der Einteilung haben keine aktive Firma im Nachunternehmer-Tool (Name oder Alias stimmt nicht überein).`, names(orphan), 'Firma im Nachunternehmer-Tool anlegen oder als Alias eintragen, oder Eintrag in der Einteilung umbenennen bzw. zusammenführen.');
+    if (orphan.length) add('hoch', 'nachunternehmer', 'Einteilung ohne NU-Firma', `${orphan.length === 1 ? 'Ein Nachunternehmer in der Einteilung hat' : orphan.length + ' Nachunternehmer in der Einteilung haben'} keine aktive Firma im Nachunternehmer-Tool (Name oder Alias stimmt nicht überein).`, names(orphan), 'Firma im Nachunternehmer-Tool anlegen oder als Alias eintragen, oder Eintrag in der Einteilung umbenennen bzw. zusammenführen.');
     const known = new Set(contractors.map((c) => key(nuFirmName(firms, c.name) ?? '')));
     const idle = firms.filter((f) => !known.has(key(f.name)));
-    if (idle.length) add('niedrig', 'einteilung', 'NU-Firma ohne Einteilung', `${idle.length} aktive NU-Firmen haben keinen Nachunternehmer in der Einteilung.`, names(idle), 'In der Einteilung als Nachunternehmer anlegen oder die Firma im Nachunternehmer-Tool archivieren.');
+    if (idle.length) add('niedrig', 'einteilung', 'NU-Firma ohne Einteilung', `${idle.length === 1 ? 'Eine aktive NU-Firma hat' : idle.length + ' aktive NU-Firmen haben'} keinen Nachunternehmer in der Einteilung.`, names(idle), 'In der Einteilung als Nachunternehmer anlegen oder die Firma im Nachunternehmer-Tool archivieren.');
   }
 
   // Employees: missing email, duplicates, email clashes.
   if (ma) {
     const emps = ma.employees.filter(active);
     const noMail = emps.filter((e) => !String(e.email || '').trim());
-    if (noMail.length) add('mittel', 'mitarbeiter', 'Mitarbeiter ohne E-Mail', `${noMail.length} aktive Mitarbeiter haben keine E-Mail-Adresse und können sich nicht selbst anmelden.`, names(noMail), 'E-Mail im Mitarbeiter-Tool ergänzen.');
+    if (noMail.length) add('mittel', 'mitarbeiter', 'Mitarbeiter ohne E-Mail', `${noMail.length === 1 ? 'Ein aktiver Mitarbeiter hat' : noMail.length + ' aktive Mitarbeiter haben'} keine E-Mail-Adresse und ${noMail.length === 1 ? 'kann' : 'können'} sich nicht selbst anmelden.`, names(noMail), 'E-Mail im Mitarbeiter-Tool ergänzen.');
     for (const g of duplicates(emps)) add('hoch', 'mitarbeiter', 'Doppelte Namen', `Mitarbeiter-Tool: Der Name "${g[0].name}" kommt ${g.length}-mal vor.`, names(g), 'Doppelten Eintrag archivieren oder umbenennen.');
     for (const g of duplicates(emps.filter((e) => String(e.email || '').trim()), (e) => key(e.email))) add('hoch', 'mitarbeiter', 'Doppelte E-Mail', `Mitarbeiter-Tool: Die E-Mail ${g[0].email} gehört zu ${g.length} Mitarbeitern.`, names(g), 'E-Mail beim falschen Eintrag entfernen.');
     if (plan) {
@@ -88,23 +88,23 @@ export function runChecks(d) {
   if (aufmass) {
     const live = aufmass.projects.filter(active);
     const noPlan = live.filter((p) => !p.planId);
-    if (noPlan.length) add('hoch', 'aufmass', 'Aufmaß-Projekt ohne Einteilung', `${noPlan.length} Aufmaß-Projekte sind nicht mit einem Projekt der Einteilung verknüpft.`, names(noPlan), 'Im Aufmaß-Tool dem Einteilungsprojekt zuordnen.');
+    if (noPlan.length) add('hoch', 'aufmass', 'Aufmaß-Projekt ohne Einteilung', `${noPlan.length === 1 ? 'Ein Aufmaß-Projekt ist' : noPlan.length + ' Aufmaß-Projekte sind'} nicht mit einem Projekt der Einteilung verknüpft.`, names(noPlan), 'Im Aufmaß-Tool dem Einteilungsprojekt zuordnen.');
     for (const g of duplicates(live.filter((p) => p.planId), (p) => p.planId)) add('hoch', 'aufmass', 'Doppelte Verknüpfung', `${g.length} Aufmaß-Projekte zeigen auf dasselbe Einteilungsprojekt.`, names(g), 'Eines der Aufmaß-Projekte archivieren oder neu verknüpfen.');
     for (const g of duplicates(live)) add('mittel', 'aufmass', 'Doppelte Namen', `Aufmaß: Das Projekt "${g[0].name}" kommt ${g.length}-mal vor.`, names(g), 'Projekt umbenennen oder archivieren.');
     if (plan) {
       const planIds = new Set(plan.projects.map((p) => p.id));
       const dangling = live.filter((p) => p.planId && !planIds.has(p.planId));
-      if (dangling.length) add('hoch', 'aufmass', 'Verknüpfung ins Leere', `${dangling.length} Aufmaß-Projekte verweisen auf ein Einteilungsprojekt, das es nicht gibt.`, names(dangling), 'Im Aufmaß-Tool neu verknüpfen.');
+      if (dangling.length) add('hoch', 'aufmass', 'Verknüpfung ins Leere', `${dangling.length === 1 ? 'Ein Aufmaß-Projekt verweist' : dangling.length + ' Aufmaß-Projekte verweisen'} auf ein Einteilungsprojekt, das es nicht gibt.`, names(dangling), 'Im Aufmaß-Tool neu verknüpfen.');
       const linked = new Set(aufmass.projects.map((p) => p.planId).filter(Boolean));
       const missing = plan.projects.filter((p) => active(p) && !linked.has(p.id));
-      if (missing.length) add('mittel', 'aufmass', 'Einteilung ohne Aufmaß', `${missing.length} Projekte der Einteilung haben noch kein Aufmaß-Projekt.`, names(missing), 'Im Aufmaß-Tool das Projekt anlegen oder das Einteilungsprojekt archivieren.');
+      if (missing.length) add('mittel', 'aufmass', 'Einteilung ohne Aufmaß', `${missing.length === 1 ? 'Ein Projekt der Einteilung hat' : missing.length + ' Projekte der Einteilung haben'} noch kein Aufmaß-Projekt.`, names(missing), 'Im Aufmaß-Tool das Projekt anlegen oder das Einteilungsprojekt archivieren.');
     }
   }
 
   // Dashboard warnings about firms the ingest could not place.
   if (dash) {
     const texts = [...new Set(dash.warnings.map((w) => String(w.text)))].filter((t) => /steht nicht in der Montageplanung|nicht mit der Montageplanung verkn/.test(t));
-    if (texts.length) add('mittel', 'dashboard', 'Unbekannte Firma im Dashboard', `${texts.length} Hinweise des Dashboards zu unbekannten oder nicht verknüpften Firmen.`, texts.sort(), 'Name im Aufmaß angleichen oder im Dashboard unter Einstellungen zuordnen.');
+    if (texts.length) add('mittel', 'dashboard', 'Unbekannte Firma im Dashboard', `${texts.length === 1 ? 'Ein Hinweis' : texts.length + ' Hinweise'} des Dashboards zu unbekannten oder nicht verknüpften Firmen.`, texts.sort(), 'Name im Aufmaß angleichen oder im Dashboard unter Einstellungen zuordnen.');
   }
 
   return out.sort((a, b) => SEVERITY[a.severity] - SEVERITY[b.severity] || a.category.localeCompare(b.category, 'de'));
