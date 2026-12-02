@@ -108,15 +108,38 @@ async function viewTimes() {
   return [monthNav(), card('Zeiten der Büromitarbeiter', table(['Mitarbeiter', 'Beginn', 'Ende', 'Pause (Min.)', 'Bericht'], rows, 'Keine Einträge in diesem Monat.'))];
 }
 
+const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
+const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt' };
+
+// Tool access (Planer, Obermonteur, ...) is separate from the job text. Only admins reach this view, the server checks again.
+function accessCell(e, data) {
+  if (!data.accessAvailable) return h('span', { class: 'muted' }, 'Nicht verfügbar');
+  if (!e.email) return h('span', { class: 'muted' }, 'E-Mail fehlt');
+  if (e.archived_at) return h('span', { class: 'muted' }, e.access ? ACCESS[e.access] || e.access : 'Kein Zugang');
+  if (e.accessConflict) return h('span', { class: 'muted' }, 'E-Mail in der Einteilung vergeben');
+  const sel = h('select', { 'aria-label': 'Zugriffsrolle von ' + e.name },
+    e.access ? null : h('option', { value: '' }, 'Kein Zugang'),
+    Object.entries(ACCESS).map(([k, v]) => h('option', { value: k, selected: k === e.access }, v)));
+  const save = btn('Speichern', async () => {
+    if (!sel.value) return;
+    if (!confirm(`Zugriffsrolle von ${e.name} auf ${ACCESS[sel.value]} setzen?`)) return;
+    if (await api('employees/access', { id: e.id, accessRole: sel.value })) render();
+  });
+  // Only a hint: the job text never changes the access role by itself.
+  const hint = /obermonteur/i.test(e.role) && !['obermonteur', 'planer'].includes(e.access) ? h('small', { class: 'muted' }, 'Funktion Obermonteur, Zugriffsrolle weicht ab.') : null;
+  return h('div', { class: 'actions' }, sel, save, hint);
+}
+
 async function viewStaff() {
   const data = await api('employees');
   if (!data) return [];
+  const log = await api('employees/audit');
   const f = { id: h('input', { type: 'hidden' }), name: h('input', { maxlength: 100, placeholder: 'Vor- und Nachname', required: true }), role: h('input', { maxlength: 60, placeholder: 'z. B. Monteur oder Büro', list: 'roles' }), email: h('input', { type: 'email', placeholder: 'Login-E-Mail (nur für Büro)' }) };
   const bulk = h('textarea', { rows: 6, style: 'width:100%', placeholder: 'Max Mustermann; Monteur; max@example.com' });
   const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Mitarbeiter hinzufügen');
   const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Mitarbeiter hinzufügen'; };
   const rows = data.employees.map((e) => h('tr', {},
-    h('td', {}, e.name), h('td', {}, e.role), h('td', {}, e.email || 'E-Mail fehlt'),
+    h('td', {}, e.name), h('td', {}, e.role), h('td', {}, e.email || 'E-Mail fehlt'), h('td', {}, accessCell(e, data)),
     h('td', {}, h('span', { class: 'pill ' + (e.archived_at ? 'amber' : 'green') }, e.archived_at ? 'Archiviert' : 'Aktiv')),
     h('td', {}, h('div', { class: 'actions' },
       btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Mitarbeiter bearbeiten'; f.name.focus(); }),
@@ -134,7 +157,10 @@ async function viewStaff() {
     card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
       h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Eine Zeile pro Person: Name; Funktion; E-Mail. Bekannte Namen und E-Mail-Adressen werden übersprungen.'), bulk,
         h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true)))),
-    card(null, table(['Name', 'Funktion', 'E-Mail', 'Status', ''], rows, 'Noch keine Mitarbeiter. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
+    card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Die Funktion beschreibt die Tätigkeit. Die Zugriffsrolle bestimmt, was jemand in Portal, Einteilung, Aufmaß und Nachunternehmer öffnen darf. Sie wird nur hier vergeben.'),
+      table(['Name', 'Funktion', 'E-Mail', 'Zugriffsrolle', 'Status', ''], rows, 'Noch keine Mitarbeiter. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
+    card(null, h('details', { style: 'padding:14px 21px' }, h('summary', {}, `Verlauf der Zugriffsrollen (${log?.entries.length ?? 0})`),
+      table(['Zeitpunkt', 'Von', 'Aktion', 'Mitarbeiter', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value)))), 'Noch keine Änderungen.'))),
   ];
 }
 

@@ -1,5 +1,6 @@
 import { accessEmail } from './auth.js';
 import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
+import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -25,10 +26,19 @@ async function whoIs(env, email) {
 }
 
 const isMaster = async (env) => (await env.DB.prepare("SELECT value FROM settings WHERE key = 'master'").first())?.value === '1';
-const view = async (env) => ({
-  master: await isMaster(env),
-  employees: (await env.DB.prepare('SELECT id, name, role, email, archived_at FROM employees ORDER BY archived_at IS NOT NULL, name').all()).results,
-});
+// Access roles come from the Einteilung users table; only admins ever reach this view.
+async function accessRoles(env, employees) {
+  if (!env.PLAN) return null;
+  try {
+    const users = (await env.PLAN.prepare('SELECT id, email, access_role, resource_id FROM users').all()).results;
+    return Object.fromEntries(employees.map((e) => { const { user, conflict } = findLogin(users, e); return [e.id, { role: user?.access_role ?? null, conflict }]; }));
+  } catch { return null; }
+}
+const view = async (env) => {
+  const employees = (await env.DB.prepare('SELECT id, name, role, email, archived_at FROM employees ORDER BY archived_at IS NOT NULL, name').all()).results;
+  const roles = await accessRoles(env, employees);
+  return { master: await isMaster(env), accessAvailable: !!roles, employees: employees.map((e) => ({ ...e, access: roles?.[e.id]?.role ?? null, accessConflict: !!roles?.[e.id]?.conflict })) };
+};
 const openPunch = (env, id) => env.DB.prepare('SELECT id, started FROM punches WHERE employee_id = ? AND ended IS NULL').bind(id).first();
 
 // Who an absence is for: admins pick anyone, everyone else only themselves.
@@ -161,6 +171,35 @@ async function handle(env, who, request, path, url) {
     const r = listRows(body.text, existing);
     if (r.rows.length) await env.DB.batch(r.rows.map((e) => env.DB.prepare('INSERT INTO employees (id, name, role, email, updated_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), e.name, e.role, e.email, now)));
     return json({ ...(await view(env)), added: r.rows.length, skipped: r.skipped, errors: r.errors });
+  }
+  if (path === '/api/employees/access') {
+    if (!env.PLAN) return fail('Die Einteilung ist nicht verbunden. Zugriffsrollen können nicht gespeichert werden.', 503);
+    let next;
+    try { next = cleanAccessRole(body.accessRole); } catch (err) { return fail(err.message, 400); }
+    const emp = await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id || '')).first();
+    if (!emp) return fail('Mitarbeiter nicht gefunden.', 404);
+    const users = (await env.PLAN.prepare('SELECT id, email, name, access_role, resource_id FROM users').all()).results;
+    const { user, conflict } = findLogin(users, emp);
+    if (conflict) return fail('Diese E-Mail-Adresse gehört in der Einteilung schon zu einem anderen Zugang.', 409);
+    const blocked = roleGuard({ actorEmail: who.email, target: emp, current: user?.access_role ?? null, next });
+    if (blocked) return fail(blocked[1], blocked[0]);
+    if (user?.access_role === next) return json(await view(env));
+    let done;
+    try {
+      done = user
+        // One statement checks and writes, so two admins cannot demote the last two Planer at once.
+        ? await env.PLAN.prepare("UPDATE users SET access_role = ?, resource_id = COALESCE(resource_id, ?) WHERE id = ? AND access_role = ? AND (access_role <> 'planer' OR (SELECT COUNT(*) FROM users WHERE access_role = 'planer') > 1)").bind(next, emp.id, user.id, user.access_role).run()
+        : await env.PLAN.prepare('INSERT INTO users (id, email, name, access_role, resource_id) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), emp.email, emp.name, next, emp.id).run();
+    } catch { return fail('Der Zugang konnte nicht gespeichert werden (E-Mail oder Mitarbeiter hat in der Einteilung schon einen Zugang).', 409); }
+    if (!done.meta.changes) return fail(user.access_role === 'planer' ? 'Der letzte Planer kann nicht entfernt werden.' : 'Die Rolle wurde inzwischen geändert. Bitte neu laden.', 409);
+    try {
+      await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(crypto.randomUUID(), now, who.email, user ? 'access_role' : 'access_created', emp.id, emp.name, user?.access_role ?? '', next).run();
+    } catch { return fail(`Die Rolle wurde auf ${ACCESS_LABEL[next]} gesetzt, aber der Protokolleintrag fehlt. Bitte Administrator informieren.`, 500); }
+    return json(await view(env));
+  }
+  if (get && path === '/api/employees/audit') {
+    return json({ entries: (await env.DB.prepare('SELECT at, actor, action, employee_name, old_value, new_value FROM audit_log ORDER BY at DESC LIMIT 100').all()).results });
   }
   if (path === '/api/employees/archive') {
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
