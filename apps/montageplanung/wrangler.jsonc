@@ -6,6 +6,8 @@
   "no_bundle": true,
   "assets": { "directory": "dist/client" },
   "preview_urls": false,
+  "workers_dev": true,
+  "routes": [{ "pattern": "montageplanung.dasoluft.com", "custom_domain": true }],
   "observability": { "enabled": true },
   "d1_databases": [
     { "binding": "DB", "database_name": "daso-montageplanung", "database_id": "42f5d224-bb84-4fd2-a1f8-d6abfda88956" },

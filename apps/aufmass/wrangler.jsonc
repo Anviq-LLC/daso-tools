@@ -6,6 +6,8 @@
   "no_bundle": true,
   "assets": { "directory": "dist/client" },
   "preview_urls": false,
+  "workers_dev": true,
+  "routes": [{ "pattern": "aufmass.dasoluft.com", "custom_domain": true }],
   "observability": { "enabled": true },
   "vars": { "DASO_PURGE_EMAILS": "daso@dasoluft.com,pankratz@dasoluft.com" },
   "d1_databases": [
