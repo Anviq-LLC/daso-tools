@@ -4,6 +4,8 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-05-15",
   "preview_urls": false,
+  "workers_dev": true,
+  "routes": [{ "pattern": "datenqualitaet.dasoluft.com", "custom_domain": true }],
   "observability": { "enabled": true },
   "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
@@ -12,11 +14,11 @@
     // Audience tag of the Access application for THIS worker (placeholder until the application exists).
     "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44",
     // Base URLs of the other tools for the deep links. Empty: the finding names the tool without a link.
-    "LINK_EINTEILUNG": "https://daso-montageplanung.dasoluft.workers.dev",
-    "LINK_MITARBEITER": "https://daso-mitarbeiter.dasoluft.workers.dev",
-    "LINK_NACHUNTERNEHMER": "https://daso-nachunternehmer.dasoluft.workers.dev",
-    "LINK_AUFMASS": "https://daso-aufmasstool.dasoluft.workers.dev",
-    "LINK_DASHBOARD": "https://daso-admin-dashboard.dasoluft.workers.dev"
+    "LINK_EINTEILUNG": "https://montageplanung.dasoluft.com",
+    "LINK_MITARBEITER": "https://mitarbeiter.dasoluft.com",
+    "LINK_NACHUNTERNEHMER": "https://nachunternehmer.dasoluft.com",
+    "LINK_AUFMASS": "https://aufmass.dasoluft.com",
+    "LINK_DASHBOARD": "https://dashboard.dasoluft.com"
   },
   // Read only: the worker only ever runs SELECT statements on these databases.
   "d1_databases": [
