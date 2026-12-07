@@ -72,7 +72,8 @@ test('Obermonteur gets names and ratings, nothing else', async () => {
 test('Obermonteur gets what the weekly Stundenzettel needs, still no invoices or documents', async () => {
   const { call } = await setup();
   const j = await (await call('ober@x.invalid', 'GET', '/api/state')).json();
-  assert.equal(j.state.projectAgreements[0].fitterRateCents, 3500);
+  assert.deepEqual(j.state.companies[0].costRates, { fitterRateCents: 3500, foremanRateCents: 4000 });
+  assert.deepEqual(j.state.projectAgreements, []);
   assert.deepEqual([j.state.docs, j.state.invoices, j.state.invoiceReviews, j.state.approvals], [[], {}, {}, {}]);
   assert.equal((await call('ober@x.invalid', 'GET', '/api/plan-projects')).status, 200);
   assert.notEqual((await call('ober@x.invalid', 'GET', '/api/aufmass-nu')).status, 403);
