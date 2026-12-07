@@ -28,6 +28,13 @@ export async function postRoster(body) {
   return j.state;
 }
 
+// Obermonteure save one week correction or Bonus/Abzug entry at a time; the server merges it into the main state.
+export async function postWeekWork(job) {
+  if (!remote) return;
+  const res = await fetch('/api/week-work', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).error) || 'Speichern fehlgeschlagen (' + res.status + ')');
+}
+
 function lock() {
   locked = true;
   document.body.insertAdjacentHTML('afterbegin', '<div style="position:fixed;z-index:99999;inset:0 0 auto 0;background:#b42318;color:#fff;padding:14px;text-align:center;font:600 15px sans-serif">Die Daten wurden von jemand anderem geändert. Eigene Änderungen wurden nicht gespeichert. Bitte Seite neu laden.</div>');
