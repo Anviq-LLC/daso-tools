@@ -11,7 +11,7 @@ export default function Datenschutz() {
       <section className="panel" style={{ padding: "28px 30px", lineHeight: 1.7 }}>
         <h2>1. Verantwortlicher</h2>
         <p>
-          DaSo Lüftungsbau GmbH
+          Daso Lüftungsbau GmbH
           <br />
           Am Kohlenweg 1, 56307 Dürrholz
           <br />
@@ -23,7 +23,7 @@ export default function Datenschutz() {
         <h2>2. Zweck der Datenverarbeitung</h2>
         <p>
           Die Anwendung dient der internen Personaleinsatzplanung,
-          Arbeitszeiterfassung und Spesen-/Stundenabrechnung bei DaSo
+          Arbeitszeiterfassung und Spesen-/Stundenabrechnung bei Daso
           Lüftungsbau. Sie wird ausschließlich von Mitarbeitenden und
           Obermonteuren des Unternehmens genutzt und ist nicht öffentlich
           zugänglich.

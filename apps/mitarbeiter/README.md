@@ -1,6 +1,6 @@
-# DaSo Mitarbeiter
+# Daso Mitarbeiter
 
-Employee master data for DaSo (name, role, login email) and the time recording of office staff: stamping with a
+Employee master data for Daso (name, role, login email) and the time recording of office staff: stamping with a
 required report, backdated entries, absences (sick, vacation, unpaid, homeoffice or a free label), vacation requests and an office calendar.
 Planning, Aufmass and payroll keep using the same employee ids they always had. Access roles (Planer, Obermonteur,
 Monteur, Buchhaltung) are stored in the Montageplanung `users` table but are assigned only here, by admins (see "Access roles").

@@ -6,12 +6,12 @@ import "@fontsource/ibm-plex-sans/latin-700.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DaSo · Montageplanung",
+  title: "Daso · Montageplanung",
   description: "Mitarbeiter und Nachunternehmer einteilen, Projektunterlagen verwalten und Zeiten erfassen.",
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
   },
 };
 

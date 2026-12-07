@@ -21,7 +21,7 @@
 /* layout like the other apps: tabs beside the logo, user at the far right */
 .topnavbuttons{margin-left:0}
 .topnavbuttons + *{margin-left:auto}
-/* Same page heading as the other DaSo apps */
+/* Same page heading as the other Daso apps */
 @media(min-width:701px){h1{font-size:26px;font-weight:650;letter-spacing:-.4px}}
 
 /* Abmelden: plain link, Cloudflare Access ends the app and team session */

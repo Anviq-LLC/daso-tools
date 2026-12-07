@@ -38,6 +38,6 @@ export async function readInvoiceFile(file){
 export async function xmlInvoicePdf(xmlBytes,record){
  const lib=await import('./vendor/pdf-lib.min.mjs'),pdf=await lib.PDFDocument.create(),font=await pdf.embedFont(lib.StandardFonts.Helvetica),p=pdf.addPage([595.28,841.89]);
  const fmt=c=>(c/100).toFixed(2)+' EUR',clean=s=>String(s).replace(/[^\x20-\x7e\u00a0-\u00ff€]/g,'?');
- ['DaSo - Lesefassung der E-Rechnung','Original-XML ist als Anlage eingebettet.',`Rechnung: ${record.invoiceNumber}`,`Firma: ${record.companyName}`,`Projekt: ${record.project}`,`Netto: ${fmt(record.netCents)}`,`Brutto: ${fmt(record.grossCents)}`,`Offener Betrag: ${fmt(record.originalPayableCents??record.grossCents)}`].forEach((line,i)=>p.drawText(clean(line).slice(0,100),{x:35,y:790-i*24,size:11,font}));
+ ['Daso - Lesefassung der E-Rechnung','Original-XML ist als Anlage eingebettet.',`Rechnung: ${record.invoiceNumber}`,`Firma: ${record.companyName}`,`Projekt: ${record.project}`,`Netto: ${fmt(record.netCents)}`,`Brutto: ${fmt(record.grossCents)}`,`Offener Betrag: ${fmt(record.originalPayableCents??record.grossCents)}`].forEach((line,i)=>p.drawText(clean(line).slice(0,100),{x:35,y:790-i*24,size:11,font}));
  await pdf.attach(xmlBytes,'Originalrechnung.xml',{mimeType:'application/xml',description:'Unveraenderte eingelesene E-Rechnung'});return pdf.save();
 }

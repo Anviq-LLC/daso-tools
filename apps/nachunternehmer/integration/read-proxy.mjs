@@ -1,5 +1,5 @@
 // Separater serverseitiger Proxy für die Einbettung, nicht Teil der statischen Vorschau.
-// Bestehende DaSo-Anmeldung/Berechtigung durch authorizeRequest anbinden; bis dahin gesperrt.
+// Bestehende Daso-Anmeldung/Berechtigung durch authorizeRequest anbinden; bis dahin gesperrt.
 export default{async fetch(request,env){
  const url=new URL(request.url);if(!['/source/sub-teams','/source/catalog'].includes(url.pathname))return new Response('Not found',{status:404});if(request.method!=='GET')return new Response('Method not allowed',{status:405});
  if(typeof env.authorizeRequest!=='function'||!(await env.authorizeRequest(request)))return new Response('Unauthorized',{status:401});

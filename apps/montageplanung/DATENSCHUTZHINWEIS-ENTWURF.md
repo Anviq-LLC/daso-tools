@@ -10,7 +10,7 @@ sind.
 
 ## 1. Verantwortlicher
 
-DaSo Lüftungsbau GmbH
+Daso Lüftungsbau GmbH
 Am Kohlenweg 1, 56307 Dürrholz [Hausnummer/PLZ bitte anhand der Original-Adresse gegenprüfen – aus zusammenlaufendem Text übernommen]
 [Vertretungsberechtigte Person / Geschäftsführer]
 Telefon: +49 2684 9770031
@@ -19,7 +19,7 @@ E-Mail: info@dasoluft.com
 ## 2. Zweck der Datenverarbeitung
 
 Die Anwendung dient der internen Personaleinsatzplanung, Arbeitszeiterfassung
-und Spesen-/Stundenabrechnung bei DaSo Lüftungsbau. Sie wird ausschließlich
+und Spesen-/Stundenabrechnung bei Daso Lüftungsbau. Sie wird ausschließlich
 von Mitarbeitenden und Obermonteuren des Unternehmens genutzt und ist nicht
 öffentlich zugänglich (Zugriff nur über persönlichen Login).
 

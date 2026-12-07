@@ -25,7 +25,7 @@ export async function createProject(project:Project,user:string,directory:Employ
  const stmts=[db().prepare(`INSERT INTO project_revisions (id,version,token) SELECT ?,0,? WHERE ${condition.sql}`).bind(project.id,token,...condition.values)];
  if(directory)stmts.push(directoryWrite(directory,project.id,token));
  stmts.push(db().prepare(`INSERT INTO records (id,kind,project_id,data,updated_at) SELECT ?,?,?,?,? WHERE ${projectGuard}`).bind(project.id,'project',project.id,JSON.stringify(project),now,project.id,token),db().prepare(`INSERT INTO audit (id,project_id,action,user,detail,at) SELECT ?,?,?,?,?,? WHERE ${projectGuard}`).bind(crypto.randomUUID(),project.id,'Projekt angelegt',user,project.name,now,project.id,token));
- const result=await db().batch(stmts);if(!result[0].meta.changes)throw Error('Die DaSo-Mitarbeiterliste wurde gleichzeitig geändert. Bitte erneut speichern.');
+ const result=await db().batch(stmts);if(!result[0].meta.changes)throw Error('Die Daso-Mitarbeiterliste wurde gleichzeitig geändert. Bitte erneut speichern.');
 }
 export async function commit(projectId:string,action:string,user:string,puts:{kind:string;value:{id:string}}[],deletes:string[]=[],detail='',expectedVersion?:number,directory?:DirectoryChange){
   const row=await db().prepare('SELECT version FROM project_revisions WHERE id = ?').bind(projectId).first<{version:number}>();if(!row)throw new Error('Projekt nicht gefunden.');const token=crypto.randomUUID(),now=new Date().toISOString();
@@ -35,5 +35,5 @@ export async function commit(projectId:string,action:string,user:string,puts:{ki
   for(let i=0;i<deletes.length;i+=70){const ids=deletes.slice(i,i+70);stmts.push(db().prepare(`DELETE FROM records WHERE project_id = ? AND id IN (${ids.map(()=>'?').join(',')}) AND ${guard}`).bind(projectId,...ids,projectId,token));}
   for(let i=0;i<puts.length;i+=12){const items=puts.slice(i,i+12);stmts.push(db().prepare(`INSERT INTO records (id,kind,project_id,data,updated_at) SELECT column1,column2,column3,column4,column5 FROM (VALUES ${items.map(()=>'(?,?,?,?,?)').join(',')}) WHERE ${guard} ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`).bind(...items.flatMap(p=>[p.value.id,p.kind,projectId,JSON.stringify(p.value),now]),projectId,token));}
   stmts.push(db().prepare(`INSERT INTO audit (id,project_id,action,user,detail,at) SELECT ?,?,?,?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),projectId,action,user,detail,now,projectId,token));
-  const result=await db().batch(stmts);if(!result[0].meta.changes)throw new Error(directory?'Die DaSo-Mitarbeiterliste oder das Projekt wurde gleichzeitig geändert. Bitte aktualisieren und erneut speichern.':'Das Projekt wurde gleichzeitig geändert. Bitte aktualisieren und erneut speichern.');
+  const result=await db().batch(stmts);if(!result[0].meta.changes)throw new Error(directory?'Die Daso-Mitarbeiterliste oder das Projekt wurde gleichzeitig geändert. Bitte aktualisieren und erneut speichern.':'Das Projekt wurde gleichzeitig geändert. Bitte aktualisieren und erneut speichern.');
 }

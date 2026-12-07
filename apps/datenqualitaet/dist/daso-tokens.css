@@ -1,4 +1,4 @@
-/* Shared DaSo design tokens. Edit here, then run `node design/sync.mjs` to copy the file into every app. */
+/* Shared Daso design tokens. Edit here, then run `node design/sync.mjs` to copy the file into every app. */
 :root {
   --bg: #f6f8fb;
   --panel: #fff;

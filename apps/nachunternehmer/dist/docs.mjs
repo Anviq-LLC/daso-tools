@@ -112,7 +112,7 @@ export function missingItems(state, companyId, today, noticeDays = 14) {
 }
 
 export function requestMail(company, items) {
-  const body = ['Guten Tag,', '', 'für die weitere Zusammenarbeit fehlen uns noch folgende Unterlagen:', '', ...items.map((i) => '- ' + i.label), '', 'Bitte senden Sie uns diese schnellstmöglich zu.', '', 'Vielen Dank und freundliche Grüße', 'DaSo Lüftungsbau'].join('\n');
+  const body = ['Guten Tag,', '', 'für die weitere Zusammenarbeit fehlen uns noch folgende Unterlagen:', '', ...items.map((i) => '- ' + i.label), '', 'Bitte senden Sie uns diese schnellstmöglich zu.', '', 'Vielen Dank und freundliche Grüße', 'Daso Lüftungsbau'].join('\n');
   const q = `subject=${encodeURIComponent('Fehlende Unterlagen')}&body=${encodeURIComponent(body)}`;
   return `mailto:${encodeURIComponent(company.email || '').replace(/%40/g, '@')}?${q}`;
 }

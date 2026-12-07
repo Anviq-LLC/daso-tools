@@ -1,7 +1,7 @@
 import {LegalPage,Controller,Processor} from '@/components/legal-page';
-export const metadata={title:'Datenschutzhinweis · DaSo Aufmaß'};
+export const metadata={title:'Datenschutzhinweis · Daso Aufmaß'};
 export default function Datenschutz(){
- return <LegalPage title="Datenschutzhinweis" intro="Zum Aufmaß-Tool für Planer und Obermonteure von DaSo Lüftungsbau.">
+ return <LegalPage title="Datenschutzhinweis" intro="Zum Aufmaß-Tool für Planer und Obermonteure von Daso Lüftungsbau.">
   <Controller/>
   <h2>2. Zweck der Datenverarbeitung</h2>
   <p>Die Anwendung dient der Erfassung von Aufmaßen und Stundenzetteln, der Abstimmung der Mengen mit Auftraggebern, der Wochenabrechnung und der Vorbereitung von Rechnungen. Sie wird nur von freigeschalteten Planern und Obermonteuren genutzt und ist nicht öffentlich zugänglich. Eine Ausnahme ist die Kundenseite, auf der Auftraggeber über einen persönlichen Link Mengen prüfen. Dafür gilt ein eigener Hinweis.</p>

@@ -1,4 +1,4 @@
-// Master data other DaSo tools may read. No documents, ratings or ID data.
+// Master data other Daso tools may read. No documents, ratings or ID data.
 export function directory(s) {
   const archived = (x) => !!(x.archived || x.inactive);
   return {

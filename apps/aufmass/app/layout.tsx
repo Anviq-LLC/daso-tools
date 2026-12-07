@@ -7,11 +7,11 @@ import "./globals.css";
 import "./mobile.css";
 
 export const metadata: Metadata = {
-  title: "DaSo · Aufmaß",
-  description: "Aufmaße, Leistungsverzeichnisse und Wochenabrechnung für DaSo Lüftungsbau.",
+  title: "Daso · Aufmaß",
+  description: "Aufmaße, Leistungsverzeichnisse und Wochenabrechnung für Daso Lüftungsbau.",
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
   },
 };
 

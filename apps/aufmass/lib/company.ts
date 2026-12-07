@@ -1,7 +1,7 @@
 import type {CompanyProfile} from './types';
 export const COMPANY_ID='daso:company-profile';
 export const companyFields=['name','street','postalCode','city','country','phone','email','website','taxNumber','vatId','registerCourt','registerNumber','managingDirector','bankName','iban','bic'] as const;
-export const defaultCompany=():CompanyProfile=>({id:COMPANY_ID,name:'DaSo Lüftungsbau',street:'',postalCode:'',city:'',country:'',phone:'',email:'',website:'',taxNumber:'',vatId:'',registerCourt:'',registerNumber:'',managingDirector:'',bankName:'',iban:'',bic:'',token:'initial',updatedAt:''});
+export const defaultCompany=():CompanyProfile=>({id:COMPANY_ID,name:'Daso Lüftungsbau',street:'',postalCode:'',city:'',country:'',phone:'',email:'',website:'',taxNumber:'',vatId:'',registerCourt:'',registerNumber:'',managingDirector:'',bankName:'',iban:'',bic:'',token:'initial',updatedAt:''});
 export function validateCompany(input:unknown):CompanyProfile{if(!input||typeof input!=='object')throw Error('Firmenangaben fehlen.');const result=defaultCompany();for(const key of companyFields){const raw=(input as CompanyProfile)[key];if(typeof raw!=='string'||raw.length>300||/[\u0000-\u001f]/.test(raw))throw Error('Bitte die Firmenangaben prüfen.');result[key]=raw.trim();}if(!result.name)throw Error('Firmenname fehlt.');if(result.email&&!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(result.email))throw Error('Firmen-E-Mail prüfen.');if(result.website&&!/^https?:\/\//i.test(result.website))result.website='https://'+result.website;return result;}
 export function companyAddress(company:CompanyProfile){return[company.street,[company.postalCode,company.city].filter(Boolean).join(' '),company.country].filter(Boolean);}
 export function companyColumns(company:CompanyProfile){return[

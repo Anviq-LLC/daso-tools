@@ -7,7 +7,7 @@ type Extension='pdf'|'xlsx'|'csv'|'eml';
 type NamedProject=Pick<Project,'name'|'number'>;
 function fileName(stem:string,extension:Extension){
  const safe=stem.normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g,'-').replace(/\s+/g,' ').replace(/^[. ]+|[. ]+$/g,'').slice(0,190).trim();
- return `${safe||'DaSo-Aufmaß'}.${extension}`;
+ return `${safe||'Daso-Aufmaß'}.${extension}`;
 }
 const projectName=(project:NamedProject)=>project.name.trim()||project.number.trim()||'Bauvorhaben';
 export function reportFileName(project:NamedProject,report:Report,extension:Extension='pdf'){
@@ -17,7 +17,7 @@ export function reportFileName(project:NamedProject,report:Report,extension:Exte
  return fileName([dates,projectName(project),codes,kind].filter(Boolean).join(' '),extension);
 }
 export function overviewFileName(project:NamedProject,period:string,extension:Extension='pdf'){
- return fileName(`${period} DaSo-Aufmaß ${projectName(project)}`,extension);
+ return fileName(`${period} Daso-Aufmaß ${projectName(project)}`,extension);
 }
 export function weeklyFileName(project:NamedProject,weeks:string[],extension:Extension='pdf'){
  const label=[...new Set(weeks)].sort().map(week=>{const [year,number]=week.split('-W');return `KW ${number}-${year}`;}).join(' + ');
@@ -33,4 +33,4 @@ export function withFileExtension(name:string,extension:Extension){return fileNa
 export function asciiFileName(name:string){return name.replace(/ß/g,'ss').replace(/ẞ/g,'SS').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]|["\\]/g,'_');}
 export function contentDisposition(name:string,inline=false){const safe=name.replace(/[\r\n\u0000]/g,'');return `${inline?'inline':'attachment'}; filename="${asciiFileName(safe)}"; filename*=UTF-8''${encodeURIComponent(safe)}`;}
 
-export function contractorTimeFileName(company:string,week:string,site:string){const [year,number]=week.split('-W');return fileName(`KW ${number}-${year} DaSo-Stundenzettel ${company} ${site}`,'pdf');}
+export function contractorTimeFileName(company:string,week:string,site:string){const [year,number]=week.split('-W');return fileName(`KW ${number}-${year} Daso-Stundenzettel ${company} ${site}`,'pdf');}

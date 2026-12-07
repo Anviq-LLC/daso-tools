@@ -1,9 +1,9 @@
-# DaSo Aufmaßtool
+# Daso Aufmaßtool
 
-Quantity surveys (Aufmaß), extra-effort and timesheet reports for DaSo Lüftungsbau:
+Quantity surveys (Aufmaß), extra-effort and timesheet reports for Daso Lüftungsbau:
 bill-of-quantities import, daily reports with PDF export, and an evaluation by
 project, employee or subcontractor. A saved report is finished and stays editable.
-Access is restricted to DaSo staff through Cloudflare Access.
+Access is restricted to Daso staff through Cloudflare Access.
 
 ## Stack
 

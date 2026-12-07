@@ -1,8 +1,8 @@
-# DaSo Montageplanung
+# Daso Montageplanung
 
-Internal scheduling and timesheet app for DaSo Lüftungsbau: crew and subcontractor
+Internal scheduling and timesheet app for Daso Lüftungsbau: crew and subcontractor
 planning by calendar week, project/document management, a geolocation-stamped
-clock-in/out, and monthly expense/hours reporting. Access is restricted to DaSo
+clock-in/out, and monthly expense/hours reporting. Access is restricted to Daso
 staff via Cloudflare Access (email one-time code, `@dasoluft.com` domain).
 
 ## Stack

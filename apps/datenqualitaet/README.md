@@ -1,6 +1,6 @@
-# DaSo Datenqualität
+# Daso Datenqualität
 
-One read-only page that lists data problems across the DaSo tools (Mitarbeiter, Nachunternehmer, Einteilung,
+One read-only page that lists data problems across the Daso tools (Mitarbeiter, Nachunternehmer, Einteilung,
 Aufmaß, Dashboard). Each finding has a severity, a text, the affected record names and a link to the tool where it
 is fixed. The worker only runs `SELECT` statements; a test enforces that.
 

@@ -6,7 +6,7 @@ export const fmtDay = (d) => { const t = new Date(d + 'T00:00:00Z'); return `${W
 const TYPE = { vacation: 'Urlaub', unpaid: 'Unbezahlt frei', sick: 'Krank', homeoffice: 'Homeoffice', other: 'Sonstiges', school: 'Schule' };
 const STATUS = { pending: 'Offen', approved: 'Genehmigt', rejected: 'Abgelehnt', declined: 'Abgelehnt' };
 
-const page = (title, body) => `<!doctype html><html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#492ade"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" href="/daso-logo.png"><link rel="stylesheet" href="/daso-tokens.css"><style>
+const page = (title, body) => `<!doctype html><html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#492ade"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="/daso-tokens.css"><style>
 @font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url(/vendor/ibm-plex-sans-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url(/vendor/ibm-plex-sans-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"IBM Plex Sans";font-weight:700;font-display:swap;src:url(/vendor/ibm-plex-sans-latin-700-normal.woff2) format("woff2")}
@@ -21,7 +21,7 @@ main{max-width:760px;margin:0 auto;padding:18px 16px 40px}h1{font-size:24px;marg
 .center{text-align:center;padding:60px 8px}.center h1{margin-bottom:12px}
 </style></head><body>${body}</body></html>`;
 
-const top = (name, role) => `<header><img src="/daso-logo.png" alt="DaSo Lüftungsbau"><div><b>${esc(name || '')}</b>${esc(role ? ROLE_LABEL[role] : '')}</div><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></header>`;
+const top = (name, role) => `<header><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><b>${esc(name || '')}</b>${esc(role ? ROLE_LABEL[role] : '')}</div><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></header>`;
 const tiles = (list) => `<h2>Werkzeuge</h2><nav class="tiles">${list.map((t) => `<a class="tile" href="${esc(t.url)}"><strong>${esc(t.name)}</strong><span>${esc(t.text)}</span></a>`).join('')}</nav>`;
 
 export const noAccess = (email) => page('Kein Zugriff', `${top('', null)}<main class="center"><h1>Kein Zugriff</h1><p>Für ${email ? '<b>' + esc(email) + '</b>' : 'diese Anmeldung'} ist noch kein Zugang eingerichtet.</p><p class="sub">Bitte melde dich im Büro, damit deine E-Mail-Adresse freigeschaltet wird.</p></main>`);
@@ -42,7 +42,7 @@ export function planerPage(c) {
     sumCard(u.nachunternehmer, 'Nachunternehmer', c.nu ? [stat(c.nu.firms, 'aktive Firmen'), stat(c.nu.teams, 'Teams')] : []),
     sumCard(u.aufmass, 'Aufmaß', c.aufmass ? [stat(c.aufmass.drafts, 'Berichte im Entwurf'), stat(c.aufmass.created, 'heute erstellt')] : []),
   ];
-  return page('DaSo Portal', `${top(c.name, 'planer')}<main><h1>Hallo ${esc(c.name.split(' ')[0] || '')}</h1><p class="sub">${esc(fmtDay(c.from))} · Planer · Überblick und alle Werkzeuge</p><h2>Überblick</h2><div class="sums">${cards.join('')}</div>${tiles(c.tiles)}</main>`);
+  return page('Daso Portal', `${top(c.name, 'planer')}<main><h1>Hallo ${esc(c.name.split(' ')[0] || '')}</h1><p class="sub">${esc(fmtDay(c.from))} · Planer · Überblick und alle Werkzeuge</p><h2>Überblick</h2><div class="sums">${cards.join('')}</div>${tiles(c.tiles)}</main>`);
 }
 
 function einteilungBlock(rows, url) {
@@ -70,5 +70,5 @@ const pendingBlock = (n, noEmail, url) => n === undefined ? '' : `<h2>Zu erledig
 // c: { name, role, from, rows, leave, punch, pending, tiles }. Blocks that are null/undefined are left out.
 export function startPage(c) {
   const first = c.name.split(' ')[0] || '';
-  return page('DaSo Portal', `${top(c.name, c.role)}<main><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(ROLE_LABEL[c.role])}</p>${tiles(c.tiles)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch)}${leaveBlock(c.leave, c.urls?.mitarbeiter)}</main>`);
+  return page('Daso Portal', `${top(c.name, c.role)}<main><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(ROLE_LABEL[c.role])}</p>${tiles(c.tiles)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch)}${leaveBlock(c.leave, c.urls?.mitarbeiter)}</main>`);
 }

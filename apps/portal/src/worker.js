@@ -45,7 +45,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Not found', { status: 404 });
-    if (/^\/(daso-logo\.png|daso-tokens\.css|vendor\/[\w.-]+)$/.test(url.pathname)) return env.ASSETS.fetch(request);
+    if (/^\/(daso-logo\.png|favicon\.png|daso-tokens\.css|vendor\/[\w.-]+)$/.test(url.pathname)) return env.ASSETS.fetch(request);
     if (url.pathname === '/health') return new Response('ok');
     // DEV_EMAIL only exists in `wrangler dev`; it is never set in the deployed Worker.
     const email = env.DEV_EMAIL ? String(env.DEV_EMAIL).toLowerCase() : await accessEmail(request, env);

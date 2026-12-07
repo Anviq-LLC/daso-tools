@@ -1,4 +1,4 @@
-# DaSo Nachunternehmertool · v13
+# Daso Nachunternehmertool · v13
 
 Isolierter Prototyp zur Einbettung durch euren Entwickler. Originaltools und Quelldatenbank bleiben unverändert.
 
@@ -51,7 +51,7 @@ Buildlos `dist/` über Webserver öffnen. `app.js` = UI, `aufmass.mjs` = Adapter
 
 Browser-Datei-Upload war zuvor nicht freigegeben; er wurde nicht erneut versucht und ist weiter nicht Ende-zu-Ende geprüft. Scans ohne Text: keine OCR. EUR-Rechnungen mit positiven Beträgen; keine Gutschriftverarbeitung oder vollständige EN16931-/Schematron-/PDF-A-Konformitätsprüfung. Im Produktiveinbau Mehrfachrechnungen/Teilzahlungen und endgültige Buchungsfreigabe versioniert behandeln.
 
-Drittkomponenten lokal mit Lizenzen: PDF.js 4.10.38 (Apache-2.0), pdf-lib 1.17.1 (MIT), IBM Plex Sans (OFL), xml-js 1.6.11 mit gebündeltem SAX-Parser (MIT). DaSo-Logo aus bereitgestelltem Dashboard.
+Drittkomponenten lokal mit Lizenzen: PDF.js 4.10.38 (Apache-2.0), pdf-lib 1.17.1 (MIT), IBM Plex Sans (OFL), xml-js 1.6.11 mit gebündeltem SAX-Parser (MIT). Daso-Logo aus bereitgestelltem Dashboard.
 
 
 ## PDF-Erkennung v7

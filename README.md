@@ -1,6 +1,6 @@
 # Daso tools
 
-Internal tools for DaSo Lüftungsbau, a ventilation installer: crew planning, quantity surveys on site,
+Internal tools for Daso Lüftungsbau, a ventilation installer: crew planning, quantity surveys on site,
 subcontractor billing, payroll preparation and management reporting. It is one monorepo with one
 Cloudflare Worker per app. Everything runs on Cloudflare (Workers, D1, a little R2), and staff sign in
 through Cloudflare Access with a one-time PIN sent to their company email.
