@@ -99,14 +99,6 @@ export default {
 
     if (path === '/api/ratings' && request.method === 'PUT') return saveRating(request, env, email);
     if (path === '/api/roster' && request.method === 'POST') return saveRoster(request, env, email);
-    if (role !== 'full') {
-      if (path === '/api/state' && request.method === 'GET') {
-        const { state } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');
-        return json({ mode: 'ratings', state: ratingsView(withRatings(state, ratings || {})), token: '' });
-      }
-      return json({ error: 'Kein Zugriff.' }, 403);
-    }
-
     // Projects come live from the Einteilung; the static snapshot is only the fallback.
     if (path === '/api/plan-projects' && request.method === 'GET') {
       const rows = env.PLAN ? (await env.PLAN.prepare('SELECT id, name, project_number, address, archived_at FROM projects ORDER BY name').all().catch(() => ({ results: [] }))).results : [];
@@ -116,6 +108,14 @@ export default {
     // Subcontractor hours, revenue and cost read straight from the Aufmass database; the static file is only the fallback.
     if (path === '/api/aufmass-nu' && request.method === 'GET') {
       try { return json(await loadExport(env)); } catch (e) { return json({ error: 'Aufmaßdaten nicht lesbar.' }, 502); }
+    }
+
+    if (role !== 'full') {
+      if (path === '/api/state' && request.method === 'GET') {
+        const { state } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');
+        return json({ mode: 'ratings', state: ratingsView(withRatings(state, ratings || {})), token: '' });
+      }
+      return json({ error: 'Kein Zugriff.' }, 403);
     }
 
     if (path === '/api/state') {
