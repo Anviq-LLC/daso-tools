@@ -19,6 +19,7 @@ test('team day rows match the sub-teams shape and feed the NU source format', ()
   assert.equal(row.minutes, 960);
   assert.equal(row.persons, 2);
   assert.equal(row.revenueCents, 30_000);
+  assert.equal(row.aufmassValueCents, 27_000, 'Aufmaßwert drives NU-Umsatz and Gewinn');
   assert.equal(row.costCents, 64_000);
   assert.equal(normalizeSource(out.rows, { detailed: true }).length, 1);
 });

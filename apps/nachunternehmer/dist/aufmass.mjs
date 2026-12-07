@@ -39,7 +39,7 @@ export function subTeamsExport(months,fetchedAt){
    if(!r.day?.startsWith(month+'-')||!r.subcontractor||!r.project||!r.team)throw Error('Teamzeile unvollständig');
    const hours=value(r.hours),persons=value(r.persons);
    if(hours!==null&&hours<0)throw Error('Negative Stunden');
-   rows.push({sourceId:JSON.stringify(['sub-teams',r.day,r.project,r.subcontractor,r.team]),day:r.day,firm:r.subcontractor,project:r.project,projectId:r.projectId||null,team:r.team,minutes:hours===null?null:Math.round(hours*60),persons,fitterMinutes:value(r.fitterHours)===null?null:Math.round(Number(r.fitterHours)*60),foremanMinutes:value(r.foremanHours)===null?null:Math.round(Number(r.foremanHours)*60),revenueCents:value(r.revenueEur)===null?null:Math.round(Number(r.revenueEur)*100),costCents:value(r.costEur)===null?null:Math.round(Number(r.costEur)*100),binding:1,estimated:r.estimated===false?0:1});
+   rows.push({sourceId:JSON.stringify(['sub-teams',r.day,r.project,r.subcontractor,r.team]),day:r.day,firm:r.subcontractor,project:r.project,projectId:r.projectId||null,team:r.team,minutes:hours===null?null:Math.round(hours*60),persons,fitterMinutes:value(r.fitterHours)===null?null:Math.round(Number(r.fitterHours)*60),foremanMinutes:value(r.foremanHours)===null?null:Math.round(Number(r.foremanHours)*60),revenueCents:value(r.revenueEur)===null?null:Math.round(Number(r.revenueEur)*100),costCents:value(r.costEur)===null?null:Math.round(Number(r.costEur)*100),binding:1,estimated:r.estimated===false?0:1,aufmassValueCents:value(r.aufmassValueEur)===null?null:Math.round(Number(r.aufmassValueEur)*100)});
   }
  }
  // Widersprüchliche Schlüssel dürfen den aktuellen Bestand nicht ersetzen.

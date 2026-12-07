@@ -15,6 +15,7 @@ export type SubFact = {
   day: string; projectId: string; label: string; firm: string; team: string; reportId: string; customer: number;
   cost: number | null; heads: number | null; minutes: number | null; binding: boolean; estimated: boolean;
   basis?: 'performance' | 'hourly';
+  value?: number;
 };
 // unknownFirms are report firm names no directory knows; they are judged again at read time, so they are not stored as warnings.
 export type Extract = { emp: EmpFact[]; sub: SubFact[]; warnings: string[]; unknownFirms: string[] };
@@ -117,6 +118,7 @@ export function extract(
           const cost = reportCost(slice);
           const customer = allocate(totals.customer, weights);
           const costs = cost === null ? null : allocate(cost, weights);
+          const values = allocate(totals.employee, weights);
           days.forEach((d, i) => {
             if (month!==null&&!d.startsWith(month)) return;
             const heads = sheet
@@ -124,7 +126,7 @@ export function extract(
               : work.workers.filter((w) => (days.length > 1 ? (w.dailyHours?.[d] ?? 0) : (w.hours ?? 1)) > 0).length;
             out.sub.push({
               day: d, projectId, label, firm: firmName(work.company), team: work.code, reportId: report.id,
-              customer: customer[i], cost: costs ? costs[i] : null, heads: heads || null,
+              customer: customer[i], value: values[i], cost: costs ? costs[i] : null, heads: heads || null,
               minutes: Math.round(hoursOn(d) * 60) || null, binding, estimated,
               basis:report.kind==='timesheet'&&!report.parentReportId?'hourly':'performance',
             });

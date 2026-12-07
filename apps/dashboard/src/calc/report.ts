@@ -3,7 +3,7 @@ import { absenceCredit, allocate, overheadShare, perHead, saturdayIndicator, wee
 import type { AbsenceFact, HoursFact } from './plan.ts';
 
 export type EmpRow = { day: string; resourceId: string; name: string; projectId: string; label: string; reportId: string; customer: number; employee: number; binding: boolean; estimated: boolean };
-export type SubRow = { day: string; projectId: string; label: string; firm: string; team: string; reportId: string; customer: number; cost: number | null; heads: number | null; minutes: number | null; binding: boolean; estimated: boolean };
+export type SubRow = { day: string; projectId: string; label: string; firm: string; team: string; reportId: string; customer: number; value?: number; cost: number | null; heads: number | null; minutes: number | null; binding: boolean; estimated: boolean };
 export type CostType = { id: string; name: string; category: string; monthly: number; validFrom: string; validTo: string | null };
 export type CostEntry = { id: string; day: string; kind: 'sub' | 'alex' | 'other'; projectId: string; firm: string; subcategory: string; cents: number };
 export type Wage = { resourceId: string; validFrom: string; hourly: number };
@@ -181,7 +181,7 @@ export function buildMonth(i: MonthInput) {
   const subDays = [...new Map(subB.map((r) => [`${r.firm}|${r.projectId}|${r.team}|${r.day}`, r])).keys()].map((k) => {
     const rows = subB.filter((r) => `${r.firm}|${r.projectId}|${r.team}|${r.day}` === k);
     const r0 = rows[0];
-    return { firm: r0.firm, projectId: r0.projectId, project: r0.label, team: r0.team, day: r0.day, revenue: sum(rows.map((r) => r.customer)), cost: rows.some((r) => r.cost === null) ? null : sum(rows.map((r) => r.cost ?? 0)), heads: Math.max(...rows.map((r) => r.heads || 0)) || null, perHead: perHead(sum(rows.map((r) => r.customer)), Math.max(...rows.map((r) => r.heads || 0)) || null), hours: hoursOf(rows), estimated: rows.some((r) => r.estimated) };
+    return { firm: r0.firm, projectId: r0.projectId, project: r0.label, team: r0.team, day: r0.day, revenue: sum(rows.map((r) => r.customer)), value: rows.some((r) => r.value === undefined) ? null : sum(rows.map((r) => r.value ?? 0)), cost: rows.some((r) => r.cost === null) ? null : sum(rows.map((r) => r.cost ?? 0)), heads: Math.max(...rows.map((r) => r.heads || 0)) || null, perHead: perHead(sum(rows.map((r) => r.customer)), Math.max(...rows.map((r) => r.heads || 0)) || null), hours: hoursOf(rows), estimated: rows.some((r) => r.estimated) };
   }).sort((a, b) => a.firm.localeCompare(b.firm) || a.day.localeCompare(b.day));
   const direct = sum(projects.map((p) => p.subCost + p.other));
   const revenue = ownRev + subRev;

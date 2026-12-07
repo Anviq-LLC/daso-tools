@@ -12,7 +12,7 @@ export function subTeamRows(records, contractors, month) {
     month, emp: [], sub: x.sub, hours: [], absence: [], costTypes: [], entries: [], wages: [], resources: [], holidays: new Set(),
     cfg: { target: DEFAULT_TARGET, employerPct: 0, defaultHourly: 0, modelSaturdayBonus: false }, showPersonnel: false,
   });
-  return r.subDays.map((d) => ({ subcontractor: d.firm, team: d.team, projectId: d.projectId, project: d.project, day: d.day, revenueEur: eur(d.revenue), costEur: eur(d.cost), persons: d.heads, hours: d.hours, perPersonEur: eur(d.perHead), estimated: d.estimated }));
+  return r.subDays.map((d) => ({ subcontractor: d.firm, team: d.team, projectId: d.projectId, project: d.project, day: d.day, revenueEur: eur(d.revenue), costEur: eur(d.cost), persons: d.heads, hours: d.hours, perPersonEur: eur(d.perHead), estimated: d.estimated, aufmassValueEur: eur(d.value) }));
 }
 
 export function buildExport(records, contractors, fetchedAt) {
