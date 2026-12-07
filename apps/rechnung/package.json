@@ -1,0 +1,28 @@
+{
+  "name": "daso-rechnungstool",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "typecheck": "node --check src/worker/index.mjs && node --check src/worker/source.mjs && node --check src/worker/auth.mjs && node --check src/ui/main.mjs",
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "build": "vite build && node scripts/assets.mjs",
+    "dev": "wrangler dev --local --var DEV_IDENTITY:1 --var CF_ACCESS_AUD:",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
+    "fflate": "0.8.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.4.299"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "vite": "^8.3.7",
+    "wrangler": "^4.159.0"
+  },
+  "packageManager": "pnpm@11.25.0"
+}

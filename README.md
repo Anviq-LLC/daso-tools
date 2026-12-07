@@ -19,6 +19,7 @@ from there. This page describes that setup and how to work on it.
 | `apps/montageplanung` | daso-montageplanung | Crew planning (Einteilung), time clock, vacation. **Master for projects** |
 | `apps/aufmass` | daso-aufmasstool | Quantity surveys and daily reports per project, revenue per crew |
 | `apps/lohn` | daso-lohntool | Payroll preparation |
+| `apps/rechnung` | daso-rechnungstool | Sends bundled Aufmaße to customers, tracks replies, invoices and payments |
 | `apps/dashboard` | daso-admin-dashboard, daso-data-api | Revenue and cost reporting for management |
 | `apps/datenqualitaet` | daso-datenqualitaet | Read-only list of data problems across all tools, with a hint how to fix each |
 
@@ -34,6 +35,8 @@ flowchart LR
   NU -->|teams, rates| AU
   MA --> LO[Lohn]
   PL --> LO
+  PL --> RE[Rechnungstool]
+  AU --> RE
   AU --> DA[Dashboard]
   NU --> DA
   PL --> DA
@@ -104,8 +107,9 @@ databases; change master data through the apps instead.
 - D1 migrations are additive and applied by the build on `main` (see each app's `scripts/migrate.mjs`).
   Never edit an applied migration, add a new file.
 - For every Worker set the root directory to `apps/<app>` and the build watch path to `apps/<app>/*`.
-  Dashboard, Lohn and Nachunternehmer import code from `apps/aufmass/lib` (Nachunternehmer also from
-  `apps/dashboard/src/calc`), so add those paths to their watch paths.
+  Dashboard, Lohn, Nachunternehmer and Rechnung import code from `apps/aufmass/lib` (Nachunternehmer also from
+  `apps/dashboard/src/calc`, Rechnung also from `apps/aufmass/public` and `apps/lohn/src/worker/auth.ts` and `apps/portal/src/roles.js`), so add
+  those paths to their watch paths.
 
 ### Adding a new app
 

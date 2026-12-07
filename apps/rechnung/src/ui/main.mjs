@@ -1,0 +1,551 @@
+import './style.css';
+import {assemble,cumulativePdf} from '../calc/documents.mjs';
+import {defaultMeasurementWeek,euro,imapMailbox,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
+import {entryLabels,invoiceAccount} from '../calc/invoice-account.mjs';
+import {makePacket} from '../../../aufmass/lib/pdf.ts';
+import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
+
+const initialWeek=defaultMeasurementWeek();
+const app=document.querySelector('#app'), preview=document.querySelector('#preview');
+const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
+  data:null,packets:[],settings:null,selected:new Set(),limits:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
+const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['settings','Einstellungen']];
+const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
+const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const date=v=>v?new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin'}).format(new Date(v.length===10?v+'T12:00:00Z':v)):'';
+const mb=v=>(v/1e6).toLocaleString('de-DE',{maximumFractionDigits:2})+' MB';
+const rangeLabel=p=>weekLabel(p.fromWeek)+(p.fromWeek===p.toWeek?'':' bis '+weekLabel(p.toWeek));
+const pathFor=(p,path='')=>'/api/packets/'+p.id+(path?'/'+path:'');
+const closingPath=id=>'/api/projects/'+encodeURIComponent(id)+'/closing';
+const reportPath=(r,project=r.projectId)=>'/api/reports/'+encodeURIComponent(r.id)+'/pdf?project='+encodeURIComponent(project);
+const canSelect=r=>!r.batchId&&!r.mark;
+const btn=(label,action,classes='',extra='')=>'<button class="btn '+classes+'" type="button" data-action="'+action+'" '+extra+'>'+label+'</button>';
+const link=(label,href,classes='',extra='')=>'<a class="btn '+classes+'" href="'+esc(href)+'" '+extra+'>'+label+'</a>';
+const pill=(label,type='')=>'<span class="pill '+type+'">'+esc(label)+'</span>';
+const empty=message=>'<div class="empty">'+esc(message)+'</div>';
+const field=(label,name,value='',extra='')=>'<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" '+extra+'></label>';
+const fieldText=(label,name,value='',extra='')=>'<label>'+label+'<textarea name="'+name+'" '+extra+'>'+esc(value)+'</textarea></label>';
+function shell(title,description,actions=''){
+  return '<div class="heading"><div><h1>'+title+'</h1><p class="lead">'+description+'</p></div><div class="row">'+actions+'</div></div>';
+}
+function notify(message,error=false) {
+  state.message=message;state.error=error;
+  const box=document.querySelector('#message');
+  if(box){box.className=message?'note space '+(error?'error':'success'):'hidden';box.textContent=message;}
+}
+async function api(path,method='GET',data) {
+  const files=data instanceof FormData;
+  const result=await fetch(path,{method,headers:data&&!files?{'Content-Type':'application/json'}:undefined,body:data?(files?data:JSON.stringify(data)):undefined,cache:'no-store'});
+  if(!result.ok){const error=await result.json().catch(()=>({}));throw new Error(error.error||'Fehler '+result.status);}
+  return result.json();
+}
+function sendData(form) {return Object.fromEntries(new FormData(form));}
+function kindOfAttachment(file) {return file.type?.startsWith('image/')?'image':'pdf';}
+function fileRow(label,url,info='',kind='pdf',ocr='') {
+  return '<div class="row spread document"><div class="row grow"><span class="file-icon">'+(kind==='pdf'?'PDF':'BILD')+'</span><span class="small truncate">'+esc(label)+(info?' · '+esc(info):'')+'</span></div><div class="row">'+
+    btn('Ansehen','preview','mini','data-url="'+esc(url)+'" data-name="'+esc(label)+'" data-kind="'+kind+'"')+
+    link('Download',url+(url.includes('?')?'&':'?')+'download=1','mini','download')+ocr+'</div></div>';
+}
+function filtered() {
+  const data=state.data;
+  if(!data)return [];
+  const term=state.search.toLowerCase().trim();
+  return data.projects.map(p=>({p,reports:data.reports.filter(r=>r.projectId===p.id&&(state.showHandled||canSelect(r)||r.batchState==='draft')&&
+      (!state.project||state.project===p.id)&&(!term||[p.name,p.number,p.customer,r.team,r.area].join(' ').toLowerCase().includes(term)))
+    .sort((a,b)=>b.endDate.localeCompare(a.endDate))})).filter(group=>group.reports.length);
+}
+function reportActions(r,p) {
+  const reportAttr='data-id="'+esc(r.id)+'" data-project="'+esc(p.id)+'"';
+  const path=reportPath(r);
+  const label=[p.name,date(r.date)+(r.date===r.endDate?'':' bis '+date(r.endDate)),r.team,r.area].filter(Boolean).join(' · ');
+  const previewAttr='data-url="'+esc(path)+'" data-name="'+esc(label)+'"';
+  const files=btn('PDF ansehen','preview','mini',previewAttr)+btn('Download','report-download','mini',previewAttr);
+  if(r.mark) return files+(r.mark==='sent'?btn('Als abgerechnet markieren','mark-one','mini',reportAttr+' data-mode="billed"'):'')+
+    btn('Markierung zurücknehmen','mark-one','mini ghost',reportAttr+' data-mode="open"');
+  if(r.batchId) return files+btn('Im Versand öffnen','open-summary','mini','data-id="'+esc(r.batchId)+'"');
+  return files;
+}
+function projectCard({p,reports}) {
+  const open=reports.filter(canSelect), pick=open.filter(r=>state.selected.has(r.id)), total=reports.reduce((n,r)=>n+r.cents,0);
+  const projectAttr='data-id="'+esc(p.id)+'"';
+  return '<section class="panel project"><div class="project-head"><div><h2>'+esc(p.name)+'</h2><p class="small">'+esc([p.number,p.customer].filter(Boolean).join(' · '))+'</p></div><div class="row">'+
+    pill(open.length+' offen',open.length?'purple':'')+'<strong>'+esc(euro(total))+'</strong>'+
+    btn('Offene auswählen','pick-all','mini',projectAttr+(open.length>pick.length?'':' disabled'))+
+    (pick.length?btn('Alle abwählen','clear-picks','mini',projectAttr):'')+'</div></div>'+
+    '<div class="project-body report-grid">'+reports.map(r=>'<article class="report '+(state.selected.has(r.id)?'selected':'')+'"><label class="report-pick"><span class="row">'+
+      '<input type="checkbox" aria-label="'+esc([typeLabel[r.kind]||'Aufmaß',date(r.date),r.team,r.area].filter(Boolean).join(' · '))+'" data-pick="'+esc(r.id)+'" data-project="'+esc(p.id)+'" '+(state.selected.has(r.id)?'checked ':'')+(canSelect(r)?'':'disabled')+'>'+
+      '<span class="file-icon">PDF</span><span class="report-info"><strong class="report-title">'+esc(typeLabel[r.kind]||'Aufmaß')+'</strong><span class="small">'+esc((r.date===r.endDate?date(r.date):date(r.date)+' bis '+date(r.endDate))+(r.team?' · '+r.team:''))+'</span></span><span class="money">'+esc(euro(r.cents))+'</span></span>'+
+      '<span class="small">'+esc(r.area||r.lineCount+' Positionen')+'</span><span class="tag-list">'+
+      (r.mark?pill(names[r.mark],'ok'):r.batchId?pill(names[r.batchState]||'Zusammengefasst','ok'):'')+
+      (r.endDate<state.data.range.from?pill((canSelect(r)?'Offen aus ':'')+weekLabel(r.week),canSelect(r)?'warn':''):'')+'</span></label>'+
+      '<div class="row">'+reportActions(r,p)+'</div></article>').join('')+'</div>'+
+    '<div class="project-foot row"><span class="small">'+pick.length+' ausgewählt · '+esc(euro(pick.reduce((n,r)=>n+r.cents,0)))+'</span>'+
+    (pick.length?btn('Als versendet markieren','mark-selected','mini',projectAttr+' data-mode="sent"')+
+      btn('Als abgerechnet markieren','mark-selected','mini',projectAttr+' data-mode="billed"'):'')+
+    '<label>Split je PDF in MB<input type="number" min="1" max="24" step="1" placeholder="Optional" data-limit="'+esc(p.id)+'" value="'+esc(state.limits[p.id]??'')+'"></label>'+
+    btn('Zusammengefasstes Aufmaß erstellen','prepare','primary prepare',projectAttr+(pick.length&&!state.busy?'':' disabled'))+'</div></section>';
+}
+function measurementPage() {
+  const data=state.data, groups=filtered(), shown=groups.flatMap(g=>g.reports);
+  const monday=weekStart(state.week);
+  return shell('Aufmaße je Projekt','Versand für die Vorwoche vorbereiten und ältere offene Aufmaße übernehmen.',btn('Aktualisieren','reload'))+
+    '<div class="panel toolbar"><div class="row week-switch">'+btn('Vorige KW','previous','mini')+
+    '<div class="week-display"><strong>'+esc(weekLabel(state.week))+'</strong><span class="small">'+esc(date(monday)+' bis '+date(shiftDay(monday,6)))+'</span></div>'+
+    btn('Nächste KW','next','mini')+(state.week!==defaultMeasurementWeek()?btn('Standard-Aufmaßwoche','default-week','mini'):'')+'</div>'+
+    '<label class="grow">Suche<input type="search" name="q" placeholder="Projekt, Kürzel oder Montagebereich" value="'+esc(state.search)+'"></label>'+
+    '<label>Projekt<select name="filter"><option value="">Alle Projekte</option>'+(data?.projects??[]).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===state.project?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+    '<label class="check"><input type="checkbox" name="handled" '+(state.showHandled?'checked':'')+'> Versendete und abgerechnete anzeigen</label></div>'+
+    (state.loading?'<div class="empty row"><span class="loader"></span> Aufmaße werden geladen …</div>':data?
+    '<div class="stats"><div class="panel stat"><span>Projekte in Ansicht</span><strong>'+groups.length+'</strong></div><div class="panel stat"><span>Offene Aufmaße</span><strong>'+shown.filter(canSelect).length+'</strong></div><div class="panel stat"><span>Kundenwert in Ansicht</span><strong>'+esc(euro(shown.reduce((n,r)=>n+r.cents,0)))+'</strong></div></div>'+
+    (groups.length?'<div class="stack">'+groups.map(projectCard).join('')+'</div>':empty('Für diese Auswahl sind keine Aufmaße vorhanden.')):empty('Die Aufmaße konnten nicht geladen werden.'));
+}
+function packetList(packets,current) {
+  return '<div class="list">'+packets.map(p=>{
+    const account=state.tab==='invoices'&&p.status==='billed'?invoiceAccount(p.invoice,sum(p.lines)):null;
+    const label=account?.status??names[p.status]??p.status;
+    const color=account?(account.status==='Bezahlt'?'ok':'warn'):p.status==='billed'||p.status==='approved'?'ok':p.status==='corrected'||p.status==='received'?'warn':'purple';
+    return '<button class="packet-choice '+(p.id===current?.id?'active':'')+'" type="button" data-action="focus" data-id="'+p.id+'"><div class="row spread"><strong>'+esc(rangeLabel(p))+'</strong>'+pill(label,color)+'</div><span>'+esc(p.project.name)+'</span><span class="small">'+esc(euro(account?.amount??sum(p.lines)))+'</span></button>';
+  }).join('')+'</div>';
+}
+function correctionRows(p) {
+  return state.editRows??p.correctedLines??p.lines;
+}
+function correctionEditor(p) {
+  const rows=correctionRows(p);
+  return '<section class="section"><h3>Korrektur bearbeiten</h3><p class="small">Mengen, Einzelpreise und Bezeichnungen können direkt geändert werden. Die Änderungen gehen nach dokumentierter Freigabe in die Rechnungsvorbereitung.</p>'+
+    '<form class="stack" data-form="correction"><div class="table-wrap"><table class="data-table"><thead><tr><th>Artikel</th><th>Menge</th><th>Bezeichnung</th><th>ME</th><th>Einzelpreis €</th><th class="num">Position €</th><th></th></tr></thead><tbody>'+
+    rows.map((r,i)=>'<tr data-correction="'+i+'">'+[['number',r.number,'Artikelnummer'],['quantity',String(r.quantity).replace('.',','),'Menge'],['description',r.description,'Bezeichnung'],['unit',r.unit,'Einheit'],['price',(r.price/100).toFixed(2).replace('.',','),'Einzelpreis']].map(([k,v,label])=>'<td><input data-field="'+k+'" aria-label="'+label+' Position '+(i+1)+'" value="'+esc(v)+'" '+(['quantity','price'].includes(k)?'inputmode="decimal"':'')+'></td>').join('')+
+      '<td class="num" data-line-total>'+esc(euro(r.value))+'</td><td>'+btn('Entfernen','remove-line','mini danger','data-index="'+i+'"')+'</td></tr>').join('')+'</tbody></table></div>'+
+    '<div class="row spread">'+btn('Position hinzufügen','add-line','mini')+'<strong data-correction-total>'+esc(euro(sum(rows)))+'</strong></div>'+
+    field('Freigabe durch / Vermerk','note','','placeholder="Name oder Bezug auf Freigabe"')+
+    '<div class="row"><button class="btn" name="mode" value="save-correction">Änderungen speichern</button><button class="btn primary" name="mode" value="accept-correction">Korrigierte Werte freigeben</button></div></form></section>';
+}
+function ocrSuggestions(p) {
+  const o=state.ocr;
+  if(!o||o.id!==p.id)return '';
+  return '<div class="section"><h3>Erkannte Korrekturen</h3><p class="small">'+esc(o.summary||'Bitte jede vorgeschlagene Änderung am Original prüfen.')+'</p>'+
+    (o.proposals.length?'<form data-form="ocr-apply">'+o.proposals.map((r,i)=>'<label class="proposal"><input type="checkbox" name="proposal" value="'+i+'"><span>Position '+esc((correctionRows(p)[r.index]?.number)||String(r.index+1))+' · '+esc([r.quantity!==null?'Menge '+quantity(r.quantity):'',r.price!==null?'Einzelpreis '+euro(r.price):'',r.confidence,r.evidence].filter(Boolean).join(' · '))+'</span></label>').join('')+'<div class="row space"><button class="btn">Ausgewählte Vorschläge übernehmen</button></div></form>':empty('Es wurden keine eindeutigen Positionsänderungen erkannt.'))+'</div>';
+}
+function dispatchDetail(p) {
+  const docs=p.parts.map(file=>fileRow(file.name,pathFor(p,'parts/'+file.index),mb(file.size))).join('');
+  const log='<details class="details"><summary>Verlauf</summary><ul class="history">'+p.timeline.map(e=>'<li><span>'+esc(e.event+(e.detail?' · '+e.detail:''))+'</span><span class="small">'+esc(date(e.at))+'</span></li>').join('')+'</ul></details>';
+  const actions=p.status==='draft'||p.status==='sending'?'<section class="section"><h3>E-Mail an den Kunden</h3><form data-form="send" class="field-grid">'+
+    field('An','to',p.to.join('; '),'required placeholder="E-Mail-Adressen"')+field('CC','cc',p.cc.join('; '),'placeholder="Weitere E-Mail-Adressen"')+
+    '<div class="wide">'+field('Betreff','subject',p.subject,'readonly')+(p.parts.length>1?'<p class="small">Jeder Teil erhält den Betreff seines Dateinamens.</p>':'')+'</div>'+
+    '<div class="wide">'+fieldText('Nachricht','message',p.message,'rows="14" required')+'</div>'+
+    '<div class="wide row"><button class="btn primary">'+(p.status==='sending'?'Versand fortsetzen':'An Kunden senden')+'</button>'+
+    (p.status==='draft'?btn('Versand dokumentieren','status','','data-mode="historical"')+btn('Entwurf auflösen','drop','danger'):'')+
+    '</div></form>'+(state.settings?.mailer===false?'<p class="small">SMTP-Verbindung in den Einstellungen erforderlich.</p>':'')+'</section>':'';
+  const replyRows=(p.replies??[]).map(r=>'<div class="reply-box"><strong>'+esc(r.name||r.subject||'Rücklauf')+'</strong><p class="small">'+esc([r.sender,date(r.receivedAt),r.subject===r.name?'':r.subject].filter(Boolean).join(' · '))+'</p>'+
+    (r.text?'<details class="details"><summary>Nachricht / Vermerk</summary><p class="small">'+esc(r.text).replaceAll('\n','<br>')+'</p></details>':'')+
+    r.attachments.map(f=>fileRow(f.name,pathFor(p,'replies/'+encodeURIComponent(r.id)+'/'+f.index),mb(f.size),kindOfAttachment(f),
+      ['received','sent','corrected'].includes(p.status)?btn('Korrekturen erkennen','ocr','mini','data-reply="'+esc(r.id)+'" data-index="'+f.index+'"'):'' )).join('')+'</div>').join('');
+  const signed=['sent','received','corrected','approved','billed'].includes(p.status);
+  const undo=p.status==='sent'&&p.manualDispatch&&!p.replies?.length?btn('Versandmarkierung zurücknehmen','status','','data-mode="undo-historical"'):'';
+  const mailback=signed?'<section class="section"><h3>Kundenrücklauf</h3>'+replyRows+
+    '<details class="details"><summary>Rücklauf manuell einlesen</summary><form data-form="reply" class="stack"><label>PDF oder Fotos<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+
+    fieldText('Vermerk','note','','rows="2"')+'<div><button class="btn">Rücklauf speichern</button></div></form></details>'+
+    (['sent','received'].includes(p.status)?'<div class="row">'+btn('Ohne Korrektur bestätigt','status','primary','data-mode="approved"')+btn('Mit Korrektur zurück','status','','data-mode="corrected"')+'</div>':
+     p.status==='approved'?'<div class="row">'+btn('Korrektur bearbeiten','status','','data-mode="reopen-correction"')+'</div>':'')+'</section>':'';
+  const review=p.status==='corrected'?'<section class="section"><h3>Freigabe beim Obermonteur</h3>'+
+    (p.reviewForwardedAt?'<p class="small">'+esc('Anfrage versendet am '+date(p.reviewForwardedAt))+'</p>':'<form class="field-grid" data-form="forward">'+field('An Obermonteur','foremanEmail',p.project.foremanEmail,'required')+field('CC','cc','','placeholder="Optional"')+'<div><button class="btn">Freigabe anfragen</button></div></form>')+'</section>':'';
+  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(rangeLabel(p)+' · '+p.project.name)+'</h2>'+pill(names[p.status]||p.status,p.status==='approved'||p.status==='billed'?'ok':'purple')+'</div><p class="small">'+esc('Zusammengefasstes Aufmaß · '+p.reportIds.length+' Aufmaß(e) · '+p.ref)+'</p><strong>'+esc(euro(sum(p.lines)))+'</strong></div>'+
+    '<div class="documents space">'+docs+'</div>'+actions+undo+mailback+review+ocrSuggestions(p)+(p.status==='corrected'?correctionEditor(p):'')+
+    '<div class="section">'+log+(['approved','billed'].includes(p.status)?'<div>'+btn('Zur Rechnungsvorbereitung','to-invoices','primary')+'</div>':'')+'</div></section>';
+}
+const amountInput=cents=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
+const amountField=(label,name,value='',extra='')=>field(label,name,value,'inputmode="decimal" '+extra);
+function invoiceLedger(p) {
+  const invoice=p.invoice, entries=invoice.entries??[], account=invoiceAccount(invoice,sum(p.lines));
+  const dated=invoice.date??invoice.at.slice(0,10);
+  const stats=[['Rechnungsbetrag',account.amount],['Bezahlt',account.paid],['Skonto',account.discount],['Sicherheit offen',account.held],['Offener Fehlbetrag',account.open]];
+  return '<section class="section"><div class="row spread"><h3>Rechnung '+esc(invoice.reference)+' · '+esc(date(dated))+'</h3>'+pill(account.status,account.status==='Bezahlt'?'ok':'warn')+'</div>'+
+    '<div class="account-stats">'+stats.map(([label,cents])=>'<div><span class="small">'+label+'</span><strong>'+esc(euro(cents))+'</strong></div>').join('')+'</div>'+
+    (invoice.amount==null?'<p class="small">Der angezeigte Rechnungsbetrag entspricht vorläufig dem Aufmaßwert netto. Ist auf der ausgestellten Rechnung ein anderer Zahlbetrag angegeben, übernimm ihn in die Rechnungsdaten.</p>':'')+
+    (account.open>0?'<div>'+btn('Rechnung wurde bezahlt','pay-full','primary')+'</div>':'')+
+    '<details class="details" id="booking"><summary>Zahlung oder Abzug erfassen</summary><form data-form="booking" class="field-grid">'+
+    '<label>Buchungsart<select name="type">'+Object.entries(entryLabels).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')+'</select></label>'+
+    field('Datum','date',today(),'type="date" required max="'+today()+'"')+amountField('Betrag in €','amount','','required')+
+    field('Vermerk oder Grund','note','','maxlength="500"')+'<div class="wide"><button class="btn primary">Buchung speichern</button></div></form></details>'+
+    (entries.length?'<div class="table-wrap"><table class="data-table account-history"><thead><tr><th>Datum</th><th>Buchung</th><th class="num">Betrag</th><th>Vermerk</th><th></th></tr></thead><tbody>'+
+    [...entries].sort((a,b)=>b.date.localeCompare(a.date)||b.at.localeCompare(a.at)).map(row=>'<tr><td>'+esc(date(row.date))+'</td><td>'+esc(entryLabels[row.type])+(row.voidedAt?'<br><span class="small">Storniert · '+esc(date(row.voidedAt))+'</span>':'')+'</td><td class="num">'+esc(euro(row.amount))+'</td><td>'+esc(row.note)+'</td><td>'+
+      (row.voidedAt?'':btn('Stornieren','void-booking','mini','data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':'')+
+    '<details class="details"><summary>Rechnungsdaten bearbeiten</summary><form data-form="invoice-details" class="field-grid">'+field('Rechnungsnummer','reference',invoice.reference,'required')+
+      field('Rechnungsdatum','date',dated,'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount',amountInput(invoice.amount))+
+      '<div class="wide row"><button class="btn">Speichern</button>'+(!entries.some(row=>!row.voidedAt)?btn('Abrechnungsmarkierung zurücknehmen','status','mini','data-mode="unbill"'):'')+'</div></form></details></section>';
+}
+function invoiceDetail(p) {
+  const rows=p.lines.map(r=>'<tr><td>'+esc(r.number)+'</td><td class="num">'+esc(quantity(r.quantity))+'</td><td>'+esc(r.description)+'</td><td>'+esc(r.unit)+'</td><td class="num">'+esc(euro(r.price))+'</td><td class="num">'+esc(euro(r.value))+'</td></tr>').join('');
+  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(p.project.name)+'</h2>'+pill(names[p.status],'ok')+'</div><p class="small">'+esc(rangeLabel(p)+' · '+(p.project.orderNumber?'Bestellung '+p.project.orderNumber+' · ':'')+p.ref)+'</p></div>'+
+    '<div class="row space">'+btn('PDF ansehen','preview','','data-url="'+pathFor(p,'invoice.pdf')+'" data-name="Rechnungsvorbereitung"')+
+    link('PDF',pathFor(p,'invoice.pdf')+'?download=1','','download')+link('CSV',pathFor(p,'invoice.csv'),'','download')+link('Excel',pathFor(p,'invoice.xlsx'),'','download')+
+    (state.settings?.invoice.enabled?link('JSON-API','/api/invoice?id='+p.id,'','target="_blank" rel="noopener"'):'')+'</div>'+
+    '<div class="table-wrap space"><table class="data-table"><thead><tr><th>Artikelnummer</th><th class="num">Menge</th><th>Bezeichnung</th><th>ME</th><th class="num">Einzelpreis</th><th class="num">Gesamtpreis</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th colspan="5">Rechnungswert netto</th><th class="num">'+esc(euro(sum(p.lines)))+'</th></tr></tfoot></table></div>'+
+    (p.status==='billed'?invoiceLedger(p):'<form data-form="billed" class="field-grid">'+field('Rechnungsnummer','note','','required')+
+      field('Rechnungsdatum','date',today(),'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount','','placeholder="Optional · Aufmaß netto als Vorgabe"')+
+      '<div class="wide"><button class="btn primary">Als abgerechnet markieren</button></div></form>')+'</section>';
+}
+function closingView(data) {
+  const d=data.draft,p=data.project,path=closingPath(p.id), invoices=data.batches.filter(b=>b.invoice);
+  const missing=invoices.filter(b=>!b.invoice.amountConfirmed).length;
+  const notices=[data.pending&&data.pending+' Aufmaßzusammenfassung(en) ohne Freigabe.',data.manualReports&&data.manualReports+' einzeln als abgerechnet markierte Aufmaße ohne Zahlungszuordnung.',missing&&missing+' Rechnung(en) mit vorläufigem Nettowert.',data.batches.some(b=>!b.complete)&&'Bei älteren Zusammenfassungen die Aufmaßanlagen prüfen.'].filter(Boolean);
+  const dateField=(label,name)=>field(label,name,d[name],'type="date"');
+  return shell('Schlussrechnung vorbereiten',esc(p.name),btn('Zur Rechnungsvorbereitung','close-closing'))+
+    '<div class="stack"><section class="panel block"><div class="row spread space"><h2>Projektabrechnung</h2>'+pill('Entwurf','warn')+'</div>'+
+    '<div class="account-stats space">'+[['Leistungen netto',data.net],['Zahlungen erfasst',data.totals.paid],['Skonto',data.totals.discount],['Sicherheit offen',data.totals.held],['Offen aus erfassten Belegen',data.totals.open]].map(([label,value])=>'<div><span class="small">'+label+'</span><strong>'+esc(euro(value))+'</strong></div>').join('')+'</div>'+
+    (notices.length?'<p class="note space">'+esc(notices.join(' '))+'</p>':'')+
+    '<p class="small space">Für eine prüfbare Abrechnung die Positionen mit dem Vertrags-LV abgleichen, Nachträge kennzeichnen und Aufmaßnachweise beifügen. Steuerbeträge und bereits vereinnahmte Abschläge vor Ausstellung prüfen.</p>'+
+    '<form data-form="closing" class="field-grid">'+field('Schlussrechnungsnummer','reference',d.reference)+dateField('Rechnungsdatum','invoiceDate')+
+      field('Rechnungsempfänger','customerName',d.customerName||p.customer)+field('Vertrags- oder Bestellnummer','contract',d.contract||p.orderNumber)+
+      fieldText('Empfängeranschrift','customerAddress',d.customerAddress)+fieldText('Anschrift DaSo Lüftungsbau GmbH','issuerAddress',d.issuerAddress)+
+      dateField('Leistungszeitraum von','periodFrom')+dateField('Leistungszeitraum bis','periodTo')+dateField('Fertigstellung','completionDate')+dateField('Abnahme','acceptanceDate')+
+      field('Steuernummer oder USt-IdNr.','taxId',d.taxId)+field('Umsatzsteuer / Abrechnungsvermerk','taxNote',d.taxNote)+
+      fieldText('Nachtrags-Positionsnummern','additions',d.additions,'placeholder="Eine Positionsnummer je Zeile"')+
+      fieldText('Positionsreihenfolge laut LV','positionOrder',d.positionOrder,'placeholder="Eine Positionsnummer je Zeile"')+
+      '<div class="wide">'+fieldText('Vermerke und weitere Nachweise','notes',d.notes)+'</div><div class="row wide"><button class="btn">Entwurf speichern</button><button class="btn primary" name="export" value="1">Speichern und PDF öffnen</button></div></form></section>'+
+    '<section class="panel block"><h2 class="space">Kumulierte Leistungspositionen</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th class="num">Menge</th><th>ME</th><th class="num">Einzelpreis netto</th><th class="num">Gesamt netto</th></tr></thead><tbody>'+
+      data.lines.map(r=>'<tr><td>'+esc(r.number)+'</td><td>'+esc(r.description)+(r.addition?' '+pill('Nachtrag','purple'):'')+'</td><td class="num">'+esc(quantity(r.quantity))+'</td><td>'+esc(r.unit)+'</td><td class="num">'+esc(euro(r.price))+'</td><td class="num">'+esc(euro(r.value))+'</td></tr>').join('')+'</tbody></table></div></section>'+
+    '<section class="panel block"><h2 class="space">Rechnungen und Nachweise</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Aufmaß</th><th>Rechnung</th><th class="num">Bezahlt</th><th class="num">Skonto</th><th class="num">Sicherheit offen</th><th class="num">Offen</th><th>Nachweise</th></tr></thead><tbody>'+
+    data.batches.map(b=>'<tr><td>'+esc(b.period+' · '+b.ref)+'</td><td>'+(b.invoice?esc(b.invoice.reference)+'<br><span class="small">'+esc(date(b.invoice.date))+'</span>':'Freigegeben')+'</td>'+
+      ['paid','discount','held','open'].map(key=>'<td class="num">'+(b.invoice?esc(euro(b.invoice[key])):'–')+'</td>').join('')+'<td><div class="row">'+[...b.files,...b.proofs].map(file=>link(esc(file.name),downloadPath(file.path),'mini','download')).join('')+'</div></td></tr>').join('')+'</tbody></table></div></section></div>';
+}
+function packetPage(tab) {
+  const invoice=tab==='invoices';
+  if(invoice&&state.closing) return closingView(state.closing);
+  const packets=state.packets.filter(p=>!invoice||['approved','billed'].includes(p.status));
+  const packet=packets.find(p=>p.id===state.focus)??packets[0];
+  if(packet)state.focus=packet.id;
+  return (invoice?shell('Rechnungsvorbereitung','Rechnungen und Zahlungen dokumentieren.',packet?btn('Schlussrechnung vorbereiten','open-closing'):'' ):
+    shell('Versand und Rücklauf','Zusammengefasste Aufmaße versenden, Kundenrückläufe zuordnen und Korrekturen freigeben.',btn('Postfach abrufen','inbox')))+
+    (state.loading?'<div class="empty row"><span class="loader"></span> Aufmaße werden geladen …</div>':packet?
+      '<div class="dual"><aside aria-label="Zusammengefasste Aufmaße">'+packetList(packets,packet)+'</aside>'+(invoice?invoiceDetail(packet):dispatchDetail(packet))+'</div>':
+      empty(invoice?'Es sind noch keine Aufmaße zur Rechnung freigegeben.':'Erstelle unter „Aufmaße“ ein zusammengefasstes Aufmaß für den Versand.'));
+}
+function securitySelect(label,name,val) {
+  return '<label>'+label+'<select name="'+name+'"><option value="tls" '+(val!=='starttls'?'selected':'')+'>TLS</option><option value="starttls" '+(val==='starttls'?'selected':'')+'>STARTTLS</option></select></label>';
+}
+function settingsPage() {
+  const s=state.settings,m=s?.mail??{};
+  if(state.loading||!s)return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+empty(state.loading?'Einstellungen werden geladen …':'Einstellungen konnten nicht geladen werden.');
+  const folder=imapMailbox(m.imapFolder);
+  return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+
+    '<div class="stack">'+
+    '<section class="panel block"><div class="row spread space"><h2>Versandpostfach</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
+    '<p class="small space">Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner für Aufmaße.</p>'+
+    '<form class="field-grid" data-form="mail">'+field('Postfach / Absender','sender',m.sender,'type="email"')+field('Eingangsordner für Aufmaße','imapFolder',folder==='INBOX'?'Posteingang':folder)+
+    field('SMTP-Server','smtpHost',m.smtpHost,'placeholder="ihr-kas-login.kasserver.com"')+field('SMTP-Benutzer','smtpUser',m.smtpUser)+field('SMTP-Port','smtpPort',m.smtpPort||465,'type="number" required')+securitySelect('SMTP-Verschlüsselung','smtpSecurity',m.smtpSecurity||'tls')+
+    field('IMAP-Server','imapHost',m.imapHost,'placeholder="ihr-kas-login.kasserver.com"')+field('IMAP-Benutzer','imapUser',m.imapUser)+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+
+    '<div class="row wide"><button class="btn primary">Postfach speichern</button></div></form><p class="small">Zugangsdaten liegen als Secrets im SMTP-/IMAP-Dienst.</p></section>'+
+    '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div><p class="small">PDFs und Fotos können im Versand manuell eingelesen werden. Der Lesedienst liefert Vorschläge für gedruckte und handschriftlich korrigierte Positionen.</p></section>'+
+    '</div>';
+}
+function render() {
+  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():packetPage(state.tab);
+  app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="DaSo"><div><strong>Rechnungstool</strong><span>DaSo Lüftungsbau</span></div></div><nav aria-label="Bereiche">'+
+    tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
+    '</nav></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
+}
+async function loadTab(clear=true) {
+  if(clear)notify('');
+  const tab=state.tab, week=state.week;
+  const stillCurrent=()=>tab===state.tab&&(tab!=='measurements'||week===state.week);
+  state.loading=true;render();
+  try {
+    if(tab==='measurements'){
+      const data=await api('/api/measurements?week='+encodeURIComponent(week));
+      if(!stillCurrent())return;
+      state.data=data;
+      state.selected.clear();
+    } else if(tab==='settings') state.settings=await api('/api/settings');
+    else{
+      const [packets,settings]=await Promise.all([api('/api/packets'),api('/api/settings').catch(()=>state.settings)]);
+      if(tab===state.tab){state.packets=packets;state.settings=settings;}
+    }
+  } catch(error){
+    if(stillCurrent()){
+      if(tab==='measurements')state.data=null;
+      notify(error.message,true);
+    }
+  } finally {if(stillCurrent()){state.loading=false;render();}}
+}
+let previewRequest, disposePreview, previewBlob;
+// Single reports are built in the browser by the Aufmaß export, so they match that tool page for page.
+const reportUrl=/^\/api\/reports\/([^/]+)\/pdf\?project=([^&]+)/;
+const aufmass=projectId=>api('/api/aufmass/'+encodeURIComponent(projectId));
+async function reportPdf(reportId,projectId) {
+  const {project,reports,files,company}=await aufmass(projectId);
+  const report=reports.find(r=>r.id===reportId);
+  if(!report) throw new Error('Aufmaß nicht gefunden.');
+  return {data:await makePacket(project,reportBundle(report,reports),files,company),name:bundleFileName(project,report,reports)};
+}
+const downloadPath=url=>url+(url.includes('?')?'&':'?')+'download=1';
+async function readPdf(url,signal) {
+  const own=url.match(reportUrl);
+  if(own) return reportPdf(decodeURIComponent(own[1]),decodeURIComponent(own[2]));
+  const response=await fetch(url,{signal});
+  if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(error.error||'Die PDF konnte nicht geladen werden.');}
+  if(!response.headers.get('Content-Type')?.startsWith('application/pdf')) throw new Error('Der Abruf hat keine PDF geliefert.');
+  const filename=response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  return {data:new Uint8Array(await response.arrayBuffer()),name:filename?decodeURIComponent(filename):'Aufmaß.pdf'};
+}
+async function openPreview(url,name,kind) {
+  previewRequest?.abort();
+  disposePreview?.();
+  disposePreview=null;
+  previewBlob='';
+  const controller=new AbortController();
+  previewRequest=controller;
+  preview.innerHTML='<div class="dialog-head row spread"><strong>'+esc(name)+'</strong><div class="row" data-preview-actions></div>'+
+    '<form method="dialog"><button class="btn mini">Schließen</button></form></div>'+
+    '<div class="preview-body" tabindex="0" aria-label="Dateivorschau und Anlagen" data-preview-body>'+
+    (kind==='image'?'<img src="'+esc(url)+'" alt="Rücklauf-Datei">':'<p role="status" class="pdf-loader">PDF wird geladen …</p>')+'</div>';
+  if(!preview.open)preview.showModal();
+  const body=preview.querySelector('[data-preview-body]');
+  const actions=preview.querySelector('[data-preview-actions]');
+  body.focus();
+  if(kind==='image'){
+    actions.innerHTML=link('In neuem Tab öffnen',url,'mini','target="_blank" rel="noopener"');
+    return;
+  }
+  const pdf=await readPdf(url,controller.signal).catch(error=>{
+    if(controller.signal.aborted)return null;
+    body.innerHTML='<p class="block" role="status">'+esc(error.message)+'</p>';
+    return null;
+  });
+  if(!pdf||controller.signal.aborted)return;
+  if(reportUrl.test(url)) previewBlob=URL.createObjectURL(new Blob([pdf.data],{type:'application/pdf'}));
+  actions.innerHTML=link('Download',previewBlob||downloadPath(url),'mini','download="'+esc(pdf.name)+'"')+link('In neuem Tab öffnen',previewBlob||url,'mini','target="_blank" rel="noopener"');
+  try {
+    const {showPdf}=await import('./pdf-viewer.mjs');
+    if(!controller.signal.aborted)disposePreview=showPdf(body,pdf.data);
+  } catch {
+    if(!controller.signal.aborted)body.innerHTML='<p role="status" class="pdf-loader">Die Vorschau konnte nicht geladen werden. Du kannst die PDF herunterladen oder in einem neuen Tab öffnen.</p>';
+  }
+}
+async function downloadReport(url) {
+  const pdf=await readPdf(downloadPath(url));
+  const fileUrl=URL.createObjectURL(new Blob([pdf.data],{type:'application/pdf'}));
+  const download=document.createElement('a');
+  download.href=fileUrl;
+  download.download=pdf.name;
+  download.click();
+  setTimeout(()=>URL.revokeObjectURL(fileUrl),30000);
+}
+preview.addEventListener('close',()=>{
+  previewRequest?.abort();
+  disposePreview?.();
+  disposePreview=null;
+  preview.innerHTML='';
+});
+const currentPacket=()=>state.packets.find(p=>p.id===state.focus);
+function applyPacket(p){
+  state.packets=state.packets.map(old=>old.id===p.id?p:old);
+  state.focus=p.id;state.editRows=null;state.ocr=null;render();
+}
+function collectCorrections() {
+  const p=currentPacket(), inputs=[...document.querySelectorAll('[data-correction]')];
+  if(!inputs.length)return state.editRows??p.correctedLines??p.lines;
+  const prev=correctionRows(p);
+  const decimal=val=>{const raw=val.trim().replace(/\s/g,'');return raw?Number(raw.includes(',')?raw.replaceAll('.','').replace(',','.'):raw):NaN;};
+  return inputs.map((row,i)=>{
+    const read=name=>row.querySelector('[data-field="'+name+'"]').value;
+    const quantity=decimal(read('quantity')),price=Math.round(decimal(read('price'))*100);
+    return {number:read('number'),description:read('description'),unit:read('unit'),quantity,price,
+      value:quantity===prev[i]?.quantity&&price===prev[i]?.price?prev[i].value:Math.round(quantity*price)};
+  });
+}
+function showTotals(){
+  const lines=collectCorrections();
+  [...document.querySelectorAll('[data-line-total]')].forEach((cell,i)=>cell.textContent=Number.isFinite(lines[i].value)?euro(lines[i].value):'–');
+  const total=document.querySelector('[data-correction-total]');
+  if(total)total.textContent=Number.isFinite(sum(lines))?euro(sum(lines)):'–';
+}
+async function prepare(projectId) {
+  if(state.busy)return;
+  const ids=[...state.selected];
+  const input={projectId,reportIds:ids,fromWeek:state.week,toWeek:state.week};
+  const limit=Number(state.limits[projectId]||0);
+  if(limit && (!Number.isInteger(limit)||limit<1||limit>24)) throw new Error('Bitte ein Split-Limit von 1 bis 24 MB auswählen.');
+  state.busy=true;render();
+  try {
+    notify('Kumulierung wird berechnet …');
+    const packet=await api('/api/selection','POST',input);
+    notify('Aufmaße mit Anlagen werden erstellt …');
+    const {project,reports,files,company}=await aufmass(projectId);
+    const original=await makePacket(project,reportSelectionBundle(reports.filter(r=>ids.includes(r.id)),reports),files,company);
+    notify('PDFs werden zusammengeführt …');
+    const parts=await assemble(await cumulativePdf(packet),[original],limit*1e6);
+    if(parts.some(p=>p.length>24_000_000))throw new Error('Das zusammengefasste Aufmaß enthält eine PDF über 24 MB. Bitte ein Split-Limit einstellen.');
+    const form=new FormData();
+    form.append('selection',JSON.stringify(input));
+    parts.forEach((data,i)=>form.append('parts',new Blob([data],{type:'application/pdf'}),measurementFilename(packet,i,parts.length)));
+    notify('Zusammengefasstes Aufmaß wird gespeichert …');
+    const saved=await api('/api/packets','POST',form);
+    state.focus=saved.id;state.tab='dispatch';state.selected.clear();
+    notify('Aufmaß zusammengefasst. Versanddaten können jetzt geprüft werden.');
+    await loadTab(false);
+  } finally {state.busy=false;render();}
+}
+async function status(p,action,extra={}) {
+  const result=await api(pathFor(p,'status'),'POST',{action,...extra});
+  applyPacket(result);
+  if(result.forwardError)notify('Rücklauf gespeichert. Freigabe-Anfrage: '+result.forwardError,true);
+  else if(result.status==='corrected'&&!result.reviewForwardedAt&&action==='corrected')notify('Korrektur erfasst. Die Freigabe-Anfrage kann im Versand ergänzt werden.');
+  else notify('Änderung gespeichert.');
+}
+async function markReports(projectId,reportIds,mark) {
+  await api('/api/report-marks','POST',{projectId,reportIds,state:mark,fromWeek:state.week,toWeek:state.week});
+  await loadTab(false);
+  notify(mark==='open'?'Markierung zurückgenommen.':reportIds.length+(reportIds.length===1?' Aufmaß als ':' Aufmaße als ')+names[mark].toLowerCase()+' markiert.');
+}
+async function run(operation,button) {
+  if (button)button.disabled=true;
+  try {await operation();}
+  catch(error){notify(error.message,true);}
+  finally {if(button?.isConnected)button.disabled=false;}
+}
+app.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]');
+  if(!button)return;
+  event.preventDefault();
+  void run(async()=>{
+    const {action,id,mode,url,name,kind,reply,index,project}=button.dataset,p=currentPacket();
+    if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;await loadTab();}
+    if(action==='reload')await loadTab();
+    if(action==='previous'||action==='next'||action==='default-week'){
+      state.week=action==='default-week'?defaultMeasurementWeek():weekOf(shiftDay(weekStart(state.week),action==='previous'?-7:7));
+      await loadTab();
+    }
+    if(action==='focus'){state.focus=id;state.editRows=null;state.ocr=null;notify('');render();}
+    if(action==='preview')await openPreview(url,name,kind);
+    if(action==='report-download')await downloadReport(url);
+    if(action==='pick-all'){
+      const group=filtered().find(({p})=>p.id===id);
+      state.selected=new Set(group?.reports.filter(canSelect).map(r=>r.id));
+      render();
+    }
+    if(action==='clear-picks'){state.selected.clear();render();}
+    if(action==='mark-selected')await markReports(id,[...state.selected],mode);
+    if(action==='mark-one')await markReports(project,[id],mode);
+    if(action==='open-summary'){state.focus=id;state.tab='dispatch';await loadTab();}
+    if(action==='prepare')await prepare(id);
+    if(action==='status'){
+      if(mode==='historical'&&!confirm('Versand für dieses Aufmaß dokumentieren?'))return;
+      if(mode==='unbill'&&!confirm('Abrechnung für dieses Aufmaß wieder öffnen?'))return;
+      await status(p,mode);
+    }
+    if(action==='drop'&&confirm('Diesen Entwurf auflösen und die Aufmaße wieder zur Auswahl freigeben?')){
+      await api(pathFor(p),'DELETE');state.focus=null;await loadTab();notify('Entwurf aufgelöst.');
+    }
+    if(action==='inbox'){notify('Postfach wird abgerufen …');const r=await api('/api/inbox','POST');await loadTab(false);notify(r.matched+' neue Rückläufe zugeordnet'+(r.unmatched?' · '+r.unmatched+' ohne Zuordnung':'')+'.');}
+    if(action==='to-invoices'){state.tab='invoices';await loadTab();}
+    if(action==='pay-full'){
+      const ledger=app.querySelector('#booking'), form=ledger.querySelector('form');
+      ledger.open=true;
+      form.elements.type.value='payment';
+      form.elements.amount.value=amountInput(invoiceAccount(p.invoice,sum(p.lines)).open);
+      form.elements.date.focus();
+    }
+    if(action==='void-booking'&&confirm('Diese Buchung stornieren?')){
+      applyPacket(await api(pathFor(p,'payments'),'POST',{action:'void',id}));
+      notify('Buchung storniert.');
+    }
+    if(action==='open-closing') {state.closing=await api(closingPath(p.projectId));notify('');render();}
+    if(action==='close-closing') {state.closing=null;notify('');render();}
+    if(action==='ocr'){
+      if(!state.settings?.ocr)throw new Error('Der Lesedienst benötigt noch eine Verbindung. Die Positionen können trotzdem manuell bearbeitet werden.');
+      const corrections=p.status==='corrected'?collectCorrections():null;
+      notify('Datei wird auf handschriftliche und gedruckte Korrekturen geprüft …');
+      const response=await api(pathFor(p,'ocr'),'POST',{replyId:reply,index:Number(index)});
+      state.editRows=corrections;state.ocr={...response,id:p.id};notify('Erkennung abgeschlossen.');render();
+    }
+    if(action==='add-line'||action==='remove-line'){
+      const lines=collectCorrections();
+      if(action==='add-line')lines.push({number:'',description:'',unit:'',quantity:0,price:0,value:0});
+      else lines.splice(Number(index),1);
+      state.editRows=lines;render();
+    }
+  },button);
+});
+app.addEventListener('change',event=>{
+  const el=event.target;
+  if(el.matches('[data-pick]')){
+    if(el.checked){
+      const selectedProject=state.data.reports.find(r=>state.selected.has(r.id))?.projectId;
+      if(selectedProject&&selectedProject!==el.dataset.project)state.selected.clear();
+      state.selected.add(el.dataset.pick);
+    }else state.selected.delete(el.dataset.pick);
+    render();
+    app.querySelector('[data-pick="'+CSS.escape(el.dataset.pick)+'"]')?.focus({preventScroll:true});
+  }
+  if(el.name==='handled'||el.name==='filter'){
+    if(el.name==='handled')state.showHandled=el.checked;else state.project=el.value;
+    state.selected.clear();render();
+  }
+});
+app.addEventListener('input',event=>{
+  const el=event.target;
+  if(el.dataset.limit)state.limits[el.dataset.limit]=el.value;
+  if(el.matches('[data-field]'))showTotals();
+  if(el.name==='q'){
+    const position=el.selectionStart;
+    state.search=el.value;state.selected.clear();render();
+    const input=document.querySelector('input[name=q]');
+    input.focus();input.setSelectionRange(position,position);
+  }
+});
+app.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!form.dataset.form)return;
+  event.preventDefault();
+  void run(async()=>{
+    const data=sendData(form), tab=form.dataset.form,p=currentPacket();
+    if(tab==='send'){
+      if(!confirm('Dieses zusammengefasste Aufmaß an '+data.to+' versenden?'))return;
+      notify('Versand wird ausgeführt …');
+      try {applyPacket(await api(pathFor(p,'send'),'POST',data));notify('Zusammengefasstes Aufmaß versendet.');}
+      catch(error){await loadTab(false);throw error;}
+    }
+    if(tab==='reply'){const payload=new FormData(form);applyPacket(await api(pathFor(p,'replies'),'POST',payload));notify('Rücklauf erfasst.');}
+    if(tab==='forward')await status(p,'forward',data);
+    if(tab==='correction')await status(p,event.submitter.value,{note:data.note,lines:collectCorrections()});
+    if(tab==='billed')await status(p,'billed',data);
+    if(tab==='invoice-details'||tab==='booking') {
+      if(tab==='booking') form.dataset.bookingId??=crypto.randomUUID();
+      const update={...data,action:tab==='booking'?'book':'details',id:form.dataset.bookingId};
+      applyPacket(await api(pathFor(p,'payments'),'POST',update));
+      notify(tab==='booking'?'Buchung gespeichert.':'Rechnungsdaten gespeichert.');
+    }
+    if(tab==='closing') {
+      const path=closingPath(state.closing.project.id), exportPdf=event.submitter?.name==='export';
+      state.closing=await api(path,'PUT',data);
+      render();
+      notify('Schlussrechnungsentwurf gespeichert.');
+      if(exportPdf)await openPreview(path+'.pdf','Schlussrechnung · Entwurf','pdf');
+    }
+    if(tab==='ocr-apply'){
+      const ids=new FormData(form).getAll('proposal');
+      if(!ids.length)throw new Error('Bitte mindestens einen Vorschlag auswählen.');
+      let lines=collectCorrections();
+      const recognized=state.ocr;
+      if(p.status!=='corrected'){
+        const saved=await api(pathFor(p,'status'),'POST',{action:'corrected'});
+        applyPacket(saved);
+        if(saved.forwardError)notify(saved.forwardError,true);
+      }
+      lines=lines.map(row=>({...row}));
+      for(const id of ids){
+        const x=recognized.proposals[Number(id)], row=lines[x.index];
+        if(!row)continue;
+        row.quantity=x.quantity??row.quantity;row.price=x.price??row.price;row.value=Math.round(row.quantity*row.price);
+      }
+      state.editRows=lines;state.ocr=null;render();notify('Vorschläge in die manuelle Bearbeitung übernommen.');
+    }
+    if(tab==='mail'){
+      await api('/api/settings','PUT',{kind:'mail',mail:data});await loadTab(false);notify('Einstellungen gespeichert.');
+    }
+  },event.submitter);
+});
+render();
+void loadTab();

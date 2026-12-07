@@ -1,0 +1,29 @@
+{
+  "name": "daso-rechnungstool",
+  "account_id": "de81ba1a2e7bae6a87821b398353b8dd",
+  "main": "src/worker/index.mjs",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "preview_urls": false,
+  "workers_dev": true,
+  "routes": [{ "pattern": "rechnung.dasoluft.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "build": { "command": "pnpm run build && node scripts/migrate.mjs" },
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "dasoluft.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44",
+    // Büro and Buchhaltung are also admitted by their role in the Einteilung and Mitarbeiter data.
+    "RECHNUNG_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,buchhaltung@dasoluft.com"
+  },
+  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "daso-rechnung", "database_id": "fff495d1-9376-4be9-93dd-39ee3337e3a2", "migrations_dir": "migrations" },
+    { "binding": "PLAN", "database_name": "daso-montageplanung", "database_id": "42f5d224-bb84-4fd2-a1f8-d6abfda88956" },
+    { "binding": "AUFMASS", "database_name": "daso-aufmass-eu", "database_id": "b7dcd995-d426-4809-bb1f-60ffe3d1513b" },
+    { "binding": "MA_DB", "database_name": "daso-mitarbeiter", "database_id": "53475a3c-50b6-443d-99ac-13f797869163" }
+  ],
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "daso-rechnung-files" },
+    { "binding": "AUF_BUCKET", "bucket_name": "daso-aufmass-files-eu" }
+  ]
+}

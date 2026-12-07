@@ -1,0 +1,27 @@
+name: rechnung-ci
+on:
+  push:
+    branches: [main]
+    paths: ['apps/rechnung/**', 'apps/aufmass/lib/**', 'apps/aufmass/public/**', 'apps/lohn/src/worker/auth.ts', 'apps/portal/src/roles.js', '.github/workflows/rechnung-ci.yml']
+  pull_request:
+    paths: ['apps/rechnung/**', 'apps/aufmass/lib/**', 'apps/aufmass/public/**', 'apps/lohn/src/worker/auth.ts', 'apps/portal/src/roles.js', '.github/workflows/rechnung-ci.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/rechnung
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/rechnung/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/rechnung/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm exec wrangler deploy --dry-run --outdir .wrangler/build

@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {PDFDocument} from 'pdf-lib';
+import {unzipSync,strFromU8} from 'fflate';
+import {aggregate,clientLines,compareLines,customerEmailBody,defaultMeasurementWeek,measurementFilename,rangeFor} from '../src/calc/model.mjs';
+import {assemble,cumulativePdf,invoiceCsv,invoicePdf,invoiceXlsx} from '../src/calc/documents.mjs';
+import {invoiceAccount,euroCents} from '../src/calc/invoice-account.mjs';
+
+const lines = [{number:'001',description:'Kanal 800 × 300',unit:'m',quantity:2.5,price:3450,employeePrice:123,employeeFactor:.9}];
+const p={id:'p1',name:'Musterprojekt',number:'P1',customer:'Musterfirma',measurementEmail:'bauleitung@example.test'};
+const old={id:'r2',projectId:p.id,date:'2026-10-05',endDate:'2026-10-05',team:'PN',area:'UG',lines,state:'ready'};
+const r={id:'r1',projectId:p.id,date:'2026-11-21',endDate:'2026-11-21',team:'PN',area:'EG',lines,state:'ready'};
+
+test('Kundenwerte und Wochenübertrag',()=>{
+  const values=clientLines(r);
+  assert.equal(values[0].value,8625);
+  assert.equal(values[0].employeePrice,undefined);
+  assert.deepEqual(rangeFor('2026-W48','2026-W48'),{from:'2026-11-23',to:'2026-11-29',lookback:'2026-11-16'});
+  assert.equal(defaultMeasurementWeek('2026-11-23'),'2026-W47');
+  assert.equal(defaultMeasurementWeek('2027-01-04'),'2026-W53');
+  assert.throws(()=>rangeFor('2026-W48','2026-W46'));
+  assert.throws(()=>rangeFor('2026-W48','2026-W47'));
+  assert.equal(compareLines(values,values)[0].addedValue,8625);
+});
+
+test('Kalenderwoche führt Dateiname und E-Mail-Standardtext',()=>{
+  const packet={fromWeek:'2026-W48',toWeek:'2026-W48',project:{name:'Muster / Lüftung',foremanName:'Lukasz Gbel'}};
+  assert.equal(measurementFilename(packet),'KW 48 - Muster - Lüftung - DaSo.pdf');
+  assert.equal(measurementFilename(packet,1,2),'KW 48 - Muster - Lüftung - Teil 2 - DaSo.pdf');
+  assert.match(customerEmailBody(packet),/aus KW48\/26 zu/);
+  assert.match(customerEmailBody(packet),/Lukasz Gbel/);
+  assert.match(customerEmailBody(packet),/Frist kein Rücklauf mit Einwänden/);
+});
+
+test('Kumulierung enthält Deckblatt und Originalseiten, Rechnungsexporte stimmen überein',async()=>{
+  const packet={project:p,fromWeek:'2026-W48',toWeek:'2026-W48',lines:aggregate(clientLines(r)),prior:[],reports:[r]};
+  const attachment=await PDFDocument.create();
+  attachment.addPage();attachment.addPage();
+  const [built]=await assemble(await cumulativePdf(packet),[await attachment.save()]);
+  assert.equal((await PDFDocument.load(built)).getPageCount(),3);
+  assert.equal((await PDFDocument.load(await invoicePdf(packet))).getPageCount(),1);
+  assert.match(invoiceCsv(packet), /"001";2,5;.+;34,5;86,25/);
+  assert.match(strFromU8(unzipSync(invoiceXlsx(packet))['xl/worksheets/sheet1.xml']),/86.25/);
+});
+
+test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung',async()=>{
+  const {default:worker}=await import('../src/worker/index.mjs');
+  const open=sql=>{const database=new DatabaseSync(':memory:');database.exec(sql);return database;};
+  const db=open(readFileSync('migrations/0001_init.sql','utf8'));
+  const d1=database=>{
+    function prep(sql,values=[]){
+      return {bind:(...v)=>prep(sql,v),first:async()=>database.prepare(sql).get(...values)??null,all:async()=>({results:database.prepare(sql).all(...values)}),
+        run:async()=>({meta:{changes:database.prepare(sql).run(...values).changes}})};
+    }
+    return {prepare:prep,async batch(queries){database.exec('BEGIN');try{const res=await Promise.all(queries.map(q=>q.run()));database.exec('COMMIT');return res;}catch(e){database.exec('ROLLBACK');throw e;}}};
+  };
+  const aufmass=open('CREATE TABLE records (id TEXT, kind TEXT, project_id TEXT, data TEXT)');
+  const record=(kind,value,projectId=p.id)=>aufmass.prepare('INSERT INTO records VALUES (?,?,?,?)').run(value.id,kind,projectId,JSON.stringify(value));
+  record('project',{...p,planId:'plan1'});record('report',r);record('report',old);
+  record('file',{id:'f1',projectId:p.id,reportId:'r1',key:'a/f1',name:'Foto.jpg',mime:'image/jpeg'});
+  const plan=open(`CREATE TABLE projects (id TEXT, project_number TEXT, order_number TEXT, project_email TEXT, measurement_email TEXT, foreman_id TEXT);
+    CREATE TABLE resources (id TEXT, name TEXT);
+    CREATE TABLE users (email TEXT, resource_id TEXT, access_role TEXT);
+    INSERT INTO projects VALUES ('plan1','P1','','','bauleitung@example.test, zweite@example.test','person-1');
+    INSERT INTO resources VALUES ('person-1','Lukasz Gbel');
+    INSERT INTO users VALUES ('ober@example.test','person-1','obermonteur'),('konto@example.test',NULL,'buchhaltung');`);
+  const staff=open(`CREATE TABLE employees (email TEXT, role TEXT, archived_at TEXT);
+    INSERT INTO employees VALUES ('buero@example.test','Büro',NULL),('alt@example.test','Büro','2026-01-01'),('monti@example.test','Monteur',NULL);`);
+  const objects=new Map(),env={DEV_IDENTITY:'1',DEV_EMAIL:'buero@example.test',MAIL_BRIDGE_URL:'https://mail.example.test',MAIL_BRIDGE_TOKEN:'test-only',
+    DB:d1(db),AUFMASS:d1(aufmass),PLAN:d1(plan),MA_DB:d1(staff),AUF_BUCKET:{async get(key){return key==='a/f1'?{body:'bild'}:null;}},BUCKET:{
+    async put(key,value){objects.set(key,await new Response(value).arrayBuffer());},async get(key){return objects.has(key)?{body:objects.get(key),arrayBuffer:async()=>objects.get(key)}:null;},
+    async delete(key){objects.delete(key);}
+  }};
+  const oldFetch=globalThis.fetch;
+  let sent, inboxRequest, incoming=[];
+  globalThis.fetch=async (input,options)=>{
+    const url=new URL(input);
+    if(url.hostname==='mail.example.test'&&url.pathname==='/project-send'){sent=JSON.parse(options.body);return Response.json({messageId:'<test@mock>'});}
+    if(url.hostname==='mail.example.test'&&url.pathname==='/project-inbox'){inboxRequest=JSON.parse(options.body);return Response.json({messages:incoming});}
+    throw new Error('Unerwarteter Abruf '+url.hostname);
+  };
+  try{
+    const req=async(path,method='GET',body)=>{
+      const headers={};
+      if(body && !(body instanceof FormData))headers['content-type']='application/json';
+      return worker.fetch(new Request('https://daso.test'+path,{method,headers,body:body?(body instanceof FormData?body:JSON.stringify(body)):undefined}),env);
+    };
+    const get=async(...args)=>{const response=await req(...args);const data=await response.json();assert.ok(response.ok,JSON.stringify(data));return data;};
+    const overview='/api/measurements?week=2026-W48';
+    assert.deepEqual((await get(overview)).reports.map(value=>value.week),['2026-W41','2026-W47']);
+    const input={projectId:'p1',fromWeek:'2026-W48',toWeek:'2026-W48',reportIds:['r1']};
+    const mark=(state,ids=['r2'])=>get('/api/report-marks','POST',{...input,reportIds:ids,state});
+    await mark('sent');
+    assert.equal((await get(overview)).reports.find(item=>item.id==='r2').mark,'sent');
+    await mark('open');
+    assert.equal((await get(overview)).reports.find(item=>item.id==='r2').mark,null);
+    await mark('billed');
+    assert.equal((await get(overview)).reports.find(item=>item.id==='r2').mark,'billed');
+    for(const [email,status] of [['konto@example.test',200],['monti@example.test',403],['alt@example.test',403],['ober@example.test',403]]) {
+      env.DEV_EMAIL=email;
+      assert.equal((await req(overview)).status,status,email);
+    }
+    env.DEV_EMAIL='buero@example.test';
+    const source=await get('/api/aufmass/p1');
+    assert.deepEqual(source.reports.map(value=>value.id),['r1','r2']);
+    assert.equal(source.files[0].id,'f1');
+    assert.doesNotMatch(JSON.stringify(source),/employeePrice|employeeFactor/);
+    assert.equal(source.reports[0].lines[0].price,3450);
+    assert.equal(await (await req('/api/files?id=f1')).text(),'bild');
+    assert.equal((await req('/api/files?id=r1')).status,404);
+    const original=await PDFDocument.create();
+    original.addPage();original.addPage();original.addPage();
+    const originalBytes=await original.save();
+    const preview=await get('/api/selection','POST',input);
+    assert.equal(preview.prior[0].value,8625);
+    const [combined]=await assemble(await cumulativePdf(preview),[originalBytes]);
+    const form=new FormData();
+    form.append('selection',JSON.stringify(input));
+    form.append('parts',new Blob([combined],{type:'application/pdf'}),'Test.pdf');
+    const batch=await get('/api/packets','POST',form),base='/api/packets/'+batch.id;
+    assert.equal(batch.status,'draft');
+    assert.equal(batch.parts[0].name,'KW 48 - Musterprojekt - DaSo.pdf');
+    assert.equal(batch.subject,'KW 48 - Musterprojekt - DaSo');
+    assert.match(batch.message,/Lukasz Gbel/);
+    assert.deepEqual(batch.to,['bauleitung@example.test','zweite@example.test']);
+    const saved=await req(base+'/parts/0?download=1');
+    assert.match(saved.headers.get('content-disposition'),/filename="KW 48 - Musterprojekt - DaSo.pdf"/);
+    assert.equal((await PDFDocument.load(await saved.arrayBuffer())).getPageCount(),4);
+    assert.equal((await req('/api/selection','POST',input)).status,409);
+    assert.equal((await req('/api/report-marks','POST',{...input,state:'billed'})).status,409);
+    const saveMail=imapFolder=>get('/api/settings','PUT',{kind:'mail',mail:{sender:'daso@example.test',smtpHost:'smtp.example.test',
+      smtpPort:587,smtpSecurity:'starttls',imapHost:'imap.example.test',imapPort:993,imapSecurity:'tls',imapFolder}});
+    await saveMail('Posteingang');
+    await get('/api/inbox','POST');
+    assert.equal(inboxRequest.mail.imapFolder,'INBOX');
+    await saveMail('Archiv.Aufmaße');
+    await get('/api/inbox','POST');
+    assert.equal(inboxRequest.mail.imapFolder,'Archiv.Aufmaße');
+    await get(base+'/send','POST',{to:'bauleitung@example.test',cc:'',message:batch.message});
+    assert.equal(sent.subject,batch.subject);
+    assert.deepEqual(sent.project,{id:p.id,name:p.name});
+    assert.equal(sent.attachments[0].name,batch.parts[0].name);
+    assert.match(sent.text,/Aufmaß-Referenz: \[AV-/);
+    incoming=[{packetId:batch.id,id:'<reply@mock>',sender:'bauleitung@example.test',subject:'AW: '+batch.subject}];
+    assert.equal((await get('/api/inbox','POST')).matched,1);
+    assert.deepEqual(inboxRequest.batches[0].messageIds,['<test@mock>']);
+    assert.equal((await get('/api/inbox','POST')).matched,0);
+    incoming=[];
+    const reply=new FormData();
+    reply.append('files',new Blob([new Uint8Array([0x89,0x50,0x4e,0x47])],{type:'image/png'}),'Foto.png');
+    const received=await get(base+'/replies','POST',reply);
+    assert.equal(received.status,'received');
+    assert.equal(received.replies.at(-1).attachments[0].name,'Foto.png');
+    await get(base+'/status','POST',{action:'corrected'});
+    const corrected=await get(base+'/status','POST',{action:'accept-correction',note:'Freigegeben im Musterprojekt',
+      lines:[{...preview.lines[0],quantity:2,value:6900}]});
+    assert.equal(corrected.status,'approved');
+    assert.equal(corrected.lines[0].value,6900);
+    assert.match(await (await req(base+'/invoice.csv')).text(),/69/);
+    const issued=await get(base+'/status','POST',{action:'billed',note:'Musterrechnung',date:'2026-11-21',amount:'82,11'});
+    assert.equal(issued.status,'billed');
+    assert.equal(issued.invoice.amount,8211);
+    assert.equal(euroCents('3,01'),301);
+    assert.equal(euroCents('3,010'),null);
+    const book=(type,amount,note='',id=crypto.randomUUID())=>get(base+'/payments','POST',{action:'book',type,amount,note,id,date:'2026-11-21'});
+    const reference=crypto.randomUUID();
+    await book('payment','58,11','Überweisung',reference);
+    await book('payment','58,11','Überweisung',reference);
+    await book('discount','2');
+    await book('retention','10');
+    const withShortfall=await book('shortfall','12','Differenz noch offen');
+    assert.deepEqual(invoiceAccount(withShortfall.invoice,6900),{amount:8211,paid:5811,held:1000,open:1200,discount:200,status:'Teilbezahlt'});
+    assert.equal((await req(base+'/status','POST',{action:'unbill'})).status,409);
+    const remaining=await book('payment','12');
+    assert.equal(invoiceAccount(remaining.invoice,6900).status,'Sicherheit offen');
+    const released=await book('release','10');
+    assert.equal(invoiceAccount(released.invoice,6900).status,'Bezahlt');
+    const retention=released.invoice.entries.find(row=>row.type==='retention');
+    assert.equal((await req(base+'/payments','POST',{action:'void',id:retention.id})).status,409);
+    const closing='/api/projects/p1/closing';
+    const draft=await get(closing,'PUT',{reference:'SR-2026-001',invoiceDate:'2026-11-23',periodFrom:'2026-10-01',periodTo:'2026-11-21',additions:'001',positionOrder:'001'});
+    assert.equal(draft.net,15525);
+    assert.equal(draft.totals.paid,8011);
+    assert.equal(draft.totals.open,0);
+    assert.equal(draft.lines[0].addition,true);
+    assert.equal(draft.manualReports,1);
+    assert.equal(draft.batches[0].files.length,1);
+    assert.equal(draft.batches[0].proofs.length,1);
+    const closingExport=await req(closing+'.pdf?download=1');
+    assert.match(closingExport.headers.get('Content-Disposition'),/Schlussrechnung-Entwurf-Musterprojekt\.pdf/);
+    assert.ok((await PDFDocument.load(await closingExport.arrayBuffer())).getPageCount()>=4);
+    for(const entry of [...released.invoice.entries].reverse()) await get(base+'/payments','POST',{action:'void',id:entry.id});
+    assert.equal((await get(base+'/status','POST',{action:'unbill'})).status,'approved');
+    assert.equal((await get(base+'/status','POST',{action:'reopen-correction'})).status,'corrected');
+  }finally{globalThis.fetch=oldFetch;db.close();}
+});

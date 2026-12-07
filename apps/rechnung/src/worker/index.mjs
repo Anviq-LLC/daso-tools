@@ -1,0 +1,554 @@
+import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx} from '../calc/documents.mjs';
+import {bundleIssue} from '../../../aufmass/lib/linked-extras.ts';
+import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
+import {accessEmail,allowed} from './auth.mjs';
+import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
+import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
+import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
+
+const byteLimit=24_000_000;
+// Pay and cost figures the PDF export never prints; Büro staff must not receive them.
+const internal=new Set(['employeePrice','employeeFactor','factor','hourlyRate','contractorRate','costHourly','allowanceCost','travelCost','overnightCost','basePrice','revenueAllocation']);
+const withoutCosts=data=>JSON.parse(JSON.stringify(data,(key,value)=>internal.has(key)?undefined:value));
+const t=(value,max=500)=>String(value??'').trim().slice(0,max);
+const stamp=()=>new Date().toISOString();
+const cfg=(env,key)=>env.DB.prepare('SELECT data FROM configuration WHERE key=?').bind(key).first().then(row=>row?JSON.parse(row.data):{});
+const setCfg=(env,key,data)=>env.DB.prepare('INSERT INTO configuration VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').bind(key,JSON.stringify(data)).run();
+const parse=row=>row&&({...JSON.parse(row.data),id:row.id,projectId:row.project_id,status:row.state,createdAt:row.created_at,revision:row.revision});
+const record=(env,id)=>env.DB.prepare('SELECT * FROM batches WHERE id=?').bind(id).first().then(parse);
+const all=(env,sql,...vals)=>env.DB.prepare(sql).bind(...vals).all().then(r=>r.results);
+const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+class UserError extends Error {constructor(message,status=400){super(message);this.status=status;}}
+const requireThat=(condition,message,status)=>{if(!condition)throw new UserError(message,status);};
+function optionalDate(value, label) {
+  const day=t(value);
+  if(day) requireThat(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day,label+' ist ungültig.');
+  return day;
+}
+function optionalAmount(value) {
+  if(!t(value)) return null;
+  const amount=euroCents(value);
+  requireThat(amount!==null,'Bitte einen gültigen Rechnungsbetrag in Euro mit bis zu zwei Nachkommastellen eingeben.');
+  return amount;
+}
+const safeId=id=>typeof id==='string' && id.length>0 && id.length<150 && /^[\w.:~-]+$/.test(id);
+const shortId=id=>id.replace(/-/g,'').slice(0,12).toUpperCase();
+const validUpload=f=>f instanceof File && f.size>0 && f.size<=byteLimit && (/\.(pdf|jpe?g|png|webp)$/i.test(f.name)||['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type));
+const fileType=f=>{
+  const ext=f.name.toLowerCase().split('.').pop();
+  return ({pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'})[ext]
+    ?? (['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type)?f.type:'application/octet-stream');
+};
+const validPdf=f=>validUpload(f) && (/\.pdf$/i.test(f.name)||f.type==='application/pdf');
+
+function validateAddresses(value,required=false) {
+  const list=addressList(Array.isArray(value)?value.join(';'):value);
+  requireThat((!required||list.length)&&list.length<=25&&list.every(validAddress),'Bitte die E-Mail-Adressen prüfen.');
+  return list;
+}
+function documentResponse(body,name,type='application/pdf',download=false) {
+  const unicode=downloadName(name);
+  const ascii=unicode.normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^\x20-\x7e]/g,'-');
+  const encoded=encodeURIComponent(unicode).replace(/['()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase());
+  const disposition=(download?'attachment':'inline')+'; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded;
+  return new Response(body,{headers:{'Content-Type':type,'Content-Disposition':disposition,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+}
+const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
+const subjectName=packet=>measurementFilename(packet).slice(0,-4);
+function publicPacket(packet) {
+  const {delivery,parts,replies,...rest}=packet;
+  if(packet.status==='draft'){
+    rest.subject=subjectName(packet);
+    rest.message=customerEmailBody(packet);
+  }
+  return {...rest,parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
+    replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:(attachments??[]).map(({name,type,size},i)=>({name,type,size,index:i}))}))};
+}
+function updateBatch(env,packet,state=packet.status) {
+  const {id,projectId,status,createdAt,revision,...data}=packet;
+  return env.DB.prepare('UPDATE batches SET state=?, data=?, revision=revision+1 WHERE id=? AND state=? AND revision=?')
+    .bind(state,JSON.stringify(data),id,status,revision).run().then(result=>{
+      requireThat(result.meta.changes,'Der Status des Aufmaßes wurde inzwischen geändert.',409);
+      return {...packet,status:state,revision:revision+1};
+    });
+}
+const requestRange=input=>{try{return rangeFor(input.fromWeek,input.toWeek);}catch(e){throw new UserError(e.message);}};
+async function sourceContext(env, range) {
+  const [{projects},reportRows]=await Promise.all([projectsFor(env),reportsThrough(env,range.to)]);
+  return {projects,reportRows};
+}
+function selectionIds(input) {
+  requireThat(safeId(input.projectId)&&Array.isArray(input.reportIds)&&input.reportIds.length>0&&input.reportIds.length<=100&&input.reportIds.every(safeId),
+    'Bitte zwischen 1 und 100 Aufmaße für ein Projekt auswählen.');
+  return new Set(input.reportIds);
+}
+const sqlNames=ids=>ids.map(()=>'?').join(',');
+async function makeSelection(env,input) {
+  const range=requestRange(input), selected=selectionIds(input);
+  const {projects,reportRows}=await sourceContext(env,range);
+  const project=projects.find(p=>p.id===input.projectId);
+  const reports=reportRows.filter(r=>r.projectId===input.projectId&&selected.has(r.id));
+  requireThat(project && reports.length===selected.size,'Aufmaße oder Projekt wurden inzwischen geändert.',409);
+  const ids=reports.map(r=>r.id);
+  const everything=await reportsFor(env,project.id);
+  const issue=bundleIssue(everything.filter(r=>selected.has(r.id)),everything);
+  requireThat(!issue,issue,409);
+  const [used, marked, billedRows, billedMarks]=await Promise.all([
+    all(env,'SELECT report_id FROM batch_reports WHERE report_id IN ('+sqlNames(ids)+')',...ids),
+    all(env,'SELECT report_id FROM report_marks WHERE report_id IN ('+sqlNames(ids)+')',...ids),
+    all(env,"SELECT * FROM batches WHERE project_id=? AND state='billed' ORDER BY created_at",project.id),
+    all(env,"SELECT lines FROM report_marks WHERE project_id=? AND state='billed'",project.id)
+  ]);
+  requireThat(!used.length&&!marked.length,'Mindestens ein Aufmaß ist schon zusammengefasst, versendet oder abgerechnet.',409);
+  const lines=aggregate(reports.flatMap(clientLines));
+  requireThat(lines.length,'In den ausgewählten Aufmaßen fehlen abrechenbare Positionen.');
+  const prior=aggregate([...billedRows.map(parse).flatMap(b=>b.lines),...billedMarks.flatMap(b=>JSON.parse(b.lines))]);
+  return {project,fromWeek:input.fromWeek,toWeek:input.toWeek,reportIds:ids,reports:reports.map(displayReport),lines,prior,historyCount:billedRows.length+billedMarks.length};
+}
+async function markReports(env,input,actor) {
+  const ids=[...selectionIds(input)];
+  if(input.state==='open'){
+    await env.DB.prepare('DELETE FROM report_marks WHERE report_id IN ('+sqlNames(ids)+') AND project_id=?').bind(...ids,input.projectId).run();
+    return json({ok:true});
+  }
+  requireThat(['sent','billed'].includes(input.state),'Bitte „Versendet“ oder „Abgerechnet“ auswählen.');
+  const reports=(await reportsThrough(env,requestRange(input).to)).filter(report=>report.projectId===input.projectId&&ids.includes(report.id));
+  requireThat(reports.length===ids.length,'Die Aufmaße konnten nicht mehr gefunden werden.',409);
+  const updatedAt=stamp();
+  try {
+    await env.DB.batch(reports.map(report=>env.DB.prepare(`INSERT INTO report_marks VALUES(?,?,?,?,?,?)
+      ON CONFLICT(report_id) DO UPDATE SET state=excluded.state, lines=excluded.lines, actor=excluded.actor, updated_at=excluded.updated_at`)
+      .bind(report.id,input.projectId,input.state,JSON.stringify(clientLines(report)),actor,updatedAt)));
+  } catch(error) {
+    if(error.message.includes('report_already_combined')) throw new UserError('Ein ausgewähltes Aufmaß wurde inzwischen zusammengefasst. Öffne das Aufmaß im Versand.',409);
+    throw error;
+  }
+  return json({ok:true});
+}
+async function putFile(env,key,file) {
+  await env.BUCKET.put(key,file.stream(),{httpMetadata:{contentType:fileType(file)}});
+  return {key,name:file.name,size:file.size,type:fileType(file)};
+}
+async function saveNewPacket(env,request,actor) {
+  const form=await request.formData(), input=JSON.parse(String(form.get('selection')||'{}'));
+  const packet=await makeSelection(env,input);
+  const files=form.getAll('parts');
+  requireThat(files.length && files.length<=20 && files.every(validPdf) && files.reduce((n,f)=>n+f.size,0)<=65_000_000,'Die PDF-Dateien sind zu groß. Maximal 65 MB pro zusammengefasstem Aufmaß.');
+  const id=crypto.randomUUID(), parts=[];
+  try {
+    for (const [index,file] of files.entries()) parts.push(await putFile(env,'pakete/'+id+'/'+index,file));
+    const data={...packet,parts,ref:'AV-'+shortId(id),createdBy:actor,to:addressList(packet.project.to),cc:addressList(packet.project.cc),
+      subject:subjectName(packet),
+      message:customerEmailBody(packet),
+      timeline:[{event:'Aufmaß zusammengefasst',at:stamp(),actor}]};
+    const createdAt=stamp();
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO batches(id,project_id,state,created_at,data) VALUES(?,?,?,?,?)').bind(id,packet.project.id,'draft',createdAt,JSON.stringify(data)),
+      ...packet.reportIds.map(rid=>env.DB.prepare('INSERT INTO batch_reports VALUES(?,?)').bind(rid,id))
+    ]);
+    return json(publicPacket({...data,id,status:'draft',createdAt}),201);
+  } catch(error) {
+    await Promise.allSettled(parts.map(part=>env.BUCKET.delete(part.key)));
+    if (/UNIQUE constraint|report_already_marked/.test(error.message)) throw new UserError('Ein Aufmaß wurde inzwischen zusammengefasst oder markiert.',409);
+    throw error;
+  }
+}
+function bridgeReady(env,kind) {
+  return kind==='OCR' ? !!(env.OCR_BRIDGE_URL && env.OCR_BRIDGE_TOKEN) : !!(env.MAIL_BRIDGE_URL && env.MAIL_BRIDGE_TOKEN);
+}
+async function bridge(env,kind,path,payload) {
+  const configured=bridgeReady(env,kind);
+  requireThat(configured,kind==='OCR'?'Der Lesedienst für Handschrift ist noch nicht verbunden.':'Die Verbindung zum SMTP-/IMAP-Dienst ist noch nicht eingerichtet.',409);
+  const endpoint = new URL(env[kind+'_BRIDGE_URL']);
+  requireThat(endpoint.protocol==='https:','Der Dienst benötigt eine HTTPS-Verbindung.',500);
+  const response = await fetch(new URL(path,endpoint),{method:'POST',headers:{Authorization:'Bearer '+env[kind+'_BRIDGE_TOKEN'],'Content-Type':'application/json'},
+    body:JSON.stringify(payload),redirect:'manual',signal:AbortSignal.timeout(45000)}).catch(()=>{throw new UserError('Zeitüberschreitung beim Dienst. Den Vorgang im Protokoll des Dienstes prüfen.',502);});
+  const data=await response.json().catch(()=>({}));
+  requireThat(response.ok,data.error||'Der Dienst meldet HTTP '+response.status+'.',502);
+  return data;
+}
+function bytesFromBase64(value) {return Uint8Array.from(atob(value),ch=>ch.charCodeAt(0));}
+function base64(bytes) {
+  let output='';
+  for (let i=0;i<bytes.length;i+=12288) output+=btoa(String.fromCharCode(...bytes.subarray(i,i+12288)));
+  return output;
+}
+async function serializedFile(env,file) {
+  const obj=await env.BUCKET.get(file.key);
+  requireThat(obj,'Die gespeicherte Datei fehlt.',404);
+  return {name:file.name,type:file.type||'application/pdf',content:base64(new Uint8Array(await obj.arrayBuffer()))};
+}
+function event(packet,name,actor,detail='') {packet.timeline=[...(packet.timeline??[]),{event:name,at:stamp(),actor,detail}];}
+async function sendPacket(env,packet,input,actor) {
+  requireThat(['draft','sending'].includes(packet.status),'Dieses Aufmaß wurde bereits versendet.',409);
+  const mail=await cfg(env,'mail');
+  requireThat(bridgeReady(env,'MAIL')&&mail.sender&&mail.imapHost,'Bitte zuerst das SMTP- und IMAP-Postfach in den Einstellungen verbinden.',409);
+  mail.imapFolder=imapMailbox(mail.imapFolder);
+  const to=validateAddresses(input.to,true),cc=validateAddresses(input.cc),message=t(input.message,12000);
+  requireThat(message,'Bitte die Nachricht ergänzen.');
+  const subject=packet.status==='sending'?packet.subject:subjectName(packet);
+  if (packet.status==='sending') {
+    requireThat(JSON.stringify([to,cc,message])===JSON.stringify([packet.to,packet.cc,packet.message]),'Für eine Versandwiederholung bitte dieselben Versanddaten verwenden.',409);
+  } else {
+    Object.assign(packet,{to,cc,message,subject,delivery:{messageIds:[]}});
+    event(packet,'Versand begonnen',actor);
+    packet=await updateBatch(env,packet,'sending');
+  }
+  for (const [i,file] of packet.parts.entries()) {
+    if (packet.delivery.messageIds[i]) continue;
+    const legacyPart=packet.parts.length===1?'':' · Teil '+(i+1)+'/'+packet.parts.length;
+    const partSubject=subject.includes('['+packet.ref+']')?subject+legacyPart:partName(packet,i).slice(0,-4);
+    const result=await bridge(env,'MAIL','/project-send',{mail,project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
+      text:message+'\n\nAufmaß-Referenz: ['+packet.ref+']',
+      attachments:[await serializedFile(env,{...file,name:partName(packet,i)})]});
+    requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
+    packet.delivery.messageIds[i]=result.messageId;
+    packet=await updateBatch(env,packet);
+  }
+  packet.sentAt=stamp();
+  event(packet,'An Kunden versendet',actor,to.join(', '));
+  return publicPacket(await updateBatch(env,packet,'sent'));
+}
+async function putReply(env,packet,input,actor) {
+  const known=(packet.replies??[]).find(reply=>reply.id===input.id);
+  if (known) return packet;
+  const reply={id:input.id||crypto.randomUUID(),name:t(input.name,240),sender:t(input.sender,320),subject:t(input.subject,512),
+    receivedAt:input.receivedAt||stamp(),text:t(input.text,12000),attachments:input.attachments??[]};
+  const stored={...packet,replies:[...(packet.replies??[]),reply]};
+  event(stored,'Rücklauf erfasst',actor,reply.name||reply.subject);
+  return updateBatch(env,stored,packet.status==='sent'?'received':packet.status);
+}
+async function syncMailbox(env,actor) {
+  const mail=await cfg(env,'mail');
+  requireThat(mail.sender && mail.imapHost,'Bitte das IMAP-Postfach in den Einstellungen hinterlegen.',409);
+  mail.imapFolder=imapMailbox(mail.imapFolder);
+  const pending=(await all(env,"SELECT * FROM batches WHERE state IN ('sending','sent','received','corrected','approved')")).map(parse);
+  const batches=pending.map(p=>({id:p.id,ref:p.ref,project:{id:p.projectId,name:p.project.name},
+    messageIds:p.delivery?.messageIds?.filter(Boolean)??[],knownReplies:(p.replies??[]).map(reply=>reply.id)}));
+  const result=await bridge(env,'MAIL','/project-inbox',{mail,batches});
+  const allowed=new Set(batches.map(batch=>batch.id));
+  let matched=0;
+  for (const reply of (result.messages??[]).slice(0,40)) {
+    if (!reply.id||!allowed.has(reply.packetId)) continue;
+    const packet=await record(env,reply.packetId);
+    if (!packet||packet.replies?.some(r=>r.id===reply.id)) continue;
+    const attachments=[];
+    for (const [i,file] of (reply.attachments??[]).slice(0,12).entries()) {
+      if (typeof file.content!=='string'||file.content.length>13_500_000 || !/^\.(pdf|jpe?g|png|webp)$/i.test('.'+file.name.split('.').pop())) continue;
+      const bytes=bytesFromBase64(file.content);
+      const upload=new File([bytes],t(file.name,180),{type:file.type});
+      if (validUpload(upload)) attachments.push(await putFile(env,'ruecklauf/'+packet.id+'/'+crypto.randomUUID()+'-'+i,upload));
+    }
+    await putReply(env,packet,{...reply,attachments},actor);
+    matched++;
+  }
+  return {matched,unmatched:Number(result.unmatched)||0};
+}
+function editedLines(value, before) {
+  requireThat(Array.isArray(value)&&value.length>0&&value.length<=2500,'Bitte die korrigierten Positionen prüfen.');
+  return aggregate(value.map(line=>{
+    requireThat(Number.isFinite(line.quantity)&&Math.abs(line.quantity)<=1e9&&Number.isSafeInteger(line.price)&&Math.abs(line.price)<=1e10,
+      'Bitte Menge und Einzelpreis jeder Position prüfen.');
+    const existing=before.find(r=>r.number===line.number&&r.unit===line.unit&&r.price===line.price&&r.quantity===line.quantity);
+    const amount=existing?.value??Math.round(line.quantity*line.price);
+    requireThat(Number.isSafeInteger(amount) && t(line.number,120) && t(line.description,1000),'Jede Position braucht Artikelnummer, Bezeichnung und einen gültigen Betrag.');
+    return {number:t(line.number,120),description:t(line.description,1000),unit:t(line.unit,50),quantity:line.quantity,price:line.price,value:amount};
+  }));
+}
+async function forwardReview(env,packet,input,actor) {
+  const to=validateAddresses(input.foremanEmail||packet.project.foremanEmail,true);
+  const mail=await cfg(env,'mail');
+  requireThat(mail.sender,'Bitte zuerst das Versandpostfach hinterlegen.',409);
+  const reply=packet.replies?.at(-1);
+  const sendFiles=(reply?.attachments?.length?reply.attachments:packet.parts.map((file,i)=>({...file,name:partName(packet,i)}))).slice(0,15);
+  const attachments=[];
+  for (const file of sendFiles) attachments.push(await serializedFile(env,file));
+  const message='Guten Tag,\n\nder Kunde hat für '+packet.project.name+' ein korrigiertes Aufmaß zurückgesendet. Bitte prüfen, ob die Korrektur freigegeben werden kann oder eine Nachbearbeitung nötig ist.\n\n'+(reply?.text??'')+'\n\nViele Grüße\nDaSo Lüftungsbau';
+  const sent=await bridge(env,'MAIL','/send',{mail,key:packet.id+'-review-'+(reply?.id??'manuell'),to,cc:validateAddresses(input.cc),
+    subject:'Bitte um Freigabe · '+packet.project.name+' ['+packet.ref+']',text:message,attachments});
+  requireThat(sent.messageId,'Der Maildienst hat keine Freigabe-Anfrage bestätigt.',502);
+  packet.reviewForwardedAt=stamp();
+  event(packet,'Freigabe beim Obermonteur angefragt',actor,to.join(', '));
+  return updateBatch(env,packet);
+}
+async function classify(env,packet,input,actor) {
+  const action=input.action;
+  if (action==='historical') {
+    requireThat(packet.status==='draft','Das Aufmaß wurde bereits erfasst.',409);
+    packet.sentAt=stamp();
+    packet.manualDispatch=true;
+    event(packet,'Versand manuell dokumentiert',actor,t(input.note));
+    return updateBatch(env,packet,'sent');
+  }
+  if (action==='undo-historical') {
+    requireThat(packet.status==='sent'&&packet.manualDispatch&&!packet.replies?.length,'Der Versand kann in diesem Status nicht zurückgesetzt werden.',409);
+    packet.sentAt=null;
+    packet.manualDispatch=false;
+    event(packet,'Manuelle Versandmarkierung zurückgenommen',actor);
+    return updateBatch(env,packet,'draft');
+  }
+  if (action==='reopen-correction') {
+    requireThat(packet.status==='approved','Bitte zuerst eine vorhandene Abrechnungsmarkierung zurücknehmen.',409);
+    event(packet,'Korrektur erneut geöffnet',actor);
+    return updateBatch(env,packet,'corrected');
+  }
+  if (action==='approved' || action==='corrected') {
+    requireThat(['sent','received','corrected'].includes(packet.status),'Bitte zuerst den Kundenversand dokumentieren.',409);
+    requireThat(packet.status!=='corrected' || action!=='approved','Bitte die bearbeiteten Positionen nach der Freigabe übernehmen.');
+    event(packet,action==='approved'?'Ohne Korrektur bestätigt':'Mit Korrektur zurück',actor,t(input.note));
+    if(action==='corrected' && packet.status!=='corrected') packet.reviewForwardedAt=null;
+    const saved=await updateBatch(env,packet,action);
+    if (action==='corrected'&&!saved.reviewForwardedAt&&bridgeReady(env,'MAIL')&&(input.foremanEmail||saved.project.foremanEmail)) {
+      try {return await forwardReview(env,saved,input,actor);} catch (error) {return {...saved,forwardError:error.message};}
+    }
+    return saved;
+  }
+  if (action==='forward') {
+    requireThat(packet.status==='corrected','Eine Freigabe-Anfrage ist bei einem korrigierten Rücklauf möglich.',409);
+    return forwardReview(env,packet,input,actor);
+  }
+  if (action==='save-correction' || action==='accept-correction') {
+    requireThat(packet.status==='corrected','Bitte den Rücklauf zuerst als korrigiert kennzeichnen.',409);
+    packet.correctedLines=editedLines(input.lines,packet.correctedLines??packet.lines);
+    if (action==='accept-correction') {
+      requireThat(t(input.note),'Bitte vermerken, wer die Korrektur freigegeben hat.');
+      packet.originalLines??=packet.lines;
+      packet.lines=packet.correctedLines;
+      event(packet,'Korrigierte Aufmaßwerte freigegeben',actor,t(input.note));
+      return updateBatch(env,packet,'approved');
+    }
+    event(packet,'Korrekturpositionen gespeichert',actor);
+    return updateBatch(env,packet);
+  }
+  if (action==='billed' || action==='unbill') {
+    requireThat(packet.status===(action==='billed'?'approved':'billed'),'Der Status des Aufmaßes passt nicht zur Aktion.',409);
+    const reference=t(input.note,150);
+    requireThat(action==='unbill'||reference,'Bitte die Rechnungsnummer eintragen.');
+    requireThat(action!=='unbill'||!packet.invoice?.entries?.some(entry=>!entry.voidedAt),'Bitte zuerst aktive Buchungen zu dieser Rechnung stornieren.',409);
+    packet.invoice=action==='billed'?{reference,at:stamp(),date:optionalDate(input.date,'Rechnungsdatum')||today(),amount:optionalAmount(input.amount)}:null;
+    event(packet,action==='billed'?'Abrechnung dokumentiert':'Abrechnungsmarkierung zurückgenommen',actor,reference);
+    return updateBatch(env,packet,action==='billed'?'billed':'approved');
+  }
+  throw new UserError('Die Aktion ist unbekannt.');
+}
+async function bookInvoice(env,packet,input,actor) {
+  requireThat(packet.status==='billed'&&packet.invoice,'Bitte zuerst die ausgestellte Rechnung erfassen.',409);
+  const invoice=packet.invoice, net=sum(packet.lines);
+  const entries=invoice.entries??=[];
+  if(input.action==='details') {
+    const reference=t(input.reference,150), day=optionalDate(input.date,'Rechnungsdatum'), amount=optionalAmount(input.amount);
+    requireThat(reference&&day,'Bitte Rechnungsnummer und Rechnungsdatum eingeben.');
+    const next=invoiceAccount({...invoice,amount},net);
+    requireThat(next.open>=0||!entries.some(entry=>!entry.voidedAt),'Der Rechnungsbetrag unterschreitet die vorhandenen Buchungen.',409);
+    Object.assign(invoice,{reference,date:day,amount});
+    event(packet,'Rechnungsdaten geändert',actor,reference);
+  } else if(input.action==='void') {
+    const entry=entries.find(row=>row.id===input.id&&!row.voidedAt);
+    requireThat(entry,'Diese Buchung ist bereits storniert oder nicht vorhanden.',409);
+    const next={...invoice,entries:entries.filter(row=>row!==entry)};
+    requireThat(invoiceAccount(next,net).held>=0,'Bitte zuerst die zugehörige Auszahlung der Sicherheit stornieren.',409);
+    Object.assign(entry,{voidedAt:stamp(),voidedBy:actor});
+    event(packet,entryLabels[entry.type]+' storniert',actor,euro(entry.amount)+' · '+entry.date);
+  } else {
+    const type=input.type;
+    requireThat(input.action==='book'&&Object.hasOwn(entryLabels,type),'Bitte eine Buchungsart auswählen.');
+    requireThat(typeof input.id==='string'&&/^[a-f0-9-]{36}$/.test(input.id),'Ungültige Buchungskennung.');
+    if(entries.some(row=>row.id===input.id)) return packet;
+    const account=invoiceAccount(invoice,net), amount=euroCents(input.amount);
+    const day=optionalDate(input.date,'Buchungsdatum'), note=t(input.note,500);
+    requireThat(day&&day<=today(),'Bitte ein Buchungsdatum bis einschließlich heute eingeben.');
+    requireThat(Number.isSafeInteger(amount)&&amount>0,'Bitte einen positiven Betrag eingeben.');
+    requireThat(amount<=(type==='release'?account.held:account.open),
+      type==='release'?'Der Betrag übersteigt die offene Sicherheit.':'Der Betrag übersteigt den offenen Rechnungsbetrag.');
+    requireThat(type!=='shortfall'||note,'Bitte den Fehlbetrag kurz begründen.');
+    entries.push({id:input.id,type,amount,date:day,note,actor,at:stamp()});
+    event(packet,entryLabels[type]+' erfasst',actor,euro(amount)+' · '+day+(note?' · '+note:''));
+  }
+  return updateBatch(env,packet);
+}
+async function closingData(env,projectId) {
+  const [batches,marks,draft]=await Promise.all([
+    all(env,'SELECT * FROM batches WHERE project_id=? ORDER BY created_at',projectId),
+    all(env,"SELECT report_id,lines FROM report_marks WHERE project_id=? AND state='billed' ORDER BY updated_at",projectId),
+    cfg(env,'schlussrechnung:'+projectId)
+  ]);
+  const packets=batches.map(parse), included=packets.filter(packet=>['approved','billed'].includes(packet.status));
+  requireThat(included.length,'Für dieses Projekt liegt noch kein freigegebenes Aufmaß vor.',404);
+  const lines=aggregate([...included.flatMap(packet=>packet.lines),...marks.flatMap(row=>JSON.parse(row.lines))]);
+  const batchesView=included.map(packet=>{
+    const net=sum(packet.lines);
+    const period=weekLabel(packet.fromWeek)+(packet.fromWeek===packet.toWeek?'':' bis '+weekLabel(packet.toWeek));
+    const files=packet.parts.map((_,i)=>({name:partName(packet,i),path:'/api/packets/'+packet.id+'/parts/'+i}));
+    const proofs=(packet.replies??[]).flatMap(reply=>(reply.attachments??[]).map((attachment,i)=>({name:attachment.name,path:'/api/packets/'+packet.id+'/replies/'+encodeURIComponent(reply.id)+'/'+i})));
+    return {id:packet.id,period,net,ref:packet.ref,files,proofs,
+      invoice:packet.invoice?{reference:packet.invoice.reference,date:packet.invoice.date??packet.invoice.at.slice(0,10),
+        amountConfirmed:packet.invoice.amount!=null,...invoiceAccount(packet.invoice,net)}:null};
+  });
+  const totals={amount:0,paid:0,discount:0,held:0,open:0};
+  for(const batch of batchesView) if(batch.invoice) for(const key of Object.keys(totals)) totals[key]+=batch.invoice[key];
+  const additions=new Set(String(draft.additions??'').split(/[\n;,]+/).map(value=>value.trim()).filter(Boolean));
+  const order=new Map(String(draft.positionOrder??'').split(/[\n;,]+/).map(value=>value.trim()).filter(Boolean).map((value,i)=>[value,i]));
+  lines.sort((a,b)=>(order.get(a.number)??Infinity)-(order.get(b.number)??Infinity));
+  return {project:included.at(-1).project,draft,lines:lines.map(line=>({...line,addition:additions.has(line.number)})),net:sum(lines),
+    totals,batches:batchesView,manualReports:marks.length,pending:packets.length-included.length};
+}
+function mailSettings(input) {
+  const mail={};
+  for(const key of ['sender','smtpHost','smtpUser','smtpSecurity','imapHost','imapUser','imapSecurity','imapFolder']) mail[key]=t(input[key],180);
+  mail.imapFolder=imapMailbox(mail.imapFolder);
+  const hostname=/^[a-z0-9][a-z0-9.-]*$/i;
+  requireThat((!mail.sender||validAddress(mail.sender))&&[mail.smtpHost,mail.imapHost].filter(Boolean).every(v=>hostname.test(v)),'Bitte Postfach und Servernamen prüfen.');
+  for (const field of ['smtpPort','imapPort']) {
+    mail[field]=Number(input[field]);
+    requireThat(Number.isInteger(mail[field])&&mail[field]>0&&mail[field]<=65535,'Bitte gültige Mailserver-Ports eingeben.');
+  }
+  requireThat(['tls','starttls'].includes(mail.smtpSecurity)&&['tls','starttls'].includes(mail.imapSecurity),'Bitte eine TLS-Option auswählen.');
+  return mail;
+}
+async function fileObject(env,meta,download) {
+  requireThat(meta,'Datei nicht gefunden.',404);
+  const object=await env.BUCKET.get(meta.key);
+  requireThat(object,'Datei ist nicht verfügbar.',404);
+  return documentResponse(object.body,meta.name,meta.type||'application/pdf',download);
+}
+async function ocrReply(env,packet,input) {
+  const reply=packet.replies?.find(r=>r.id===input.replyId);
+  const attachment=reply?.attachments?.[Number(input.index)];
+  requireThat(attachment,'Bitte eine Datei im Rücklauf auswählen.');
+  requireThat(attachment.size<=14_000_000,'Bitte für die Texterkennung eine Datei bis 14 MB verwenden.');
+  const rows=packet.correctedLines??packet.lines;
+  const result=await bridge(env,'OCR','/read',{attachment:await serializedFile(env,attachment),
+    positions:rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}))});
+  return {summary:t(result.summary,2500),proposals:(Array.isArray(result.proposals)?result.proposals:[]).slice(0,300).filter(p=>
+    Number.isInteger(p.index)&&p.index>=0&&p.index<rows.length).map(p=>({index:p.index,quantity:Number.isFinite(p.quantity)?p.quantity:null,
+      price:Number.isSafeInteger(p.price)?p.price:null,evidence:t(p.evidence,600),confidence:t(p.confidence,30)}))};
+}
+async function api(request,env,actor) {
+  const url=new URL(request.url), p=url.pathname, method=request.method;
+  const body=()=>request.json();
+  const download=url.searchParams.get('download')==='1';
+  if (p==='/api/settings'&&method==='GET') return json({mail:await cfg(env,'mail'),mailer:bridgeReady(env,'MAIL'),ocr:bridgeReady(env,'OCR')});
+  if (p==='/api/settings'&&method==='PUT') {
+    const input=await body();
+    requireThat(input.kind==='mail','Diese Einstellung ist unbekannt.');
+    await setCfg(env,'mail',mailSettings(input.mail??{}));
+    return json({ok:true});
+  }
+  if (p==='/api/measurements'&&method==='GET') {
+    const week=url.searchParams.get('week');
+    const range=requestRange({fromWeek:week??url.searchParams.get('from'),toWeek:week??url.searchParams.get('to')});
+    const {projects,reportRows}=await sourceContext(env,range);
+    const [busy,marks]=await Promise.all([
+      all(env,'SELECT br.report_id,br.batch_id,b.state FROM batch_reports br JOIN batches b ON b.id=br.batch_id'),
+      all(env,'SELECT report_id,state FROM report_marks')
+    ]);
+    const taken=new Map(busy.map(row=>[row.report_id,row])), marked=new Map(marks.map(row=>[row.report_id,row.state]));
+    const reports=reportRows.map(report=>({...displayReport(report),batchId:taken.get(report.id)?.batch_id??null,
+      batchState:taken.get(report.id)?.state??null,mark:marked.get(report.id)??null}));
+    return json({projects,reports,range});
+  }
+  if (p==='/api/report-marks'&&method==='POST') return markReports(env,await body(),actor);
+  if (p==='/api/selection'&&method==='POST') return json(await makeSelection(env,await body()));
+  if (p==='/api/packets'&&method==='GET') return json((await all(env,'SELECT * FROM batches ORDER BY created_at DESC LIMIT 500')).map(parse).map(publicPacket));
+  if (p==='/api/packets'&&method==='POST') return saveNewPacket(env,request,actor);
+  if (p==='/api/inbox'&&method==='POST') return json(await syncMailbox(env,actor));
+
+  const closing=p.match(/^\/api\/projects\/([^/]+)\/closing(\.pdf)?$/);
+  if(closing) {
+    const projectId=decodeURIComponent(closing[1]);
+    requireThat(safeId(projectId),'Projekt nicht gefunden.',404);
+    const data=await closingData(env,projectId);
+    if(method==='GET') return closing[2]?documentResponse(await closingPdf(data),'Schlussrechnung-Entwurf-'+safeFilename(data.project.name)+'.pdf','application/pdf',download):json(data);
+    if(method==='PUT'&&!closing[2]) {
+      const input=await body(), draft={};
+      for(const key of ['reference','customerName','customerAddress','issuerAddress','taxId','contract','taxNote','notes','additions','positionOrder'])
+        draft[key]=t(input[key],key==='positionOrder'?12000:2000);
+      for(const key of ['invoiceDate','periodFrom','periodTo','completionDate','acceptanceDate']) draft[key]=optionalDate(input[key],'Datum');
+      requireThat(!draft.periodFrom||!draft.periodTo||draft.periodFrom<=draft.periodTo,'Das Ende des Leistungszeitraums liegt vor dem Beginn.');
+      await setCfg(env,'schlussrechnung:'+projectId,draft);
+      return json(await closingData(env,projectId));
+    }
+  }
+
+  // The Aufmaß export runs in the browser and needs the same records and files that tool has.
+  let match=p.match(/^\/api\/aufmass\/([^/]+)$/);
+  if(match&&method==='GET') {
+    const id=decodeURIComponent(match[1]);
+    const {raw}=await projectsFor(env), project=raw.find(item=>item.id===id);
+    requireThat(project,'Projekt nicht gefunden.',404);
+    const {AUFMASS}=sources(env);
+    const company=await AUFMASS.prepare('SELECT data FROM records WHERE id=?').bind(COMPANY_ID).first();
+    return json(withoutCosts({project,reports:await reportsFor(env,id),files:await filesFor(env,id),company:company?JSON.parse(company.data):defaultCompany()}));
+  }
+  if(p==='/api/files'&&method==='GET') {
+    const row=await sources(env).AUFMASS.prepare("SELECT data FROM records WHERE id=? AND kind='file'").bind(url.searchParams.get('id')??'').first();
+    const file=row&&JSON.parse(row.data), object=file&&await env.AUF_BUCKET.get(file.key);
+    requireThat(object,'Datei nicht verfügbar.',404);
+    return documentResponse(object.body,file.name,file.mime||'application/octet-stream');
+  }
+  match=p.match(/^\/api\/packets\/([a-f0-9-]{36})(?:\/(.*))?$/);
+  if(match) {
+    const packet=await record(env,match[1]), action=match[2]??'';
+    requireThat(packet,'Zusammengefasstes Aufmaß nicht gefunden.',404);
+    if(method==='GET'&&!action) return json(publicPacket(packet));
+    if(method==='POST'&&action==='send') return json(await sendPacket(env,packet,await body(),actor));
+    if(method==='POST'&&action==='status') return json(publicPacket(await classify(env,packet,await body(),actor)));
+    if(method==='POST'&&action==='payments') return json(publicPacket(await bookInvoice(env,packet,await body(),actor)));
+    if(method==='POST'&&action==='ocr') return json(await ocrReply(env,packet,await body()));
+    if(method==='DELETE'&&!action) {
+      requireThat(packet.status==='draft','Nur Entwürfe können aufgelöst werden.',409);
+      const result=await env.DB.prepare("DELETE FROM batches WHERE id=? AND state='draft' AND revision=?").bind(packet.id,packet.revision).run();
+      requireThat(result.meta.changes,'Der Status des Aufmaßes wurde inzwischen geändert.',409);
+      await Promise.allSettled(packet.parts.map(file=>env.BUCKET.delete(file.key)));
+      return json({ok:true});
+    }
+    if(method==='POST'&&action==='replies'){
+      requireThat(['sent','received','corrected','approved','billed'].includes(packet.status),'Bitte zuerst den Versand dokumentieren.',409);
+      const form=await request.formData(), uploads=form.getAll('files'), notes=t(form.get('note'),12000);
+      requireThat(uploads.length>0&&uploads.length<=12&&uploads.every(validUpload)&&uploads.reduce((n,f)=>n+f.size,0)<=40_000_000,'Bitte PDF, JPG, PNG oder WEBP auswählen. Maximal 24 MB je Datei und 40 MB pro Upload.');
+      const files=[];
+      try {
+        for (const file of uploads) files.push(await putFile(env,'ruecklauf/'+packet.id+'/'+crypto.randomUUID(),file));
+        return json(publicPacket(await putReply(env,packet,{name:'Manueller Upload',text:notes,attachments:files},actor)),201);
+      } catch(error) {await Promise.allSettled(files.map(file=>env.BUCKET.delete(file.key)));throw error;}
+    }
+    if(method==='GET'&&/^parts\/\d+$/.test(action)) {
+      const index=Number(action.split('/')[1]), file=packet.parts[index];
+      return fileObject(env,file&&{...file,name:partName(packet,index)},download);
+    }
+    const filePath=action.match(/^replies\/([^/]+)\/(\d+)$/);
+    if(method==='GET'&&filePath) return fileObject(env,packet.replies?.find(r=>r.id===decodeURIComponent(filePath[1]))?.attachments?.[+filePath[2]],download);
+    if(method==='GET'&&/^invoice\.(pdf|csv|xlsx)$/.test(action)) {
+      requireThat(['approved','billed'].includes(packet.status),'Bitte zuerst den Rücklauf freigeben.',409);
+      const name='Rechnungsvorbereitung-'+safeFilename(packet.project.name)+'-'+packet.fromWeek;
+      if(action.endsWith('csv')) return documentResponse(invoiceCsv(packet),name+'.csv','text/csv; charset=utf-8',true);
+      if(action.endsWith('xlsx')) return documentResponse(invoiceXlsx(packet),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',true);
+      return documentResponse(await invoicePdf(packet),name+'.pdf','application/pdf',download);
+    }
+  }
+  throw new UserError('Die Funktion ist nicht verfügbar.',404);
+}
+const CSP="default-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'";
+export default {async fetch(request,env){
+  const url=new URL(request.url);
+  try {
+    const actor=await accessEmail(request,env);
+    if(!actor) return json({error:'Bitte anmelden.'},401);
+    if(!await allowed(env,actor)) return json({error:'Kein Zugriff auf das Rechnungstool.'},403);
+    if(request.method!=='GET') {
+      const origin=request.headers.get('origin'), site=request.headers.get('sec-fetch-site');
+      if(origin&&origin!==url.origin||site&&site!=='same-origin') return json({error:'Ungültiger Ursprung.'},403);
+    }
+    if(url.pathname.startsWith('/api/')) return await api(request,env,actor);
+    const asset=await env.ASSETS.fetch(request), headers=new Headers(asset.headers);
+    headers.set('Cache-Control','private, no-store');
+    headers.set('X-Content-Type-Options','nosniff');
+    headers.set('Content-Security-Policy',CSP);
+    return new Response(asset.body,{status:asset.status,headers});
+  } catch (error) {
+    if (error instanceof UserError) return json({error:error.message},error.status);
+    if (error instanceof SyntaxError) return json({error:'Datei oder Eingabe konnten nicht gelesen werden.'},400);
+    console.error(error.message);
+    return json({error:'Der Vorgang konnte nicht ausgeführt werden. Bitte erneut versuchen.'},500);
+  }
+}};
