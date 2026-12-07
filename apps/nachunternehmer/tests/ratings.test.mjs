@@ -28,6 +28,7 @@ function d1(setup) {
         first: async () => db.prepare(sql).get(...a) ?? null,
       }),
       first: async () => db.prepare(sql).get() ?? null,
+      all: async () => ({ results: db.prepare(sql).all() }),
     }),
   };
 }
@@ -65,7 +66,33 @@ test('Obermonteur gets names and ratings, nothing else', async () => {
   const text = await r.text(), j = JSON.parse(text);
   assert.equal(j.mode, 'ratings');
   assert.deepEqual(j.state.workers.map((w) => w.name), ['Max Muster']);
-  for (const secret of ['X123456', '1990-01-01', 'Inhaber Geheim', 'ausweis.pdf', 'identity', '"rate"', 'fitterRateCents']) assert.ok(!text.includes(secret), secret);
+  for (const secret of ['X123456', '1990-01-01', 'Inhaber Geheim', 'ausweis.pdf', 'identity', '"rate"']) assert.ok(!text.includes(secret), secret);
+});
+
+test('Obermonteur gets what the weekly Stundenzettel needs, still no invoices or documents', async () => {
+  const { call } = await setup();
+  const j = await (await call('ober@x.invalid', 'GET', '/api/state')).json();
+  assert.equal(j.state.projectAgreements[0].fitterRateCents, 3500);
+  assert.deepEqual([j.state.docs, j.state.invoices, j.state.invoiceReviews, j.state.approvals], [[], {}, {}, {}]);
+  assert.equal((await call('ober@x.invalid', 'GET', '/api/plan-projects')).status, 200);
+  assert.notEqual((await call('ober@x.invalid', 'GET', '/api/aufmass-nu')).status, 403);
+  assert.equal((await call('monteur@x.invalid', 'GET', '/api/aufmass-nu')).status, 401);
+});
+
+test('Obermonteur saves week corrections and Bonus/Abzug without touching anything else', async () => {
+  const { call } = await setup();
+  const key = 'aufmass-v4|2026-W50|Projekt A|c1';
+  assert.equal((await call('ober@x.invalid', 'POST', '/api/week-work', { kind: 'adjustments', key, value: { fitterHours: 2, foremanHours: 0, by: 'fake' } })).status, 200);
+  assert.equal((await call('ober@x.invalid', 'POST', '/api/week-work', { kind: 'weekEdits', key, value: { patches: {}, added: [] } })).status, 200);
+  const full = await (await call('boss@x.invalid', 'GET', '/api/state')).json();
+  assert.equal(full.state.adjustments[key].fitterHours, 2);
+  assert.equal(full.state.adjustments[key].by, 'Ober@x.invalid'.toLowerCase());
+  assert.equal(full.state.workers[0].identity.docNo, 'X123456');
+  assert.equal(full.state.docs.length, 1);
+  assert.equal((await call('ober@x.invalid', 'POST', '/api/week-work', { kind: 'adjustments', key, value: null })).status, 200);
+  assert.equal((await (await call('boss@x.invalid', 'GET', '/api/state')).json()).state.adjustments[key], undefined);
+  for (const bad of [{ kind: 'docs', key, value: {} }, { kind: 'adjustments', key: 'x', value: {} }, { kind: 'adjustments', key, value: [] }]) assert.equal((await call('ober@x.invalid', 'POST', '/api/week-work', bad)).status, 400);
+  assert.equal((await call('monteur@x.invalid', 'POST', '/api/week-work', { kind: 'adjustments', key, value: {} })).status, 401);
 });
 
 test('Obermonteur is refused everywhere else, including data snapshots', async () => {
