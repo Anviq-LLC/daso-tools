@@ -1,7 +1,7 @@
 import type {ProjectTeam,TeamMember} from './types';
 export type NuDirectory={companies:{id:string;name:string;aliases?:string[];archived?:boolean;rate?:number|null}[];teams?:{id:string;companyId:string;name:string}[];workers:{companyId:string;teamId?:string|null;name:string;role?:string;archived?:boolean;rate?:number|null}[];projectAgreements:{companyId:string;projectId?:string|null;allProjects?:boolean;fitterRateCents?:number|null;foremanRateCents?:number|null}[]};
 const key=(v:string)=>v.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
-// A firm's people and rates as the Nachunternehmer tool holds them. A project agreement wins over the all-projects rate; without one the worker's own rate, then the firm's standard rate (both stored in euros there) apply.
+// A firm's people and rates as the Nachunternehmer tool holds them. Cost rates come only from there: the worker's own rate, then the firm's standard rate (both stored in euros). Project agreements carry no cost rates.
 const cents=(euro?:number|null)=>typeof euro==='number'&&Number.isFinite(euro)&&euro>0?Math.round(euro*100):null;
 // The firm's teams as the Nachunternehmer tool holds them; workers without a team form one team of their own.
 export function nuTeams(dir:NuDirectory,firm:string,planProjectId:string):{companyId:string;name:string;teams:{id:string;name:string;members:TeamMember[]}[]}|null{
@@ -14,8 +14,8 @@ export function nuTeams(dir:NuDirectory,firm:string,planProjectId:string):{compa
 }
 export function nuTeam(dir:NuDirectory,firm:string,planProjectId:string):{companyId:string;name:string;members:TeamMember[]}|null{
  const company=dir.companies.find(c=>!c.archived&&[c.name,...(c.aliases||[])].some(n=>key(n)===key(firm)));if(!company)return null;
- const own=dir.projectAgreements.filter(a=>a.companyId===company.id),agreement=own.find(a=>!a.allProjects&&a.projectId===planProjectId)??own.find(a=>a.allProjects);
- const members=dir.workers.filter(w=>w.companyId===company.id&&!w.archived&&w.name.trim()).map(w=>{const role=/ober|foreman/i.test(w.role||'')?'foreman' as const:'fitter' as const,fromAgreement=role==='foreman'?agreement?.foremanRateCents:agreement?.fitterRateCents;return{name:w.name.trim(),role,hourlyRate:fromAgreement??cents(w.rate)??cents(company.rate)};});
+ 
+ const members=dir.workers.filter(w=>w.companyId===company.id&&!w.archived&&w.name.trim()).map(w=>{const role=/ober|foreman/i.test(w.role||'')?'foreman' as const:'fitter' as const;return{name:w.name.trim(),role,hourlyRate:cents(w.rate)??cents(company.rate)};});
  return{companyId:company.id,name:company.name,members};
 }
 // Members and rates follow the Nachunternehmer tool; a rate it has not set yet keeps what the project already had.

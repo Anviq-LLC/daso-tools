@@ -75,7 +75,7 @@ try{
   // Firms, workers and rates come from the Nachunternehmer tool once its switch is on.
   const planned=(await state()).projects[0].planId;
   await plan.batch([plan.prepare("INSERT INTO resources (id,name,kind) VALUES ('nu-res','Firma Eins GmbH','contractor')"),plan.prepare("INSERT INTO assignments (resource_id,project_id,day,assignment_type,count) VALUES ('nu-res',?,'2026-11-02','project',1)").bind(planned)]);
-  const nuState=on=>({settings:{nuMaster:on},companies:[{id:'co1',name:'Firma Eins GmbH',aliases:[]}],workers:[{companyId:'co1',name:'Max Mustermann',role:'Monteur'},{companyId:'co1',name:'Olga Ober',role:'Obermonteur'}],projectAgreements:[{companyId:'co1',allProjects:true,fitterRateCents:3500,foremanRateCents:4500}]});
+  const nuState=on=>({settings:{nuMaster:on},companies:[{id:'co1',name:'Firma Eins GmbH',aliases:[]}],workers:[{companyId:'co1',name:'Max Mustermann',role:'Monteur',rate:35},{companyId:'co1',name:'Olga Ober',role:'Obermonteur',rate:45}],projectAgreements:[{companyId:'co1',allProjects:true,fitterRateCents:9900,foremanRateCents:9900}]});
   await nu.prepare('CREATE TABLE state (id text primary key, data text not null)').run();
   await nu.prepare("INSERT INTO state VALUES ('main',?)").bind(JSON.stringify(nuState(false))).run();
   let team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
@@ -83,7 +83,7 @@ try{
   await nu.batch(['CREATE TABLE nu_settings (key text primary key, value text)','CREATE TABLE nu_firms (id text primary key, name text, aliases text, archived integer)','CREATE TABLE nu_teams (id text primary key, company_id text, name text)','CREATE TABLE nu_workers (id text primary key, company_id text, team_id text, name text, role text, archived integer)','CREATE TABLE nu_agreements (id text primary key, company_id text, project_id text, all_projects integer, fitter_rate_cents integer, foreman_rate_cents integer)'].map(q=>nu.prepare(q)));
   await nu.batch([nu.prepare("INSERT INTO nu_settings VALUES ('nuMaster','1')"),nu.prepare("INSERT INTO nu_firms VALUES ('co1','Firma Eins GmbH','[]',0)"),nu.prepare("INSERT INTO nu_teams VALUES ('t1','co1','Team 1')"),nu.prepare("INSERT INTO nu_teams VALUES ('t2','co1','Team 2')"),nu.prepare("INSERT INTO nu_workers VALUES ('w1','co1','t1','Max Mustermann','Monteur',0)"),nu.prepare("INSERT INTO nu_workers VALUES ('w2','co1','t2','Zweite Kraft','Monteur',0)"),nu.prepare("INSERT INTO nu_agreements VALUES ('a1','co1',NULL,1,3600,4600)")]);
   team=(await state()).projects[0].teams.find(t=>t.company==='Firma Eins GmbH');
-  assert.deepEqual(team.members,[{name:'Max Mustermann',role:'fitter',hourlyRate:3600}],'the master tables win over the saved state');
+  assert.deepEqual(team.members,[{name:'Max Mustermann',role:'fitter',hourlyRate:3500}],'members come from the master tables, rates from the workers; agreements carry no rates');
   {const mine=(await state()).projects[0].teams.filter(t=>t.company==='Firma Eins GmbH');assert.equal(mine.length,2,'one team per Nachunternehmer team');assert.deepEqual(mine.map(t=>t.members.map(m=>m.name)),[['Max Mustermann'],['Zweite Kraft']]);assert.equal(mine[1].code,'Team 2 F','team name plus the firm tag');assert(mine.every(t=>t.nuTeamId),'old placeholder teams are gone');assert.deepEqual(mine.map(t=>t.code),['Team 1 F','Team 2 F'],'an old-style code becomes team name plus firm tag');assert(!(await state()).projects[0].teams.some(t=>t.code==='T7F'));
   {
    // A team of a firm Einteilung did not assign can be added from the Nachunternehmer list only.
@@ -115,7 +115,7 @@ try{
   const dir={companies:[{id:'c',name:'F',rate:40}],teams:[],workers:[{companyId:'c',name:'Eigen',rate:35},{companyId:'c',name:'Standard'},{companyId:'c',name:'Mark',rate:35}],projectAgreements:[]};
   assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3500,4000,3500]);
   dir.projectAgreements=[{companyId:'c',allProjects:true,fitterRateCents:3000,foremanRateCents:null}];
-  assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3000,3000,3000],'a project agreement wins');
+  assert.deepEqual(nuTeamLib.nuTeam(dir,'F','p').members.map(m=>m.hourlyRate),[3500,4000,3500],'a project agreement never sets a cost rate');
  }
  {
   // The roster follows Einteilung: doubles fold into the linked entry, loose name matches link, unknown people are hidden.
