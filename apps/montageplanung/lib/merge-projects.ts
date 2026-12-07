@@ -6,7 +6,7 @@ export type ProjectMergePreview = { moved: number; summed: number; dropped: numb
 const clash = (a: string) => `EXISTS (SELECT 1 FROM assignments t WHERE t.project_id=? AND t.resource_id=${a}.resource_id AND t.day=${a}.day)`
 const contractor = "a.resource_id IN (SELECT id FROM resources WHERE kind='contractor')"
 // Master data the target takes over from the source when it has none of its own.
-const fillable = [['address', 'Adresse'], ['customer_id', 'Kunde'], ['foreman_id', 'Obermonteur'], ['project_email', 'Projekt-E-Mail'], ['order_number', 'Bestellnummer'], ['project_number', 'Projektnummer'], ['hourly_rate', 'Stundenverrechnungssatz']] as const
+const fillable = [['address', 'Adresse'], ['customer_id', 'Kunde'], ['foreman_id', 'Obermonteur'], ['project_email', 'Projekt-E-Mail'], ['measurement_email', 'Aufmaß-E-Mail'], ['invoice_email', 'Rechnungs-E-Mail'], ['order_number', 'Bestellnummer'], ['project_number', 'Projektnummer'], ['hourly_rate', 'Stundenverrechnungssatz']] as const
 
 export function projectMergeCountsSql(fromId: string, intoId: string): Stmt {
   return {

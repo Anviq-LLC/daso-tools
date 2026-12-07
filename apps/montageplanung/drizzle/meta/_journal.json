@@ -99,6 +99,13 @@
       "when": 1793276982212,
       "tag": "0013_striped_silhouette",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796674323715,
+      "tag": "0014_military_switch",
+      "breakpoints": true
     }
   ]
 }

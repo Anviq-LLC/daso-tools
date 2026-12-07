@@ -7,14 +7,14 @@ import { unmatchedContractors } from '../lib/nu-firms';
 function setup() {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE resources (id TEXT PRIMARY KEY, name TEXT, kind TEXT, archived_at TEXT);
-    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, address TEXT NOT NULL DEFAULT '', customer_id TEXT, foreman_id TEXT, project_email TEXT, order_number TEXT, project_number TEXT, hourly_rate TEXT, notes TEXT, archived_at TEXT);
+    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, address TEXT NOT NULL DEFAULT '', customer_id TEXT, foreman_id TEXT, project_email TEXT, measurement_email TEXT, invoice_email TEXT, order_number TEXT, project_number TEXT, hourly_rate TEXT, notes TEXT, archived_at TEXT);
     CREATE TABLE assignments (id TEXT PRIMARY KEY, resource_id TEXT, project_id TEXT, day TEXT, assignment_type TEXT DEFAULT 'project', employee_day TEXT, count INTEGER DEFAULT 1);
     CREATE UNIQUE INDEX u ON assignments(resource_id, project_id, day);
     CREATE UNIQUE INDEX e ON assignments(resource_id, employee_day);
     CREATE TABLE documents (id TEXT PRIMARY KEY, project_id TEXT);
     CREATE TABLE punches (id TEXT PRIMARY KEY, resource_id TEXT, project_id TEXT);
     INSERT INTO resources VALUES ('c1','Firma','contractor',NULL),('c2','Andere','contractor',NULL),('m1','Max','employee',NULL);
-    INSERT INTO projects VALUES ('a','Haus 1','', NULL, NULL, NULL, '4711', NULL, NULL, 'Ziel',NULL),('b','Haus 1 (doppelt)','Hauptstr. 1','k1','m1','x@y.de','9999',NULL,NULL,'Quelle',NULL);
+    INSERT INTO projects VALUES ('a','Haus 1','', NULL, NULL, NULL, NULL, NULL, '4711', NULL, NULL, 'Ziel',NULL),('b','Haus 1 (doppelt)','Hauptstr. 1','k1','m1','x@y.de',NULL,NULL,'9999',NULL,NULL,'Quelle',NULL);
     INSERT INTO assignments VALUES ('1','c1','a','2026-11-02','project',NULL,2),('2','c1','b','2026-11-02','project',NULL,3),('3','c1','b','2026-11-03','project',NULL,1),('4','c2','b','2026-11-02','project',NULL,4),('5','m1','b','2026-11-04','project','2026-11-04',1);
     INSERT INTO documents VALUES ('d1','b'),('d2','a'); INSERT INTO punches VALUES ('p1','m1','b'),('p2','m1',NULL);`);
   return db;
