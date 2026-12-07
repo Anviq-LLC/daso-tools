@@ -154,5 +154,5 @@ svg text { fill: var(--muted); font-size: 10px; }
 .dropzone input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .dropzone .dz-touch { display: none; }
 @media (hover: none) { .dropzone .dz-desktop { display: none; } .dropzone .dz-touch { display: inline; } .dropzone { padding: 26px 14px; } }
-/* Same small violet page label as the other DaSo apps */
+/* Same small violet page label as the other Daso apps */
 h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:600;letter-spacing:1.8px;color:var(--accent);margin-bottom:9px}

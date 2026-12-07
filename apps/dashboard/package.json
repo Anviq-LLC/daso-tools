@@ -27,6 +27,7 @@
     "wrangler": "^4.159.0"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "@tesseract.js-data/deu": "1.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

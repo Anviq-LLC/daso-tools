@@ -160,7 +160,7 @@ export function AuditPage() {
   );
 }
 
-type Role = { email: string; role: string; name: string };
+type Role = { email: string; role: string; name: string; developer?: boolean };
 const ROLE_LABEL: Record<string, string> = { gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung' };
 
 export function AccessPage({ me }: { me: string }) {
@@ -178,8 +178,9 @@ export function AccessPage({ me }: { me: string }) {
       <div className="scroll"><table>
         <thead><tr><th>E-Mail</th><th>Name</th><th>Rolle</th><th /></tr></thead>
         <tbody>
-          <tr><td>{me}</td><td className="muted">Inhaber</td><td>Geschäftsführung</td><td /></tr>
-          {roles.filter((r) => r.email !== me).map((r) => (
+          {roles.map((r) => r.developer || r.email === me ? (
+            <tr key={r.email}><td>{r.email}</td><td>{r.name}</td><td>{r.developer ? 'Entwickler' : ROLE_LABEL[r.role]}</td><td /></tr>
+          ) : (
             <tr key={r.email}>
               <td>{r.email}</td><td>{r.name}</td>
               <td><select aria-label={`Rolle ${r.email}`} value={r.role} onChange={(e) => run(() => api('/api/roles', 'PUT', { ...r, role: e.target.value }))}>

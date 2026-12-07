@@ -4,12 +4,16 @@ import { api } from './api.ts';
 import { MonthPage } from './MonthPage.tsx';
 import { PayrollPage } from './Payroll.tsx';
 import { AccessPage, EmployeesPage, SettingsPage, AuditPage } from './Pages.tsx';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-500.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
 import logo from './logo.png';
 import './style.css';
 
 const TABS = [['month', 'Monat'], ['payroll', 'Lohnabrechnung'], ['employees', 'Mitarbeiter'], ['settings', 'Einstellungen'], ['audit', 'Protokoll'], ['access', 'Zugänge']] as const;
 type Tab = (typeof TABS)[number][0];
-type Session = { email: string; role: string };
+type Session = { email: string; role: string; developer?: boolean };
 
 function App() {
   const [me, setMe] = useState<Session | null>(null);
@@ -24,13 +28,13 @@ function App() {
   return (
     <>
       <header className="bar">
-        <a className="brand" href="/" aria-label="DaSO Lohntool Startseite"><img src={logo} alt="DaSo Lüftungsbau" /><div><strong>DaSo Lüftungsbau</strong><span>Lohnvorbereitung</span></div></a>
+        <a className="brand" href="/" aria-label="DaSO Lohntool Startseite"><img src={logo} alt="Daso Lüftungsbau" /><div><strong>Daso Lüftungsbau</strong><span>Lohnvorbereitung</span></div></a>
         <nav aria-label="Bereiche">
           {TABS.filter(([k]) => k !== 'access' || me.role === 'gf').map(([k, label]) => (
             <button key={k} className={tab === k ? 'tab on' : 'tab'} aria-current={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </nav>
-        <span className="who">{me.email} · {me.role === 'gf' ? 'Geschäftsführung' : 'Buchhaltung'}</span>
+        <span className="who">{me.email} · {me.developer ? 'Entwickler' : me.role === 'gf' ? 'Geschäftsführung' : 'Buchhaltung'}</span>
         <a className="logout" href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
       <main>

@@ -1,6 +1,6 @@
 # Data API
 
-Read-only access to the figures and raw data of the DaSo tools, for scripts and outside tools. It is served by
+Read-only access to the figures and raw data of the Daso tools, for scripts and outside tools. It is served by
 the `daso-data-api` Worker; its address is shown under the Worker in Cloudflare.
 The machine-readable description is always current at `/openapi.json`.
 

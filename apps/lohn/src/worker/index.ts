@@ -55,7 +55,8 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     if ((site && site !== 'same-origin') || (origin && origin !== url.origin)) throw new HttpError(403, 'Fremde Anfrage abgelehnt.');
   }
 
-  if (p === '/api/me') return reply({ email: who.email, role: who.role });
+  const developer = env.DASO_OWNER_EMAIL?.trim().toLowerCase();
+  if (p === '/api/me') return reply({ email: who.email, role: who.role, developer: who.email === developer });
 
   let m: RegExpMatchArray | null;
   if ((m = p.match(/^\/api\/months\/([\d-]+)$/)) && method === 'GET') {
@@ -442,7 +443,10 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
   }
   if (p === '/api/roles') {
     if (who.role !== 'gf') throw new HttpError(403, 'Nur die Geschäftsführung verwaltet Zugänge.');
-    if (method === 'GET') return reply((await env.DB.prepare('SELECT email, role, name FROM roles ORDER BY email').all()).results);
+    if (method === 'GET') {
+      const rows = (await env.DB.prepare('SELECT email, role, name FROM roles ORDER BY email').all<{ email: string; role: string; name: string }>()).results;
+      return reply(developer ? [{ email: developer, role: 'gf', name: '', developer: true }, ...rows.filter((r) => r.email !== developer)] : rows);
+    }
     if (method === 'PUT') {
       const b = await body<{ email: string; role: string; name?: string }>();
       if (!['buchhaltung', 'gf'].includes(b.role)) throw new HttpError(400, 'Rolle unbekannt.');

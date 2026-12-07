@@ -204,7 +204,7 @@ function EmployeeCalendar({ row, month, days, frozen, onCopy }: {
     <header className="employee-print-only employee-print-heading">
       <div className="employee-print-contact">
         <img src={logo} alt="" />
-        <span>DaSo Lüftungsbau GmbH</span>
+        <span>Daso Lüftungsbau GmbH</span>
       </div>
       <h1>Monatsübersicht</h1>
       <div className="employee-print-period"><strong>{name}</strong><span>{monthName.format(new Date(month + '-01T00:00:00Z'))}</span></div>

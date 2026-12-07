@@ -62,7 +62,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   }
   const q = url.searchParams;
 
-  if (p === '/api/me') return reply({ email: who.email, role: who.role, sensitive: who.sensitive, today: berlinToday() });
+  if (p === '/api/me') return reply({ email: who.email, role: who.role, sensitive: who.sensitive, today: berlinToday(), developer: who.email === env.DASO_OWNER_EMAIL?.trim().toLowerCase() });
 
   if (p === '/api/month' && method === 'GET') return reply(await monthReport(env, who, month(q.get('month'))));
   if (p === '/api/flows' && method === 'GET') return reply(await flows(env, month(q.get('month'))));

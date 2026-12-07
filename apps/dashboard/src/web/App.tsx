@@ -57,7 +57,7 @@ export function App() {
           <div><strong>DaSO Dashboard</strong><span>Umsatz, Personal und Kosten</span></div>
         </a>
         <nav>{TABS.map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
-        {me && <div className="who">{me.email}<br />{{ gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung', viewer: 'Lesezugriff' }[me.role]}</div>}
+        {me && <div className="who">{me.email}<br />{me.developer ? 'Entwickler' : { gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung', viewer: 'Lesezugriff' }[me.role]}</div>}
         <a className={'logout' + (me ? '' : ' alone')} href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
       <main>
