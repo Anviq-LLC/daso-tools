@@ -52,6 +52,29 @@ async function saveRating(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
+// Obermonteure may set or delete one week correction or Bonus/Abzug entry. Nothing else in the main state is touched.
+async function saveWeekWork(request, env, email) {
+  const text = await request.text();
+  let body;
+  try { body = text.length < 40_000 ? JSON.parse(text) : null; } catch { body = null; }
+  if (!body || !['weekEdits', 'adjustments'].includes(body.kind) || typeof body.key !== 'string' || !/^aufmass-v4\|.{1,300}$/s.test(body.key)) return json({ error: 'Ungültige Anfrage.' }, 400);
+  const value = body.value;
+  if (value !== null && (typeof value !== 'object' || Array.isArray(value))) return json({ error: 'Ungültige Anfrage.' }, 400);
+  for (let i = 0; i < 3; i++) {
+    const { state, token } = await loadState(env.DB);
+    if (!state) return json({ error: 'Keine Daten vorhanden.' }, 400);
+    const bucket = { ...(state[body.kind] || {}) };
+    if (value === null) delete bucket[body.key];
+    else bucket[body.key] = body.kind === 'adjustments' ? { ...value, by: email, at: new Date().toISOString() } : value;
+    const reviews = { ...(state.invoiceReviews || {}) };
+    if (reviews[body.key]) reviews[body.key] = { ...reviews[body.key], needsRecheck: true };
+    const r = await saveState(env.DB, JSON.stringify({ ...state, [body.kind]: bucket, invoiceReviews: reviews }), token, email);
+    if (r.status === 200) return json({ ok: true });
+    if (r.status !== 409) return json({ error: 'Nicht gespeichert.' }, r.status);
+  }
+  return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
+}
+
 async function saveRoster(request, env, email) {
   const text = await request.text();
   let body;
@@ -99,6 +122,7 @@ export default {
 
     if (path === '/api/ratings' && request.method === 'PUT') return saveRating(request, env, email);
     if (path === '/api/roster' && request.method === 'POST') return saveRoster(request, env, email);
+    if (path === '/api/week-work' && request.method === 'POST') return saveWeekWork(request, env, email);
     // Projects come live from the Einteilung; the static snapshot is only the fallback.
     if (path === '/api/plan-projects' && request.method === 'GET') {
       const rows = env.PLAN ? (await env.PLAN.prepare('SELECT id, name, project_number, address, archived_at FROM projects ORDER BY name').all().catch(() => ({ results: [] }))).results : [];
