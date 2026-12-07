@@ -21,6 +21,11 @@ function h(tag, attrs = {}, ...kids) {
 }
 const btn = (label, onclick, primary = false) => h('button', { class: 'btn' + (primary ? ' primary' : ''), type: 'button', onclick }, label);
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+// Picked in hours, sent in minutes.
+const pauseSelect = (value = 0) => {
+  const minutes = [...new Set([...Array.from({ length: 13 }, (_, i) => i * 15), value])].sort((a, b) => a - b);
+  return h('select', {}, minutes.map((m) => h('option', { value: m, selected: m === value }, m % 15 ? m + ' Min.' : (m / 60).toLocaleString('de-DE') + ' Std.')));
+};
 const card = (title, ...kids) => h('section', { class: 'card' }, title ? h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, title)) : null, ...kids);
 const pad = (...kids) => h('div', { style: 'padding:18px 21px' }, ...kids);
 const table = (head, rows, empty) => h('div', { class: 'tablewrap' }, rows.length
@@ -42,7 +47,7 @@ function punchForm({ entry, employees }) {
   const emp = employees && !entry ? h('select', {}, employees.map((e) => h('option', { value: e.id }, e.name))) : null;
   const started = h('input', { type: 'datetime-local', value: local(entry?.started) });
   const ended = h('input', { type: 'datetime-local', value: local(entry?.ended) });
-  const pause = h('input', { type: 'number', min: 0, step: 5, value: entry?.pause ?? 0 });
+  const pause = pauseSelect(entry?.pause ?? 0);
   const report = h('textarea', { rows: 2, maxlength: 2000 });
   report.value = entry?.report ?? '';
   const save = async () => {
@@ -51,7 +56,7 @@ function punchForm({ entry, employees }) {
     if (await api(entry ? 'punch/edit' : 'punch/add', body)) { state.edit = null; render(); }
   };
   return card(entry ? 'Eintrag bearbeiten: ' + entry.name : 'Nachstempeln', pad(
-    h('div', { class: 'formgrid' }, emp ? field('Mitarbeiter', emp) : null, field('Beginn', started), field('Ende', ended), field('Pause in Minuten', pause), field('Bericht', report)),
+    h('div', { class: 'formgrid' }, emp ? field('Mitarbeiter', emp) : null, field('Beginn', started), field('Ende', ended), field('Pause in Stunden', pause), field('Bericht', report)),
     h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Speichern', save, true), entry ? btn('Abbrechen', () => { state.edit = null; render(); }) : null)));
 }
 
@@ -61,13 +66,13 @@ async function viewToday() {
   state.me = me || state.me;
   const open = me?.open;
   const report = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'Was hast du gemacht?' });
-  const pause = h('input', { type: 'number', min: 0, step: 5, value: 0 });
+  const pause = pauseSelect();
   const punches = await api('punches?month=' + new Date().toISOString().slice(0, 7));
   const list = (punches?.punches || []).map((p) => h('tr', {}, h('td', {}, fmtTime(p.started)), h('td', {}, p.ended ? fmtTime(p.ended) : 'läuft'), h('td', {}, p.pause ?? ''), h('td', { style: 'white-space:normal' }, p.report)));
   return [
     card(open ? 'Eingestempelt seit ' + fmtTime(open.started) : 'Nicht eingestempelt',
       pad(open
-        ? [h('div', { class: 'formgrid' }, field('Bericht (Pflicht)', report), field('Pause in Minuten', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: Number(pause.value) })) render(); }, true))]
+        ? [h('div', { class: 'formgrid' }, field('Bericht (Pflicht)', report), field('Pause in Stunden', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: Number(pause.value) })) render(); }, true))]
         : btn('Einstempeln', async () => { if (await api('punch/in', {})) render(); }, true))),
     punchForm({}),
     card('Meine Zeiten (laufender Monat)', table(['Beginn', 'Ende', 'Pause (Min.)', 'Bericht'], list, 'Noch keine Einträge.')),
