@@ -77,7 +77,8 @@ test('tiles per role, with workers.dev links and overrides', () => {
   assert.deepEqual(keys('obermonteur'), ['einteilung', 'aufmass', 'nachunternehmer']);
   assert.ok(!keys('monteur').includes('lohn') && !keys('obermonteur').includes('lohn') && !keys('buero').includes('dashboard'));
   assert.ok(keys('gf').includes('dashboard') && keys('gf').includes('lohn'));
-  assert.deepEqual(keys('planer'), ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'dashboard', 'datenqualitaet']);
+  assert.deepEqual(keys('planer'), ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'rechnung', 'dashboard', 'datenqualitaet']);
+  assert.ok(keys('buero').includes('rechnung') && keys('gf').includes('rechnung') && !keys('obermonteur').includes('rechnung'));
   for (const r of ['monteur', 'obermonteur', 'buero', 'gf']) assert.ok(!keys(r).includes('datenqualitaet'), r);
   assert.equal(toolUrls({}).datenqualitaet, 'https://daso-datenqualitaet.dasoluft.workers.dev');
   assert.equal(toolUrls({ PORTAL_URLS: '{"datenqualitaet":"https://dq.example.com"}' }).datenqualitaet, 'https://dq.example.com');

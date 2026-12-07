@@ -17,7 +17,7 @@
     // Same list as in the Nachunternehmer tool.
     "NU_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,pankratz@dasoluft.com",
     // Optional: JSON that overrides single tool links, e.g. {"lohn":"https://lohn.dasoluft.com","datenqualitaet":"https://daso-datenqualitaet.dasoluft.workers.dev"}.
-    "PORTAL_URLS": "{\"einteilung\":\"https://montageplanung.dasoluft.com\",\"aufmass\":\"https://aufmass.dasoluft.com\",\"nachunternehmer\":\"https://nachunternehmer.dasoluft.com\",\"mitarbeiter\":\"https://mitarbeiter.dasoluft.com\",\"lohn\":\"https://lohn.dasoluft.com\",\"dashboard\":\"https://dashboard.dasoluft.com\",\"datenqualitaet\":\"https://datenqualitaet.dasoluft.com\"}"
+    "PORTAL_URLS": "{\"einteilung\":\"https://montageplanung.dasoluft.com\",\"aufmass\":\"https://aufmass.dasoluft.com\",\"nachunternehmer\":\"https://nachunternehmer.dasoluft.com\",\"mitarbeiter\":\"https://mitarbeiter.dasoluft.com\",\"lohn\":\"https://lohn.dasoluft.com\",\"rechnung\":\"https://rechnung.dasoluft.com\",\"dashboard\":\"https://dashboard.dasoluft.com\",\"datenqualitaet\":\"https://datenqualitaet.dasoluft.com\"}"
   },
   "d1_databases": [
     { "binding": "LOHN_DB", "database_name": "daso-lohntool", "database_id": "ef104d2a-1a3e-4774-84d9-5d3851b71bd1" },

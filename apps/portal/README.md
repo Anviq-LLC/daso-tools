@@ -14,7 +14,7 @@ read server side (no iframes, the tools are other origins). Every card links to 
 query leaves only that card empty ("Keine Daten verfügbar" on the Planer cards).
 
 Planer has access to everything: tiles for all tools (Einteilung, Aufmaß, Nachunternehmer, Mitarbeiter, Lohn,
-Dashboard, Datenqualität) and a high level overview only (the deep analysis lives in the admin dashboard):
+Rechnungen, Dashboard, Datenqualität) and a high level overview only (the deep analysis lives in the admin dashboard):
 assignments today / this week per project and open vacation requests (`PLAN`, `MA_DB`), employees without email
 (`MA_DB`), active subcontractor firms and teams (`NU_DB`), Aufmaß reports in draft and created today (`AUFMASS_DB`).
 `NU_DB` and `AUFMASS_DB` are extra bindings, only ever used with SELECT. The Datenqualität tile (default
@@ -24,9 +24,9 @@ assignments today / this week per project and open vacation requests (`PLAN`, `M
 | --- | --- | --- |
 | Monteur | Einteilung | eigene Einteilung, eigener Urlaub |
 | Obermonteur | Einteilung, Aufmaß, Nachunternehmer | wie Monteur |
-| Büro | Mitarbeiter, Einteilung, Aufmaß, Nachunternehmer, Lohn | wie Monteur, Anwesenheit, offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
-| Geschäftsführung | Dashboard, Einteilung, Aufmaß, Nachunternehmer, Mitarbeiter, Lohn | offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
-| Planer | alle sieben inkl. Datenqualität | Einsätze je Projekt, Mitarbeiter, Nachunternehmer, Aufmaß |
+| Büro | Mitarbeiter, Einteilung, Aufmaß, Nachunternehmer, Lohn, Rechnungen | wie Monteur, Anwesenheit, offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
+| Geschäftsführung | Dashboard, Einteilung, Aufmaß, Nachunternehmer, Mitarbeiter, Lohn, Rechnungen | offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
+| Planer | alle acht inkl. Datenqualität | Einsätze je Projekt, Mitarbeiter, Nachunternehmer, Aufmaß |
 
     pnpm install
     pnpm test

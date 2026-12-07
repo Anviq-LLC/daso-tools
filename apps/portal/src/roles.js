@@ -11,6 +11,7 @@ export const TOOLS = {
   nachunternehmer: { name: 'Nachunternehmer', text: 'Nachunternehmer, Teams und Bewertungen', host: 'daso-nachunternehmer' },
   mitarbeiter: { name: 'Mitarbeiter', text: 'Meine Daten, Urlaub, Anwesenheit', host: 'daso-mitarbeiter' },
   lohn: { name: 'Lohn', text: 'Lohnvorbereitung', host: 'daso-lohntool' },
+  rechnung: { name: 'Rechnungen', text: 'Aufmaßversand und Rechnungen', host: 'daso-rechnungstool' },
   dashboard: { name: 'Dashboard', text: 'Umsatz und Kosten', host: 'daso-admin-dashboard' },
   datenqualitaet: { name: 'Datenqualität', text: 'Lücken und Fehler in den Daten', host: 'daso-datenqualitaet' },
 };
@@ -19,10 +20,10 @@ export const TOOLS = {
 export const ROLE_TOOLS = {
   monteur: ['einteilung'],
   obermonteur: ['einteilung', 'aufmass', 'nachunternehmer'],
-  buero: ['mitarbeiter', 'einteilung', 'aufmass', 'nachunternehmer', 'lohn'],
-  gf: ['dashboard', 'einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn'],
+  buero: ['mitarbeiter', 'einteilung', 'aufmass', 'nachunternehmer', 'lohn', 'rechnung'],
+  gf: ['dashboard', 'einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'rechnung'],
   // Planer has access to everything; Datenqualität is for Planer only.
-  planer: ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'dashboard', 'datenqualitaet'],
+  planer: ['einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn', 'rechnung', 'dashboard', 'datenqualitaet'],
 };
 
 export function toolUrls(env = {}) {
