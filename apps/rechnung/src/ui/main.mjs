@@ -1,3 +1,7 @@
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-500.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
 import './style.css';
 import {assemble,cumulativePdf} from '../calc/documents.mjs';
 import {defaultMeasurementWeek,euro,imapMailbox,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
@@ -242,9 +246,9 @@ function settingsPage() {
 }
 function render() {
   const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():packetPage(state.tab);
-  app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="DaSo"><div><strong>Rechnungstool</strong><span>DaSo Lüftungsbau</span></div></div><nav aria-label="Bereiche">'+
+  app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="DaSo Lüftungsbau"><div><strong>DaSo Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
-    '</nav></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
+    '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
 }
 async function loadTab(clear=true) {
   if(clear)notify('');
