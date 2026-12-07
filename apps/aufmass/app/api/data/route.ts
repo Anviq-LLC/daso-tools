@@ -31,7 +31,7 @@ async function purgeStaleDrafts(projectId:string,user:string){
  await Promise.all(keys.map(k=>bucket().delete(k).catch(()=>{})));
 }
 // Master data a linked project takes over from Einteilung (the sync applies the same fields).
-function planMaster(m:PlanProject,p:Project){return{name:m.name||p.name,number:m.number||p.number,orderNumber:m.orderNumber,customer:m.customer,address:m.address,foremanName:m.foreman};}
+function planMaster(m:PlanProject,p:Project){return{name:m.name||p.name,number:m.number||p.number,orderNumber:m.orderNumber,customer:m.customer,address:m.address,foremanName:m.foreman,...(m.measurementEmail?{measurementEmail:m.measurementEmail}:{}),...(m.invoiceEmail?{invoiceEmail:m.invoiceEmail}:{})};}
 async function planLinkedTo(planId:string,exceptId:string){return db().prepare("SELECT id,json_extract(data,'$.name') AS name FROM records WHERE kind = 'project' AND json_extract(data,'$.planId') = ? AND id != ?").bind(planId,exceptId).first<{id:string;name:string}>();}
 // What merging `source` into the project `targetId` would do. Used for the preview and, unchanged, for the merge itself.
 async function mergePlan(source:Project,targetId:string){
