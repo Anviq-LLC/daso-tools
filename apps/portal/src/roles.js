@@ -17,7 +17,7 @@ export const TOOLS = {
 
 // Which tiles each role sees, in this order. Each tool still checks access itself, this only hides links.
 export const ROLE_TOOLS = {
-  monteur: ['einteilung', 'aufmass'],
+  monteur: ['einteilung'],
   obermonteur: ['einteilung', 'aufmass', 'nachunternehmer'],
   buero: ['mitarbeiter', 'einteilung', 'aufmass', 'nachunternehmer', 'lohn'],
   gf: ['dashboard', 'einteilung', 'aufmass', 'nachunternehmer', 'mitarbeiter', 'lohn'],

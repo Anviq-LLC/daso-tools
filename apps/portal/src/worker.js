@@ -5,12 +5,25 @@ import { startPage, planerPage, noAccess } from './view.js';
 
 const html = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 
+// Mirrors who each tool lets in, so nobody is offered a tile that answers "Kein Zugriff".
+async function admitted(env, email, planUser, tiles) {
+  const nu = env.NU_ALLOWED_EMAILS && String(env.NU_ALLOWED_EMAILS).toLowerCase().split(',').map((s) => s.trim());
+  const lohn = env.LOHN_DB ? !!(await env.LOHN_DB.prepare('SELECT 1 AS ok FROM roles WHERE email = ?').bind(email).first().catch(() => null)) : true;
+  const allowed = {
+    aufmass: ['obermonteur', 'buchhaltung'].includes(planUser?.access_role),
+    nachunternehmer: !nu || planUser?.access_role === 'obermonteur' || nu.includes(email),
+    lohn,
+  };
+  return tiles.filter((t) => allowed[t.key] !== false);
+}
+
 export async function render(env, email, now = new Date()) {
   const { planUser, employee } = await lookup(env, email);
   const role = resolveRole({ email, planUser, employee, gfEmails: env.PORTAL_GF_EMAILS });
   if (!role) return html(noAccess(email), 403);
   const name = employee?.name || planUser?.name || email;
-  const tiles = tilesFor(role, env);
+  const all = tilesFor(role, env);
+  const tiles = role === 'planer' ? all : await admitted(env, email, planUser, all);
   const from = isoDay(now);
   if (role === 'planer') {
     const [plan, requests, noEmail, nu, aufmass] = await Promise.all([planOverview(env, from), pendingRequests(env).catch(() => null), employeesWithoutEmail(env), nuOverview(env), aufmassOverview(env, from)]);

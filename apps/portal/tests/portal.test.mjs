@@ -73,7 +73,7 @@ test('roles: Planer > GF > Büro > Obermonteur > Monteur, unknown gets nothing',
 
 test('tiles per role, with workers.dev links and overrides', () => {
   const keys = (r) => tilesFor(r, {}).map((t) => t.key);
-  assert.deepEqual(keys('monteur'), ['einteilung', 'aufmass']);
+  assert.deepEqual(keys('monteur'), ['einteilung']);
   assert.deepEqual(keys('obermonteur'), ['einteilung', 'aufmass', 'nachunternehmer']);
   assert.ok(!keys('monteur').includes('lohn') && !keys('obermonteur').includes('lohn') && !keys('buero').includes('dashboard'));
   assert.ok(keys('gf').includes('dashboard') && keys('gf').includes('lohn'));
@@ -98,8 +98,7 @@ test('Monteur sees own Einteilung of the next 7 days and own leave, not others',
   assert.equal((html.match(/Hauptstr\. 1/g) || []).length, 2, 'two project days inside the window, the one on the 20th is out');
   assert.match(html, /Seminar/);
   assert.match(html, /Offen/);
-  assert.match(html, /daso-aufmasstool\.dasoluft\.workers\.dev/);
-  assert.doesNotMatch(html, /daso-lohntool|daso-admin-dashboard|Anwesenheit<|Zu erledigen/);
+  assert.doesNotMatch(html, /daso-aufmasstool|daso-lohntool|daso-admin-dashboard|Anwesenheit<|Zu erledigen/);
 });
 
 test('Obermonteur gets the Nachunternehmer tile', async () => {
@@ -117,6 +116,13 @@ test('Büro sees punch status, pending requests and Lohn, archived staff has no 
   assert.match(html, /ohne E-Mail-Adresse<\/b><span class="pill ">2</);
   assert.match(html, /class="cardlink" href="https:\/\/daso-mitarbeiter/);
   assert.equal((await page(env(), 'alt@dasoluft.com')).status, 403);
+});
+
+test('office tiles follow what each tool really admits', async () => {
+  const LOHN_DB = d1("CREATE TABLE roles (email TEXT, role TEXT)");
+  const { html } = await page(env({ LOHN_DB, NU_ALLOWED_EMAILS: 'daso@dasoluft.com' }), 'berta@dasoluft.com');
+  assert.match(html, /daso-mitarbeiter/);
+  assert.doesNotMatch(html, /daso-lohntool|daso-aufmasstool|daso-nachunternehmer/);
 });
 
 test('Geschäftsführung gets Dashboard and Lohn but no personal Einteilung block', async () => {

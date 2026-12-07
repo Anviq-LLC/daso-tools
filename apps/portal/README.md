@@ -22,7 +22,7 @@ assignments today / this week per project and open vacation requests (`PLAN`, `M
 
 | Role | Tiles | Cards |
 | --- | --- | --- |
-| Monteur | Einteilung, Aufmaß | eigene Einteilung, eigener Urlaub |
+| Monteur | Einteilung | eigene Einteilung, eigener Urlaub |
 | Obermonteur | Einteilung, Aufmaß, Nachunternehmer | wie Monteur |
 | Büro | Mitarbeiter, Einteilung, Aufmaß, Nachunternehmer, Lohn | wie Monteur, Anwesenheit, offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
 | Geschäftsführung | Dashboard, Einteilung, Aufmaß, Nachunternehmer, Mitarbeiter, Lohn | offene Urlaubsanträge, Mitarbeiter ohne E-Mail |
