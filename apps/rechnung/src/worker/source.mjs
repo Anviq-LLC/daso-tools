@@ -18,7 +18,7 @@ export async function projectsFor(env) {
   const {PLAN,AUFMASS}=sources(env);
   const [records,planning]=await Promise.all([
     AUFMASS.prepare("SELECT data FROM records WHERE kind='project'").all(),
-    PLAN.prepare(`SELECT p.id,p.project_number,p.order_number,p.project_email,p.measurement_email,r.name AS foreman_name,u.email AS foreman_email
+    PLAN.prepare(`SELECT p.id,p.project_number,p.order_number,p.project_email,p.measurement_email,p.invoice_email,r.name AS foreman_name,u.email AS foreman_email
       FROM projects p LEFT JOIN resources r ON r.id=p.foreman_id LEFT JOIN users u ON u.resource_id=p.foreman_id`).all()
   ]);
   const raw=parsed(records);
@@ -33,6 +33,7 @@ export function displayProject(project,planning) {
     number:project.number || p?.project_number || '', customer:project.customer || '',
     orderNumber:project.orderNumber || p?.order_number || '',
     to:p?.measurement_email || project.measurementEmail || p?.project_email || '',
+    invoiceTo:p?.invoice_email || '',
     cc:project.cc || '', contact:project.contact || '',
     foremanEmail:p?.foreman_email || '', foremanName:p?.foreman_name || project.foremanName || ''
   };

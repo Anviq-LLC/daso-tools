@@ -263,7 +263,7 @@ async function forwardReview(env,packet,input,actor) {
   const sendFiles=(reply?.attachments?.length?reply.attachments:packet.parts.map((file,i)=>({...file,name:partName(packet,i)}))).slice(0,15);
   const attachments=[];
   for (const file of sendFiles) attachments.push(await serializedFile(env,file));
-  const message='Guten Tag,\n\nder Kunde hat für '+packet.project.name+' ein korrigiertes Aufmaß zurückgesendet. Bitte prüfen, ob die Korrektur freigegeben werden kann oder eine Nachbearbeitung nötig ist.\n\n'+(reply?.text??'')+'\n\nViele Grüße\nDaSo Lüftungsbau';
+  const message='Guten Tag,\n\nder Kunde hat für '+packet.project.name+' ein korrigiertes Aufmaß zurückgesendet. Bitte prüfen, ob die Korrektur freigegeben werden kann oder eine Nachbearbeitung nötig ist.\n\n'+(reply?.text??'')+'\n\nViele Grüße\nDaso Lüftungsbau';
   const sent=await bridge(env,'MAIL','/send',{mail,key:packet.id+'-review-'+(reply?.id??'manuell'),to,cc:validateAddresses(input.cc),
     subject:'Bitte um Freigabe · '+packet.project.name+' ['+packet.ref+']',text:message,attachments});
   requireThat(sent.messageId,'Der Maildienst hat keine Freigabe-Anfrage bestätigt.',502);
@@ -449,6 +449,8 @@ async function api(request,env,actor) {
   }
   if (p==='/api/report-marks'&&method==='POST') return markReports(env,await body(),actor);
   if (p==='/api/selection'&&method==='POST') return json(await makeSelection(env,await body()));
+  // Read live so an address added in the Einteilung also shows on older invoices.
+  if (p==='/api/invoice-recipients'&&method==='GET') return json(Object.fromEntries((await projectsFor(env)).projects.map(item=>[item.id,addressList(item.invoiceTo).join(', ')])));
   if (p==='/api/packets'&&method==='GET') return json((await all(env,'SELECT * FROM batches ORDER BY created_at DESC LIMIT 500')).map(parse).map(publicPacket));
   if (p==='/api/packets'&&method==='POST') return saveNewPacket(env,request,actor);
   if (p==='/api/inbox'&&method==='POST') return json(await syncMailbox(env,actor));

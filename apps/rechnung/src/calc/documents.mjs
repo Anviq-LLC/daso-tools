@@ -33,7 +33,7 @@ async function tablePdf(title, project, subtitle, columns, rows, summary, footer
   function newPage() {
     page = pdf.addPage([842,595]);
     page.drawRectangle({x:32,y:548,width:25,height:3,color:purple});
-    draw('DaSo Lüftungsbau',65,545,{font:bold,size:10});
+    draw('Daso Lüftungsbau',65,545,{font:bold,size:10});
     draw(title,32,508,{size:23,font:bold,color:purple});
     draw(project.name + (project.number ? '   ·   '+project.number : ''),32,486,{size:12,font:bold});
     draw(subtitle,32,468);
@@ -88,14 +88,14 @@ export function invoicePdf(packet) {
   return tablePdf('Rechnungsvorbereitung',project,weekLabel(packet.fromWeek)+(packet.fromWeek===packet.toWeek?'':' bis '+weekLabel(packet.toWeek)),
     [['Artikelnummer',105],['Menge',71],['Bezeichnung',340],['ME',53],['Einzelpreis',95],['Gesamtpreis',110]],
     lines.map(r=>[r.number,quantity(r.quantity),r.description,r.unit,euroText(r.price),euroText(r.value)]),
-    [['Rechnungswert netto',euroText(sum(lines))]],'DaSo Lüftungsbau · Grundlage für die Rechnungserstellung');
+    [['Rechnungswert netto',euroText(sum(lines))]],'Daso Lüftungsbau · Grundlage für die Rechnungserstellung');
 }
 
 export async function closingPdf({project,draft,lines,net,totals,batches,pending,manualReports}) {
   const title='Schlussrechnung · Entwurf', footer='Aufmaß- und Rechnungstool · Prüfübersicht nach §§ 14 und 16 VOB/B';
   const dated=value=>dateLabel(value)||'ergänzen';
   const metadata=[
-    ['Rechnungsaussteller','DaSo Lüftungsbau GmbH · '+(draft.issuerAddress||'Anschrift ergänzen')],
+    ['Rechnungsaussteller','Daso Lüftungsbau GmbH · '+(draft.issuerAddress||'Anschrift ergänzen')],
     ['Rechnungsempfänger',[draft.customerName||project.customer||'Kundenname ergänzen',draft.customerAddress||'Anschrift ergänzen'].join(' · ')],
     ['Schlussrechnungsnummer und Datum',(draft.reference||'Nummer ergänzen')+' · '+dated(draft.invoiceDate)],
     ['Steuernummer oder USt-IdNr.',draft.taxId||'Ergänzen'],

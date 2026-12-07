@@ -27,8 +27,8 @@ test('Kundenwerte und Wochenübertrag',()=>{
 
 test('Kalenderwoche führt Dateiname und E-Mail-Standardtext',()=>{
   const packet={fromWeek:'2026-W48',toWeek:'2026-W48',project:{name:'Muster / Lüftung',foremanName:'Lukasz Gbel'}};
-  assert.equal(measurementFilename(packet),'KW 48 - Muster - Lüftung - DaSo.pdf');
-  assert.equal(measurementFilename(packet,1,2),'KW 48 - Muster - Lüftung - Teil 2 - DaSo.pdf');
+  assert.equal(measurementFilename(packet),'KW 48 - Muster - Lüftung - Daso.pdf');
+  assert.equal(measurementFilename(packet,1,2),'KW 48 - Muster - Lüftung - Teil 2 - Daso.pdf');
   assert.match(customerEmailBody(packet),/aus KW48\/26 zu/);
   assert.match(customerEmailBody(packet),/Lukasz Gbel/);
   assert.match(customerEmailBody(packet),/Frist kein Rücklauf mit Einwänden/);
@@ -60,10 +60,10 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
   const record=(kind,value,projectId=p.id)=>aufmass.prepare('INSERT INTO records VALUES (?,?,?,?)').run(value.id,kind,projectId,JSON.stringify(value));
   record('project',{...p,planId:'plan1'});record('report',r);record('report',old);
   record('file',{id:'f1',projectId:p.id,reportId:'r1',key:'a/f1',name:'Foto.jpg',mime:'image/jpeg'});
-  const plan=open(`CREATE TABLE projects (id TEXT, project_number TEXT, order_number TEXT, project_email TEXT, measurement_email TEXT, foreman_id TEXT);
+  const plan=open(`CREATE TABLE projects (id TEXT, project_number TEXT, order_number TEXT, project_email TEXT, measurement_email TEXT, invoice_email TEXT, foreman_id TEXT);
     CREATE TABLE resources (id TEXT, name TEXT);
     CREATE TABLE users (email TEXT, resource_id TEXT, access_role TEXT);
-    INSERT INTO projects VALUES ('plan1','P1','','','bauleitung@example.test, zweite@example.test','person-1');
+    INSERT INTO projects VALUES ('plan1','P1','','','bauleitung@example.test, zweite@example.test','rechnung@example.test; zweite@example.test','person-1');
     INSERT INTO resources VALUES ('person-1','Lukasz Gbel');
     INSERT INTO users VALUES ('ober@example.test','person-1','obermonteur'),('konto@example.test',NULL,'buchhaltung');`);
   const staff=open(`CREATE TABLE employees (email TEXT, role TEXT, archived_at TEXT);
@@ -121,12 +121,12 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     form.append('parts',new Blob([combined],{type:'application/pdf'}),'Test.pdf');
     const batch=await get('/api/packets','POST',form),base='/api/packets/'+batch.id;
     assert.equal(batch.status,'draft');
-    assert.equal(batch.parts[0].name,'KW 48 - Musterprojekt - DaSo.pdf');
-    assert.equal(batch.subject,'KW 48 - Musterprojekt - DaSo');
+    assert.equal(batch.parts[0].name,'KW 48 - Musterprojekt - Daso.pdf');
+    assert.equal(batch.subject,'KW 48 - Musterprojekt - Daso');
     assert.match(batch.message,/Lukasz Gbel/);
     assert.deepEqual(batch.to,['bauleitung@example.test','zweite@example.test']);
     const saved=await req(base+'/parts/0?download=1');
-    assert.match(saved.headers.get('content-disposition'),/filename="KW 48 - Musterprojekt - DaSo.pdf"/);
+    assert.match(saved.headers.get('content-disposition'),/filename="KW 48 - Musterprojekt - Daso.pdf"/);
     assert.equal((await PDFDocument.load(await saved.arrayBuffer())).getPageCount(),4);
     assert.equal((await req('/api/selection','POST',input)).status,409);
     assert.equal((await req('/api/report-marks','POST',{...input,state:'billed'})).status,409);
@@ -150,6 +150,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     incoming=[];
     const reply=new FormData();
     reply.append('files',new Blob([new Uint8Array([0x89,0x50,0x4e,0x47])],{type:'image/png'}),'Foto.png');
+    assert.equal((await get('/api/invoice-recipients'))[p.id],'rechnung@example.test, zweite@example.test');
     const received=await get(base+'/replies','POST',reply);
     assert.equal(received.status,'received');
     assert.equal(received.replies.at(-1).attachments[0].name,'Foto.png');

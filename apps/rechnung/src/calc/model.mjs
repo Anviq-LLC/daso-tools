@@ -78,7 +78,7 @@ export function measurementFilename({fromWeek,toWeek,project}, index=0, parts=1)
     : year===endYear ? 'KW '+week+'-'+endWeek
     : 'KW '+week+' '+year+' bis KW '+endWeek+' '+endYear;
   const projectName=downloadName(project.name,'Projekt').slice(0,135).trimEnd().replace(/[. ]+$/g,'');
-  return [period,projectName,...(parts>1?['Teil '+(index+1)]:[]),'DaSo'].join(' - ')+'.pdf';
+  return [period,projectName,...(parts>1?['Teil '+(index+1)]:[]),'Daso'].join(' - ')+'.pdf';
 }
 export function customerEmailBody({fromWeek,toWeek,project}) {
   const short=week=>'KW'+week.slice(-2)+'/'+week.slice(2,4);
@@ -91,6 +91,6 @@ export function customerEmailBody({fromWeek,toWeek,project}) {
     'Nach § 2 Abs. 2 VOB/B richtet sich die Vergütung bei Einheitspreisverträgen nach den tatsächlich ausgeführten Leistungen. Nach § 14 Abs. 2 VOB/B sollen die für die Abrechnung notwendigen Feststellungen möglichst gemeinsam von Auftragnehmer und Auftraggeber vorgenommen werden.',
     'Bitte begründen Sie Kürzungen und stimmen Sie diese vorab mit unserem Obermonteur ab. Klare Rechenfehler sind hiervon ausgenommen.',
     'Bitte senden Sie uns das Aufmaß innerhalb der vertraglichen Frist per E-Mail zurück. Geht innerhalb dieser Frist kein Rücklauf mit Einwänden bei uns ein, rechnen wir auf Grundlage der übersandten Aufmaße ab.',
-    'Mit freundlichen Grüßen\nDaSo Lüftungsbau'
+    'Mit freundlichen Grüßen\nDaso Lüftungsbau'
   ].join('\n\n');
 }

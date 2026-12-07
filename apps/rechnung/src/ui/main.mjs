@@ -12,7 +12,7 @@ import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmas
 const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
-  data:null,packets:[],settings:null,selected:new Set(),limits:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
+  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
 const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['settings','Einstellungen']];
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
@@ -179,12 +179,12 @@ function invoiceLedger(p) {
       field('Rechnungsdatum','date',dated,'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount',amountInput(invoice.amount))+
       '<div class="wide row"><button class="btn">Speichern</button>'+(!entries.some(row=>!row.voidedAt)?btn('Abrechnungsmarkierung zurücknehmen','status','mini','data-mode="unbill"'):'')+'</div></form></details></section>';
 }
+const invoiceRecipient=id=>'<p class="small">'+esc(state.invoiceTo[id]?'Rechnung an: '+state.invoiceTo[id]:'Keine Rechnungs-E-Mail in der Einteilung hinterlegt.')+'</p>';
 function invoiceDetail(p) {
   const rows=p.lines.map(r=>'<tr><td>'+esc(r.number)+'</td><td class="num">'+esc(quantity(r.quantity))+'</td><td>'+esc(r.description)+'</td><td>'+esc(r.unit)+'</td><td class="num">'+esc(euro(r.price))+'</td><td class="num">'+esc(euro(r.value))+'</td></tr>').join('');
-  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(p.project.name)+'</h2>'+pill(names[p.status],'ok')+'</div><p class="small">'+esc(rangeLabel(p)+' · '+(p.project.orderNumber?'Bestellung '+p.project.orderNumber+' · ':'')+p.ref)+'</p></div>'+
+  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(p.project.name)+'</h2>'+pill(names[p.status],'ok')+'</div><p class="small">'+esc(rangeLabel(p)+' · '+(p.project.orderNumber?'Bestellung '+p.project.orderNumber+' · ':'')+p.ref)+'</p>'+invoiceRecipient(p.projectId)+'</div>'+
     '<div class="row space">'+btn('PDF ansehen','preview','','data-url="'+pathFor(p,'invoice.pdf')+'" data-name="Rechnungsvorbereitung"')+
-    link('PDF',pathFor(p,'invoice.pdf')+'?download=1','','download')+link('CSV',pathFor(p,'invoice.csv'),'','download')+link('Excel',pathFor(p,'invoice.xlsx'),'','download')+
-    (state.settings?.invoice.enabled?link('JSON-API','/api/invoice?id='+p.id,'','target="_blank" rel="noopener"'):'')+'</div>'+
+    link('PDF',pathFor(p,'invoice.pdf')+'?download=1','','download')+link('CSV',pathFor(p,'invoice.csv'),'','download')+link('Excel',pathFor(p,'invoice.xlsx'),'','download')+'</div>'+
     '<div class="table-wrap space"><table class="data-table"><thead><tr><th>Artikelnummer</th><th class="num">Menge</th><th>Bezeichnung</th><th>ME</th><th class="num">Einzelpreis</th><th class="num">Gesamtpreis</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th colspan="5">Rechnungswert netto</th><th class="num">'+esc(euro(sum(p.lines)))+'</th></tr></tfoot></table></div>'+
     (p.status==='billed'?invoiceLedger(p):'<form data-form="billed" class="field-grid">'+field('Rechnungsnummer','note','','required')+
       field('Rechnungsdatum','date',today(),'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount','','placeholder="Optional · Aufmaß netto als Vorgabe"')+
@@ -196,13 +196,13 @@ function closingView(data) {
   const notices=[data.pending&&data.pending+' Aufmaßzusammenfassung(en) ohne Freigabe.',data.manualReports&&data.manualReports+' einzeln als abgerechnet markierte Aufmaße ohne Zahlungszuordnung.',missing&&missing+' Rechnung(en) mit vorläufigem Nettowert.',data.batches.some(b=>!b.complete)&&'Bei älteren Zusammenfassungen die Aufmaßanlagen prüfen.'].filter(Boolean);
   const dateField=(label,name)=>field(label,name,d[name],'type="date"');
   return shell('Schlussrechnung vorbereiten',esc(p.name),btn('Zur Rechnungsvorbereitung','close-closing'))+
-    '<div class="stack"><section class="panel block"><div class="row spread space"><h2>Projektabrechnung</h2>'+pill('Entwurf','warn')+'</div>'+
+    '<div class="stack"><section class="panel block"><div class="row spread space"><h2>Projektabrechnung</h2>'+pill('Entwurf','warn')+'</div>'+invoiceRecipient(p.id)+
     '<div class="account-stats space">'+[['Leistungen netto',data.net],['Zahlungen erfasst',data.totals.paid],['Skonto',data.totals.discount],['Sicherheit offen',data.totals.held],['Offen aus erfassten Belegen',data.totals.open]].map(([label,value])=>'<div><span class="small">'+label+'</span><strong>'+esc(euro(value))+'</strong></div>').join('')+'</div>'+
     (notices.length?'<p class="note space">'+esc(notices.join(' '))+'</p>':'')+
     '<p class="small space">Für eine prüfbare Abrechnung die Positionen mit dem Vertrags-LV abgleichen, Nachträge kennzeichnen und Aufmaßnachweise beifügen. Steuerbeträge und bereits vereinnahmte Abschläge vor Ausstellung prüfen.</p>'+
     '<form data-form="closing" class="field-grid">'+field('Schlussrechnungsnummer','reference',d.reference)+dateField('Rechnungsdatum','invoiceDate')+
       field('Rechnungsempfänger','customerName',d.customerName||p.customer)+field('Vertrags- oder Bestellnummer','contract',d.contract||p.orderNumber)+
-      fieldText('Empfängeranschrift','customerAddress',d.customerAddress)+fieldText('Anschrift DaSo Lüftungsbau GmbH','issuerAddress',d.issuerAddress)+
+      fieldText('Empfängeranschrift','customerAddress',d.customerAddress)+fieldText('Anschrift Daso Lüftungsbau GmbH','issuerAddress',d.issuerAddress)+
       dateField('Leistungszeitraum von','periodFrom')+dateField('Leistungszeitraum bis','periodTo')+dateField('Fertigstellung','completionDate')+dateField('Abnahme','acceptanceDate')+
       field('Steuernummer oder USt-IdNr.','taxId',d.taxId)+field('Umsatzsteuer / Abrechnungsvermerk','taxNote',d.taxNote)+
       fieldText('Nachtrags-Positionsnummern','additions',d.additions,'placeholder="Eine Positionsnummer je Zeile"')+
@@ -246,7 +246,7 @@ function settingsPage() {
 }
 function render() {
   const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():packetPage(state.tab);
-  app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="DaSo Lüftungsbau"><div><strong>DaSo Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
+  app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
 }
@@ -263,8 +263,8 @@ async function loadTab(clear=true) {
       state.selected.clear();
     } else if(tab==='settings') state.settings=await api('/api/settings');
     else{
-      const [packets,settings]=await Promise.all([api('/api/packets'),api('/api/settings').catch(()=>state.settings)]);
-      if(tab===state.tab){state.packets=packets;state.settings=settings;}
+      const [packets,settings,invoiceTo]=await Promise.all([api('/api/packets'),api('/api/settings').catch(()=>state.settings),api('/api/invoice-recipients').catch(()=>state.invoiceTo)]);
+      if(tab===state.tab){state.packets=packets;state.settings=settings;state.invoiceTo=invoiceTo;}
     }
   } catch(error){
     if(stillCurrent()){

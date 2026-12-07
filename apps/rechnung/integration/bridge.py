@@ -1,4 +1,4 @@
-"""DaSo HTTP bridge for SMTP, IMAP and optional document recognition.
+"""Daso HTTP bridge for SMTP, IMAP and optional document recognition.
 Run behind an HTTPS reverse proxy. Configuration stays on the bridge host.
 """
 import base64
