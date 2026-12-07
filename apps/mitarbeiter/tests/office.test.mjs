@@ -64,7 +64,14 @@ test('stamping: one open entry, server times, pause limited to the shift, report
   assert.equal((await call('anna@example.test', 'POST', '/api/punch/in', {})).status, 200);
   assert.equal((await call('anna@example.test', 'POST', '/api/punch/in', {})).status, 409);
   assert.equal((await call('anna@example.test', 'POST', '/api/punch/out', { pause: 600, report: 'x' })).status, 400);
+  assert.equal((await call('anna@example.test', 'POST', '/api/punch/out', { pause: 0, report: '  ' })).status, 400, 'no clock-out without a report');
   assert.equal((await call('anna@example.test', 'POST', '/api/punch/out', { pause: 0, report: 'Rechnungen geprüft' })).status, 200);
+  const late = { started: '2026-11-02T07:00:00Z', ended: '2026-11-02T15:00:00Z', pause: 30, report: 'Ablage' };
+  assert.equal((await call('anna@example.test', 'POST', '/api/punch/add', { ...late, report: '' })).status, 400);
+  assert.equal((await call('anna@example.test', 'POST', '/api/punch/add', late)).status, 200);
+  assert.equal((await call('anna@example.test', 'POST', '/api/punch/add', late)).status, 409, 'no double booking');
+  const [added] = (await call('anna@example.test', 'GET', '/api/punches?month=2026-11')).body.punches;
+  assert.equal((await call('anna@example.test', 'POST', '/api/punch/delete', { id: added.id })).status, 403);
   const month = new Date().toISOString().slice(0, 7);
   const mine = (await call('anna@example.test', 'GET', '/api/punches?month=' + month)).body.punches;
   assert.equal(mine.length, 1);

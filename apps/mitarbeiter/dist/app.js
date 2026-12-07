@@ -36,6 +36,25 @@ function monthNav() {
   return h('div', { class: 'actions', style: 'margin-bottom:14px' }, btn('‹', () => shift(-1)), h('strong', {}, state.month.split('-').reverse().join('/')), btn('›', () => shift(1)));
 }
 
+// Backdated entry, or a correction of `entry` (admins only).
+function punchForm({ entry, employees }) {
+  const local = (iso) => iso ? new Date(new Date(iso).getTime() - new Date(iso).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  const emp = employees && !entry ? h('select', {}, employees.map((e) => h('option', { value: e.id }, e.name))) : null;
+  const started = h('input', { type: 'datetime-local', value: local(entry?.started) });
+  const ended = h('input', { type: 'datetime-local', value: local(entry?.ended) });
+  const pause = h('input', { type: 'number', min: 0, step: 5, value: entry?.pause ?? 0 });
+  const report = h('textarea', { rows: 2, maxlength: 2000 });
+  report.value = entry?.report ?? '';
+  const save = async () => {
+    if (!started.value || !ended.value) { $('msg').textContent = 'Bitte Beginn und Ende angeben.'; return; }
+    const body = { id: entry?.id, employeeId: emp?.value, started: new Date(started.value).toISOString(), ended: new Date(ended.value).toISOString(), pause: Number(pause.value), report: report.value };
+    if (await api(entry ? 'punch/edit' : 'punch/add', body)) { state.edit = null; render(); }
+  };
+  return card(entry ? 'Eintrag bearbeiten: ' + entry.name : 'Nachstempeln', pad(
+    h('div', { class: 'formgrid' }, emp ? field('Mitarbeiter', emp) : null, field('Beginn', started), field('Ende', ended), field('Pause in Minuten', pause), field('Bericht', report)),
+    h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Speichern', save, true), entry ? btn('Abbrechen', () => { state.edit = null; render(); }) : null)));
+}
+
 // ---- views ----
 async function viewToday() {
   const me = await api('me');
@@ -48,8 +67,9 @@ async function viewToday() {
   return [
     card(open ? 'Eingestempelt seit ' + fmtTime(open.started) : 'Nicht eingestempelt',
       pad(open
-        ? [h('div', { class: 'formgrid' }, field('Bericht', report), field('Pause in Minuten', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: Number(pause.value) })) render(); }, true))]
+        ? [h('div', { class: 'formgrid' }, field('Bericht (Pflicht)', report), field('Pause in Minuten', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: Number(pause.value) })) render(); }, true))]
         : btn('Einstempeln', async () => { if (await api('punch/in', {})) render(); }, true))),
+    punchForm({}),
     card('Meine Zeiten (laufender Monat)', table(['Beginn', 'Ende', 'Pause (Min.)', 'Bericht'], list, 'Noch keine Einträge.')),
   ];
 }
@@ -104,8 +124,10 @@ async function viewVacation() {
 
 async function viewTimes() {
   const data = await api('punches?month=' + state.month);
-  const rows = (data?.punches || []).map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, fmtTime(p.started)), h('td', {}, p.ended ? fmtTime(p.ended) : 'läuft'), h('td', {}, p.pause ?? ''), h('td', { style: 'white-space:normal' }, p.report)));
-  return [monthNav(), card('Zeiten der Büromitarbeiter', table(['Mitarbeiter', 'Beginn', 'Ende', 'Pause (Min.)', 'Bericht'], rows, 'Keine Einträge in diesem Monat.'))];
+  const rows = (data?.punches || []).map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, fmtTime(p.started)), h('td', {}, p.ended ? fmtTime(p.ended) : 'läuft'), h('td', {}, p.pause ?? ''), h('td', { style: 'white-space:normal' }, p.report),
+    h('td', {}, btn('Bearbeiten', () => { state.edit = p; render(); }), btn('Löschen', async () => { if (confirm('Eintrag von ' + p.name + ' löschen?') && await api('punch/delete', { id: p.id })) render(); }))));
+  const office = (await api('calendar?month=' + state.month))?.employees || [];
+  return [monthNav(), punchForm({ entry: state.edit, employees: office }), card('Zeiten der Büromitarbeiter', table(['Mitarbeiter', 'Beginn', 'Ende', 'Pause (Min.)', 'Bericht', ''], rows, 'Keine Einträge in diesem Monat.'))];
 }
 
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };

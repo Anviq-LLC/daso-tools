@@ -97,9 +97,28 @@ async function handle(env, who, request, path, url) {
     if (!office) return fail('Nur Büromitarbeiter können ausstempeln.', 403);
     const open = await openPunch(env, who.me.id);
     if (!open) return fail('Kein laufender Eintrag gefunden.', 409);
+    const report = String(body.report ?? '').trim().slice(0, 2000);
+    if (!report) return fail('Bitte zuerst einen kurzen Bericht schreiben.');
     const pause = cleanPause(body.pause, open.started, now);
-    const done = await env.DB.prepare('UPDATE punches SET ended = ?, pause = ?, report = ? WHERE id = ? AND ended IS NULL').bind(now, pause, String(body.report ?? '').trim().slice(0, 2000), open.id).run();
+    const done = await env.DB.prepare('UPDATE punches SET ended = ?, pause = ?, report = ? WHERE id = ? AND ended IS NULL').bind(now, pause, report, open.id).run();
     return done.meta.changes ? json({ ok: true }) : fail('Bereits ausgestempelt. Bitte neu laden.', 409);
+  }
+  if (path === '/api/punch/add') {
+    const target = staff ? await subject(env, who, body) : null;
+    if (!target) return fail('Kein Zugriff.', 403);
+    const from = Date.parse(body.started), to = Date.parse(body.ended);
+    if (!(from < to && to <= Date.parse(now) && to - from <= 86400000)) return fail('Beginn und Ende sind ungültig.');
+    const report = String(body.report ?? '').trim().slice(0, 2000);
+    if (!report) return fail('Bitte einen kurzen Bericht schreiben.');
+    const started = new Date(from).toISOString(), ended = new Date(to).toISOString();
+    if (await env.DB.prepare('SELECT 1 AS n FROM punches WHERE employee_id = ? AND started < ? AND (ended IS NULL OR ended > ?)').bind(target.id, ended, started).first()) return fail('In diesem Zeitraum gibt es schon einen Eintrag.', 409);
+    await env.DB.prepare('INSERT INTO punches (id, employee_id, started, ended, pause, report) VALUES (?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), target.id, started, ended, cleanPause(body.pause, started, ended), report).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/punch/delete') {
+    if (!who.admin) return fail('Kein Zugriff.', 403);
+    const done = await env.DB.prepare('DELETE FROM punches WHERE id = ?').bind(String(body.id || '')).run();
+    return done.meta.changes ? json({ ok: true }) : fail('Eintrag nicht gefunden.', 404);
   }
   if (path === '/api/punch/edit') {
     if (!who.admin) return fail('Kein Zugriff.', 403);
