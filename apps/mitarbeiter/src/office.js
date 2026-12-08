@@ -31,7 +31,7 @@ export function cleanAbsence(v, allowed) {
 export function cleanPause(pause, started, ended) {
   if (pause === null || pause === undefined || pause === '') return null;
   const n = Number(pause);
-  if (!Number.isInteger(n) || n < 0 || n > 10080) throw new Error('Bitte eine gültige Pause in Minuten angeben.');
+  if (!Number.isFinite(n) || n < 0 || n > 10080) throw new Error('Bitte eine gültige Pause in Minuten angeben.');
   if (n * 60000 > Date.parse(ended) - Date.parse(started)) throw new Error('Die Pause darf nicht länger als die Anwesenheit sein.');
   return n;
 }

@@ -21,10 +21,16 @@ function h(tag, attrs = {}, ...kids) {
 }
 const btn = (label, onclick, primary = false) => h('button', { class: 'btn' + (primary ? ' primary' : ''), type: 'button', onclick }, label);
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
-// Picked in hours, sent in minutes.
-const pauseSelect = (value = 0) => {
-  const minutes = [...new Set([...Array.from({ length: 13 }, (_, i) => i * 15), value])].sort((a, b) => a - b);
-  return h('select', {}, minutes.map((m) => h('option', { value: m, selected: m === value }, m % 15 ? m + ' Min.' : (m / 60).toLocaleString('de-DE') + ' Std.')));
+// Break times are typed in hours (free value, comma allowed) and sent in minutes.
+const pauseInput = (minutes = 0) => h('input', { type: 'text', inputmode: 'decimal', placeholder: 'Std. (0,5) oder Min. (45 min)', value: minutes ? String(Math.round(minutes / 60 * 1e4) / 1e4).replace('.', ',') : '' });
+const pauseMinutes = (el) => {
+  const t = el.value.trim().toLowerCase().replace(',', '.');
+  if (!t) return 0;
+  const min = /^(\d+\.?\d*|\.\d+)\s*(m|min|min\.|minuten?)$/.exec(t);
+  const hm = /^(\d*):([0-5]?\d)$/.exec(t);
+  const minutes = min ? Number(min[1]) : hm ? Number(hm[1] || 0) * 60 + Number(hm[2]) : /^(\d+\.?\d*|\.\d+)\s*(h|std\.?)?$/.test(t) ? parseFloat(t) * 60 : NaN;
+  if (!Number.isFinite(minutes)) return el.value; // rejected by the server with a clear message
+  return Math.round(minutes * 1e6) / 1e6;
 };
 const card = (title, ...kids) => h('section', { class: 'card' }, title ? h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, title)) : null, ...kids);
 const pad = (...kids) => h('div', { style: 'padding:18px 21px' }, ...kids);
@@ -47,12 +53,12 @@ function punchForm({ entry, employees }) {
   const emp = employees && !entry ? h('select', {}, employees.map((e) => h('option', { value: e.id }, e.name))) : null;
   const started = h('input', { type: 'datetime-local', value: local(entry?.started) });
   const ended = h('input', { type: 'datetime-local', value: local(entry?.ended) });
-  const pause = pauseSelect(entry?.pause ?? 0);
+  const pause = pauseInput(entry?.pause ?? 0);
   const report = h('textarea', { rows: 2, maxlength: 2000 });
   report.value = entry?.report ?? '';
   const save = async () => {
     if (!started.value || !ended.value) { $('msg').textContent = 'Bitte Beginn und Ende angeben.'; return; }
-    const body = { id: entry?.id, employeeId: emp?.value, started: new Date(started.value).toISOString(), ended: new Date(ended.value).toISOString(), pause: Number(pause.value), report: report.value };
+    const body = { id: entry?.id, employeeId: emp?.value, started: new Date(started.value).toISOString(), ended: new Date(ended.value).toISOString(), pause: pauseMinutes(pause), report: report.value };
     if (await api(entry ? 'punch/edit' : 'punch/add', body)) { state.edit = null; render(); }
   };
   return card(entry ? 'Eintrag bearbeiten: ' + entry.name : 'Nachstempeln', pad(
@@ -66,13 +72,13 @@ async function viewToday() {
   state.me = me || state.me;
   const open = me?.open;
   const report = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'Was hast du gemacht?' });
-  const pause = pauseSelect();
+  const pause = pauseInput();
   const punches = await api('punches?month=' + new Date().toISOString().slice(0, 7));
   const list = (punches?.punches || []).map((p) => h('tr', {}, h('td', {}, fmtTime(p.started)), h('td', {}, p.ended ? fmtTime(p.ended) : 'läuft'), h('td', {}, p.pause ?? ''), h('td', { style: 'white-space:normal' }, p.report)));
   return [
     card(open ? 'Eingestempelt seit ' + fmtTime(open.started) : 'Nicht eingestempelt',
       pad(open
-        ? [h('div', { class: 'formgrid' }, field('Bericht (Pflicht)', report), field('Pause in Stunden', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: Number(pause.value) })) render(); }, true))]
+        ? [h('div', { class: 'formgrid' }, field('Bericht (Pflicht)', report), field('Pause in Stunden', pause)), h('div', { class: 'actions', style: 'margin-top:14px' }, btn('Ausstempeln', async () => { if (await api('punch/out', { report: report.value, pause: pauseMinutes(pause) })) render(); }, true))]
         : btn('Einstempeln', async () => { if (await api('punch/in', {})) render(); }, true))),
     punchForm({}),
     card('Meine Zeiten (laufender Monat)', table(['Beginn', 'Ende', 'Pause (Min.)', 'Bericht'], list, 'Noch keine Einträge.')),
