@@ -63,7 +63,7 @@ export function App() {
       </header>
       <main>
         <h1>{tab}</h1>
-        {month && tab !== 'Einstellungen' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Mitarbeiter' && tab !== 'Projekte' && (
+        {month && tab !== 'Einstellungen' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Mitarbeiter' && tab !== 'Projekte' && (
           <div className="toolbar">
             {tab === 'Jahr' ? <>
               <button onClick={() => setMonth(shiftMonth(month, -12))} aria-label="Vorjahr">‹</button>

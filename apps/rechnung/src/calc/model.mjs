@@ -68,7 +68,7 @@ export function compareLines(previous, added) {
   return [...groups.values()].sort((a,b)=>a.number.localeCompare(b.number,'de',{numeric:true}));
 }
 export const sum = rows => rows.reduce((total,line)=>total+line.value,0);
-export const addressList = value => [...new Set(String(value ?? '').trim().split(/[\s,;]+/).filter(Boolean))];
+export const addressList = value => [...new Set(String(value ?? '').trim().split(/[\s,;]+/).filter(part => part && part !== '+'))];
 export const validAddress = address => /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(address);
 export const safeFilename = input => String(input).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9.-]+/gi,'-').replace(/^-|-$/g,'').slice(0,125) || 'Aufmass';
 export const downloadName = (input, fallback='Aufmass.pdf') => String(input??'').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g,'-').trim().replace(/[. ]+$/g,'') || fallback;
