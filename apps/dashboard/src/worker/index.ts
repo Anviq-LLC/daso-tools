@@ -9,6 +9,7 @@ import { bucketOf, BUCKETS, checkReport, DEFAULT_MAPPING, pdfLines, suggest, sum
 import { knownFirmNames, loadFirmDirectory, resolveWith } from './firms.ts';
 import { toCsv } from './export.ts';
 import { sha256Hex } from '../api/guard.ts';
+import { employeeMonth } from './employee-month.ts';
 
 const SECURITY = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -443,6 +444,10 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
       version: 1, month: m, generatedAt: new Date().toISOString(), approval: r.approval,
       employees: r.employees.map((e) => ({ resourceId: e.id, name: e.name, employeeRevenueCents: e.real, customerRevenueCents: e.customer, fictiveCreditCents: e.fiction, saturdayCustomerCents: e.saturdayCustomer, saturdayIndicatorCents: e.saturdayIndicator, workMinutes: e.workMinutes, absenceDays: e.absenceKinds, reviewDays: e.reviewDays })),
     });
+  }
+  if (p === '/api/employee-month' && method === 'GET') {
+    need(can.personnel(who));
+    return reply(await employeeMonth(env, month(q.get('month')), text(q.get('id'), 100)));
   }
   if (p === '/api/audit') { need(can.rules(who)); return reply((await env.DB.prepare('SELECT at, actor, action, detail FROM audit ORDER BY at DESC LIMIT 200').all()).results); }
 

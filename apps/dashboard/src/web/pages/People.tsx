@@ -93,6 +93,50 @@ function MonthEvaluation({month}:{month:string}){
   </section>;
 }
 
+type LohnLine={code:string;label:string;cents:number;note?:string};
+type LohnTier={from:number;to:number|null;eligible:number;rate:number;cents:number};
+type LohnDay={day:string;workMinutes:number;travelMinutes?:number;absence:string;revenue:{label:string;cents:number}[];note:string};
+type LohnMonth={month:string;status:string;name:string;lines:LohnLine[];calendar:LohnDay[];revenueBonus:{tiers:LohnTier[]}|null;warnings:string[]};
+
+// Same figures as the Lohntool detail view, read from there.
+function LohnDetail({month,id}:{month:string;id:string}){
+  const [d,setD]=useState<LohnMonth|null>(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    setD(null);setError('');
+    api<LohnMonth>('/api/employee-month?month='+month+'&id='+encodeURIComponent(id),{signal:controller.signal})
+      .then(r=>{if(!controller.signal.aborted)setD(r);})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+    return ()=>controller.abort();
+  },[month,id]);
+  if(error)return <section className="card"><p className="muted">{error}</p></section>;
+  if(!d)return <section className="card"><p role="status">Lohndetails werden geladen …</p></section>;
+  const total=d.lines.reduce((n,l)=>n+l.cents,0);
+  const tiers=d.revenueBonus?.tiers??[];
+  return <section className="card">
+    <h2>{d.name} · {monthLabel(month)} · Lohnübersicht</h2>
+    <div className="scroll"><table>
+      <thead><tr><th scope="col">Position</th><th scope="col">Hinweis</th><th scope="col">Betrag</th></tr></thead>
+      <tbody>{d.lines.map((l,i)=><tr key={i}><td>{l.label}</td><td>{l.note||''}</td><td>{money(l.cents)}</td></tr>)}
+        <tr><th scope="row">Summe</th><td/><th>{money(total)}</th></tr></tbody>
+    </table></div>
+    {tiers.length>0&&<div className="scroll"><table aria-label="Bonusstaffel">
+      <thead><tr><th scope="col">Umsatzstufe</th><th scope="col">Umsatz in Stufe</th><th scope="col">Satz</th><th scope="col">Bonus</th></tr></thead>
+      <tbody>{tiers.map((t,i)=><tr key={i}><td>{t.to===null?'ab '+money(t.from):money(t.from)+' bis '+money(t.to)}</td><td>{money(t.eligible)}</td><td>{t.rate} %</td><td>{money(t.cents)}</td></tr>)}</tbody>
+    </table></div>}
+    <div className="scroll"><table aria-label="Tagesdetails">
+      <thead><tr><th scope="col">Tag</th><th scope="col">Arbeitszeit</th><th scope="col">Anfahrt</th><th scope="col">Status</th><th scope="col">Projekt / Umsatz</th></tr></thead>
+      <tbody>{d.calendar.map(day=><tr key={day.day}>
+        <td>{dayLabel(day.day)}</td><td>{day.workMinutes?hours(day.workMinutes)+' h':'–'}</td><td>{day.travelMinutes?hours(day.travelMinutes)+' h':'–'}</td>
+        <td>{day.absence||day.note||''}</td>
+        <td>{day.revenue.map((r,i)=><div key={i}>{r.label} · {money(r.cents)}</div>)}</td>
+      </tr>)}</tbody>
+    </table></div>
+    {d.warnings.length>0&&<ul className="muted">{d.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
+  </section>;
+}
+
 export function People({initialMonth}:{initialMonth:string}){
   const [year,setYear]=useState(initialMonth.slice(0,4));
   const [month,setMonth]=useState(initialMonth.slice(5));
@@ -146,6 +190,7 @@ export function People({initialMonth}:{initialMonth:string}){
         <p className="muted">Tagesumsatz über Tage mit Umsatzbuchung oder Arbeitszeit. Durchschnittsstunden über Tage mit Arbeitszeit. U = Urlaub, UU = unbezahlter Urlaub, K = krank.</p>
       </>}
     </section>
+    {period&&selected&&<LohnDetail month={period} id={selected}/>}
     {period&&<MonthEvaluation month={period}/>}
     {people.length>0&&<EmployeeCalendar people={people.filter(person=>selected===null||person.id===selected)} period={period} year={year}/>}
   </>;
