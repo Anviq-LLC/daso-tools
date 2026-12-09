@@ -267,11 +267,13 @@ function settingsPage() {
     field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+field('IMAP-Benutzer (leer = Absender)','imapUser',m.imapUser)+
     '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Verbindung testen','mail-test')+btn('Postfach jetzt abrufen','inbox')+'</div></form>'+
     '<p class="small">Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. Ohne SMTP-Zugang wird ersatzweise Resend genutzt, falls dort ein Schlüssel hinterlegt ist.</p></section>'+
-    '<section class="panel block"><h2>Mahnwesen</h2><form class="field-grid" data-form="dunning">'+field('Zahlungsziel (Tage)','dueDays',s.dunning?.dueDays??14,'type="number" min="0" required')+field('Zahlungserinnerung (Tage nach Fälligkeit)','reminderAfter',s.dunning?.reminderAfter??7,'type="number" min="0" required')+field('1. Mahnung (Tage nach Fälligkeit)','firstAfter',s.dunning?.firstAfter??21,'type="number" min="0" required')+field('2. Mahnung (Tage nach Fälligkeit)','secondAfter',s.dunning?.secondAfter??35,'type="number" min="0" required')+'<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Fällige Stufen werden unter Offene Posten angezeigt und auf Knopfdruck an die Rechnungsadresse des Projekts gesendet.</p></section>'+
+    '<section class="panel block"><h2>Mahnwesen</h2><form class="field-grid" data-form="dunning">'+field('Zahlungsziel (Tage)','dueDays',s.dunning?.dueDays??14,'type="number" min="0" required')+field('Zahlungserinnerung (Tage nach Fälligkeit)','reminderAfter',s.dunning?.reminderAfter??7,'type="number" min="0" required')+field('1. Mahnung (Tage nach Fälligkeit)','firstAfter',s.dunning?.firstAfter??21,'type="number" min="0" required')+field('2. Mahnung (Tage nach Fälligkeit)','secondAfter',s.dunning?.secondAfter??35,'type="number" min="0" required')+'<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Fällige Stufen werden unter Offene Posten angezeigt und auf Knopfdruck an die Rechnungsadresse des Projekts gesendet.</p>'+
+    '<form class="field-grid" data-form="dunning-text">'+[['reminder','Text Zahlungserinnerung'],['first','Text 1. Mahnung'],['second','Text 2. Mahnung']].map(([k,l])=>fieldText(l,k,s.dunningTexts?.[k]??'','rows="6"')).join('')+'<p class="small wide">Platzhalter: {projekt}, {rechnung}, {betrag}, {faellig}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div>'+
-    '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs.</p>'+
+    '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs. Mit „Eigener Anbieter“ funktioniert jeder Dienst mit OpenAI-kompatibler Schnittstelle (zum Beispiel Gemini, Mistral oder OpenRouter): Adresse, Modell und Schlüssel eintragen.</p>'+
     '<form class="field-grid" data-form="vision">'+providerSelect(s.providers,v.provider)+field('Modell (leer = Standard)','model',v.model,'placeholder="'+esc(s.providers[v.provider]?.model??'')+'"')+
     keyField('anthropic','Claude')+keyField('openai','ChatGPT')+keyField('xai','Grok')+
+    field('Eigener Anbieter: Adresse','baseUrl',v.baseUrl,'placeholder="https://api.beispiel.de/v1"')+keyField('custom','Eigener Anbieter')+
     '<div class="row wide"><button class="btn primary">Speichern</button></div></form></section>'+
     '</div>';
 }
@@ -585,7 +587,10 @@ app.addEventListener('submit',event=>{
       state.editRows=lines;state.ocr=null;render();notify('Vorschläge in die manuelle Bearbeitung übernommen.');
     }
     if(tab==='vision'){
-      await api('/api/settings','PUT',{kind:'vision',vision:{provider:data.provider,model:data.model,keys:{anthropic:data.anthropic,openai:data.openai,xai:data.xai}}});await loadTab(false);notify('Lesedienst gespeichert.');
+      await api('/api/settings','PUT',{kind:'vision',vision:{provider:data.provider,model:data.model,baseUrl:data.baseUrl,keys:{anthropic:data.anthropic,openai:data.openai,xai:data.xai,custom:data.custom}}});await loadTab(false);notify('Lesedienst gespeichert.');
+    }
+    if(tab==='dunning-text'){
+      await api('/api/settings','PUT',{kind:'dunningText',texts:data});await loadTab(false);notify('Mahntexte gespeichert.');
     }
     if(tab==='dunning'){
       await api('/api/settings','PUT',{kind:'dunning',dunning:data});await loadTab(false);notify('Mahnwesen gespeichert.');

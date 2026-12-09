@@ -2,7 +2,8 @@
 export const PROVIDERS={
   anthropic:{label:'Claude (Anthropic)',model:'claude-sonnet-5-5'},
   openai:{label:'ChatGPT (OpenAI)',model:'gpt-4o'},
-  xai:{label:'Grok (xAI)',model:'grok-4'}
+  xai:{label:'Grok (xAI)',model:'grok-4'},
+  custom:{label:'Eigener Anbieter (OpenAI-kompatibel)',model:''}
 };
 const failure=message=>Object.assign(new Error(message),{userMessage:message});
 const INSTRUCTION=
@@ -25,9 +26,11 @@ async function call(fetcher,url,headers,payload) {
 }
 const parse=text=>{try{return JSON.parse(text);}catch{throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');}};
 
-export async function readDocument({provider,key,model,fetcher=fetch},{attachment,positions}) {
+export async function readDocument({provider,key,model,baseUrl,fetcher=fetch},{attachment,positions}) {
   const spec=PROVIDERS[provider];
   if (!spec||!key) throw failure('Der Lesedienst ist noch nicht eingerichtet.');
+  if (provider==='custom'&&!/^https:\/\//.test(baseUrl||'')) throw failure('Bitte die HTTPS-Adresse des Anbieters eintragen.');
+  if (!model&&!spec.model) throw failure('Bitte ein Modell eintragen.');
   const {type,name,content}=attachment, pdf=type==='application/pdf', list=JSON.stringify(positions);
   model=model||spec.model;
   if (provider==='anthropic') {
@@ -48,10 +51,13 @@ export async function readDocument({provider,key,model,fetcher=fetch},{attachmen
     if (!text) throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');
     return parse(text);
   }
-  if (pdf) throw failure('Grok liest keine PDF-Dateien. Bitte ein Foto verwenden oder Claude oder ChatGPT wählen.');
-  const data=await call(fetcher,'https://api.x.ai/v1/chat/completions',{Authorization:'Bearer '+key},{
-    model,messages:[{role:'system',content:INSTRUCTION},{role:'user',content:[{type:'image_url',image_url:{url:uri,detail:'high'}},{type:'text',text:list}]}],
-    response_format:{type:'json_schema',json_schema:{name:'aufmasskorrekturen',strict:true,schema:SCHEMA}}});
+  const custom=provider==='custom';
+  if (pdf&&!custom) throw failure('Grok liest keine PDF-Dateien. Bitte ein Foto verwenden oder Claude oder ChatGPT wählen.');
+  const url=custom?baseUrl.replace(/\/+$/,'')+'/chat/completions':'https://api.x.ai/v1/chat/completions';
+  const data=await call(fetcher,url,{Authorization:'Bearer '+key},{
+    model,messages:[{role:'system',content:INSTRUCTION+(custom?' Antworte ausschließlich als JSON nach diesem Schema: '+JSON.stringify(SCHEMA):'')},
+      {role:'user',content:[pdf?{type:'file',file:{filename:name,file_data:uri}}:{type:'image_url',image_url:{url:uri,detail:'high'}},{type:'text',text:list}]}],
+    response_format:custom?{type:'json_object'}:{type:'json_schema',json_schema:{name:'aufmasskorrekturen',strict:true,schema:SCHEMA}}});
   const text=data.choices?.[0]?.message?.content;
   if (!text) throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');
   return parse(text);

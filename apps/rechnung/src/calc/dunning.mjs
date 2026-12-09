@@ -19,3 +19,17 @@ export function dunningStatus({date,open,today,rules=DUNNING_DEFAULTS,sent=[]}) 
   return {dueDate:due,daysOpen:days(date,today),daysOverdue:Math.max(0,late),stage,
     next:open>0&&rank.indexOf(stage)>=2&&rank.indexOf(stage)>last?stage:null};
 }
+
+const signature = '\n\nViele Grüße\nDaso Lüftungsbau GmbH';
+export const DUNNING_TEXTS = {
+  reminder: 'Guten Tag,\n\nzu unserer Rechnung {rechnung} für {projekt} über {betrag} konnten wir noch keinen Zahlungseingang feststellen. Vielleicht hat sich die Zahlung mit diesem Schreiben überschnitten. Andernfalls bitten wir um Überweisung des offenen Betrags.' + signature,
+  first: 'Guten Tag,\n\ntrotz unserer Zahlungserinnerung ist die Rechnung {rechnung} für {projekt} über {betrag} weiterhin offen. Wir bitten um Zahlung innerhalb der nächsten 7 Tage.' + signature,
+  second: 'Guten Tag,\n\ndie Rechnung {rechnung} für {projekt} über {betrag} ist trotz Erinnerung und Mahnung weiterhin offen. Wir fordern Sie auf, den offenen Betrag umgehend zu überweisen.' + signature
+};
+export function dunningTexts(input = {}) {
+  const texts = { ...DUNNING_TEXTS };
+  for (const key of Object.keys(texts)) if (typeof input[key] === 'string' && input[key].trim()) texts[key] = input[key].trim().slice(0, 4000);
+  return texts;
+}
+// Placeholders: {projekt} {rechnung} {betrag} {faellig}
+export const fillText = (template, values) => template.replace(/\{(projekt|rechnung|betrag|faellig)\}/g, (_, key) => values[key] ?? '');

@@ -1,10 +1,10 @@
-// Passwords and API keys are stored AES-GCM encrypted. The key is MAIL_SECRET when set, otherwise one generated on first use and kept in the file bucket, apart from the database.
+// Passwords and API keys are stored AES-GCM encrypted. The key is ENCRYPTION_KEY when set, otherwise one generated on first use and kept in the file bucket, apart from the database.
 const encoder=new TextEncoder();
 const toB64=bytes=>btoa(String.fromCharCode(...bytes));
 const fromB64=text=>Uint8Array.from(atob(text),ch=>ch.charCodeAt(0));
 const KEY_FILE='secrets/mail-key';
 async function secretText(env,create) {
-  if (env.MAIL_SECRET&&env.MAIL_SECRET.length>=16) return env.MAIL_SECRET;
+  if (env.ENCRYPTION_KEY&&env.ENCRYPTION_KEY.length>=16) return env.ENCRYPTION_KEY;
   const stored=await env.BUCKET.get(KEY_FILE);
   if (stored) return stored.text();
   if (!create) return '';

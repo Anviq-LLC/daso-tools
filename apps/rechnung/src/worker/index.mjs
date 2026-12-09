@@ -5,7 +5,7 @@ import {accessEmail,allowed} from './auth.mjs';
 import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
-import {dunningRules,stageLabels} from '../calc/dunning.mjs';
+import {dunningRules,dunningTexts,fillText,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
 import {openSocket} from '../mail/sockets.mjs';
 import {checkSmtp} from '../mail/smtp.mjs';
@@ -417,11 +417,6 @@ export async function openItems(env,now=today()) {
   const {items,pending}=buildOpenItems(rows.map(parse),projects,rules,now);
   return {rules,today:now,labels:stageLabels,items,pending};
 }
-const dunningText={
-  reminder:project=>'Guten Tag,\n\nzu unserer Rechnung für '+project+' konnten wir noch keinen Zahlungseingang feststellen. Vielleicht hat sich die Zahlung mit diesem Schreiben überschnitten. Andernfalls bitten wir um Überweisung des offenen Betrags.\n\nViele Grüße\nDaso Lüftungsbau GmbH',
-  first:project=>'Guten Tag,\n\ntrotz unserer Zahlungserinnerung ist die Rechnung für '+project+' weiterhin offen. Wir bitten um Zahlung des offenen Betrags innerhalb der nächsten 7 Tage.\n\nViele Grüße\nDaso Lüftungsbau GmbH',
-  second:project=>'Guten Tag,\n\ndie Rechnung für '+project+' ist trotz Erinnerung und Mahnung weiterhin offen. Wir fordern Sie auf, den offenen Betrag umgehend zu überweisen.\n\nViele Grüße\nDaso Lüftungsbau GmbH'
-};
 async function sendDunning(env,packet,input,actor) {
   requireThat(packet.status==='billed'&&packet.invoice,'Zu diesem Aufmaß gibt es keine Rechnung.',409);
   const item=(await openItems(env)).items.find(row=>row.id===packet.id);
@@ -431,7 +426,7 @@ async function sendDunning(env,packet,input,actor) {
   requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
   const to=validateAddresses(input.to||item.invoiceTo,true);
   const subject='Daso Lüftungsbau GmbH - '+stageLabels[item.next]+' Rechnung '+(item.reference||item.project);
-  const result=await deliver(env,mail,{key:packet.id+'-dunning-'+item.next,to,cc:[],subject,text:dunningText[item.next](item.project),attachments:[]});
+  const result=await deliver(env,mail,{key:packet.id+'-dunning-'+item.next,to,cc:[],subject,text:fillText(dunningTexts(await cfg(env,'dunningText'))[item.next],{projekt:item.project,rechnung:item.reference||'',betrag:euro(item.open),faellig:item.dueDate}),attachments:[]});
   requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
   packet.invoice.dunning=[...(packet.invoice.dunning??[]),{stage:item.next,at:stamp(),actor,to}];
   event(packet,stageLabels[item.next]+' versendet',actor,to.join(', '));
@@ -496,7 +491,7 @@ async function ocrReply(env,packet,input) {
   const request={attachment:await serializedFile(env,attachment),
     positions:rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}))};
   const result=key
-    ?await readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model},request).catch(error=>{throw serviceError(error);})
+    ?await readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model,baseUrl:vision.baseUrl},request).catch(error=>{throw serviceError(error);})
     :await bridge(env,'OCR','/read',request);
   return {summary:t(result.summary,2500),proposals:(Array.isArray(result.proposals)?result.proposals:[]).slice(0,300).filter(p=>
     Number.isInteger(p.index)&&p.index>=0&&p.index<rows.length).map(p=>({index:p.index,quantity:Number.isFinite(p.quantity)?p.quantity:null,
@@ -516,13 +511,15 @@ async function saveVision(env,input) {
     if (input.remove?.includes(name)) delete keys[name];
     else if (value) keys[name]=await seal(env,value).catch(error=>{throw serviceError(error);});
   }
-  await setCfg(env,'vision',{provider:input.provider,model:t(input.model,80),keys});
+  const baseUrl=t(input.baseUrl,300);
+  requireThat(!baseUrl||/^https:\/\/[^\s]+$/.test(baseUrl),'Die Adresse des Anbieters muss mit https:// beginnen.');
+  await setCfg(env,'vision',{provider:input.provider,model:t(input.model,80),baseUrl,keys});
 }
 async function settingsView(env) {
   const {passwordSealed,...mail}=await cfg(env,'mail'), vision=await cfg(env,'vision'), full={...mail,passwordSealed};
-  return {dunning:dunningRules(await cfg(env,'dunning')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
+  return {dunning:dunningRules(await cfg(env,'dunning')),dunningTexts:dunningTexts(await cfg(env,'dunningText')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
     ocr:!!vision.keys?.[vision.provider]||bridgeReady(env,'OCR'),providers:PROVIDERS,
-    vision:{provider:vision.provider||'anthropic',model:vision.model||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))}};
+    vision:{provider:vision.provider||'anthropic',model:vision.model||'',baseUrl:vision.baseUrl||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))}};
 }
 // Logs in to SMTP and IMAP with the saved settings without sending anything.
 async function testMailbox(env) {
@@ -546,8 +543,9 @@ async function api(request,env,actor) {
   if (p==='/api/settings/test'&&method==='POST') return json(await testMailbox(env));
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
-    requireThat(['mail','dunning','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
+    requireThat(['mail','dunning','dunningText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
     if(input.kind==='dunning') await setCfg(env,'dunning',dunningRules(Object.fromEntries(Object.entries(input.dunning??{}).map(([key,value])=>[key,Number(value)]))));
+    else if(input.kind==='dunningText') await setCfg(env,'dunningText',dunningTexts(input.texts??{}));
     else if(input.kind==='vision') await saveVision(env,input.vision??{});
     else await saveMail(env,input.mail??{});
     return json({ok:true});

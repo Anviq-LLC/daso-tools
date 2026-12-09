@@ -104,9 +104,22 @@ test('passwords round-trip encrypted with a generated key', async () => {
   assert.notEqual(sealed, 'geheim');
   assert.equal(files.size, 1);
   assert.equal(await open(env, sealed), 'geheim');
-  assert.equal(await open({ MAIL_SECRET: 'x'.repeat(32), BUCKET: env.BUCKET }, await seal({ MAIL_SECRET: 'x'.repeat(32), BUCKET: env.BUCKET }, 'a')), 'a');
+  assert.equal(await open({ ENCRYPTION_KEY: 'x'.repeat(32), BUCKET: env.BUCKET }, await seal({ ENCRYPTION_KEY: 'x'.repeat(32), BUCKET: env.BUCKET }, 'a')), 'a');
 });
 
 test('mailbox names use modified UTF-7', () => {
   assert.equal(mailboxName('Rücklauf'), '"R&APw-cklauf"');
+});
+
+import { readDocument } from '../src/mail/vision.mjs';
+
+test('a custom provider is called with its own address and model', async () => {
+  let seen;
+  const fetcher = async (url, init) => { seen = { url, body: JSON.parse(init.body), auth: init.headers.Authorization }; return { ok: true, json: async () => ({ choices: [{ message: { content: '{"summary":"ok","proposals":[]}' } }] }) }; };
+  const out = await readDocument({ provider: 'custom', key: 'k', model: 'm1', baseUrl: 'https://api.example.de/v1/', fetcher }, { attachment: { type: 'image/png', name: 'a.png', content: 'AAAA' }, positions: [] });
+  assert.equal(out.summary, 'ok');
+  assert.equal(seen.url, 'https://api.example.de/v1/chat/completions');
+  assert.equal(seen.body.model, 'm1');
+  assert.equal(seen.auth, 'Bearer k');
+  await assert.rejects(readDocument({ provider: 'custom', key: 'k', model: 'm', baseUrl: 'http://x', fetcher }, { attachment: { type: 'image/png', name: 'a', content: 'A' }, positions: [] }), /HTTPS/);
 });
