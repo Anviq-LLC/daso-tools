@@ -1,6 +1,6 @@
 import { GROSS, MONTHLY_PAYROLL_HOURS, MONTHLY_REVENUE_BONUS, type Inputs } from '../calc/payroll.ts';
 // Loads one month from the three databases and runs the calculation.
-import { computeMonth, vacationWeight, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
+import { computeMonth, vacationWeight, DEFAULT_HALF_DAYS, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
 import { computeDay, daysOfMonth, berlinDay, berlin, isOfficeRole, reportVacationDates, type Day } from '../import/plan.ts';
 import { importAufmass, parseRecords } from '../import/aufmass.ts';
 import { deEur } from '../calc/labels.ts';
@@ -21,7 +21,7 @@ export async function loadSettings(env: Env): Promise<Settings & { equalSplit: b
   const j = <T>(k: string, d: T): T => { try { return m[k] ? JSON.parse(m[k]) : d; } catch { return d; } };
   return {
     ...DEFAULT_SETTINGS,
-    rates: j('rates', DEFAULT_SETTINGS.rates), tiers: j('tiers', DEFAULT_SETTINGS.tiers), holidays: j('holidays', []),
+    rates: j('rates', DEFAULT_SETTINGS.rates), tiers: j('tiers', DEFAULT_SETTINGS.tiers), holidays: j('holidays', []), halfDays: j('halfDays', DEFAULT_HALF_DAYS),
     absenceThreshold: j('absenceThreshold', DEFAULT_SETTINGS.absenceThreshold), saturdayRate: j('saturdayRate', 40),
     nightPct: j('nightPct', 25), sundayPct: j('sundayPct', 100), holidayPct: j('holidayPct', 150),
     equalSplit: j('equalSplit', true),
@@ -39,7 +39,7 @@ export function sameGroup(a: Partial<Terms>, b: Partial<Terms>) {
 }
 
 async function applyVacationBalances(
-  result: MonthResult, past: Map<string, Map<string, Inputs>>, sources: PayrollSources,
+  result: MonthResult, past: Map<string, Map<string, Inputs>>, sources: PayrollSources, halfDays: string[],
 ) {
   const month = result.month;
   const year = month.slice(0, 4);
@@ -64,7 +64,7 @@ async function applyVacationBalances(
     const dates = [...(imported.get(row.resourceId) ?? [])];
     const used = periods.filter(period => period > since).reduce((total, period) => {
       const override = history.get(period)?.urlaub;
-      return total + (override === undefined ? dates.filter(day => day.startsWith(period)).reduce((n, day) => n + vacationWeight(day), 0) : override);
+      return total + (override === undefined ? dates.filter(day => day.startsWith(period)).reduce((n, day) => n + vacationWeight(day, halfDays), 0) : override);
     }, 0);
     row.vacationBalanceBefore = left - used;
   }
@@ -187,7 +187,7 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
 
   const projectNames = new Map(projects.map(p => [p.id, p.name]));
   const result = computeMonth({ month, settings, terms, days, projectNames, revenue, enteredRevenue: imp.enteredRevenue, asOf: now.day, nu: imp.nu, foremanMinutes, foremanDaily, otherNuCosts, nuAssign, adjustments: adj, tools, carryIn, revenueBonusOverrides, payrollInputs, importWarnings: warnings });
-  await applyVacationBalances(result, pastPayroll, sources);
+  await applyVacationBalances(result, pastPayroll, sources, settings.halfDays);
   // A missing split in the Aufmaß must be visible, not a silent zero in the bonus.
   for (const row of result.rows) {
     const byProject = new Map<string, typeof imp.excluded>();

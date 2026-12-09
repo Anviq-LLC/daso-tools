@@ -110,15 +110,18 @@ const PAY_GROUP_DESCRIPTIONS: Record<number, string> = {
 export function SettingsPage() {
   const [s, setS] = useState<Loaded | null>(null);
   const [holidays, setHolidays] = useState('');
+  const [halfDays, setHalfDays] = useState('');
   const [msg, setMsg] = useState('');
   useEffect(() => {
-    api<Loaded>('/api/settings').then((x) => { setS(x); setHolidays(x.holidays.join('\n')); }).catch((e) => setMsg(e.message));
+    api<Loaded>('/api/settings').then((x) => { setS(x); setHolidays(x.holidays.join('\n')); setHalfDays(x.halfDays.join('\n')); }).catch((e) => setMsg(e.message));
   }, []);
   if (!s) return <p className="muted">{msg || 'Lade ...'}</p>;
   const save = async () => {
     const list = holidays.split(/\s+/).filter(Boolean);
     if (list.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d))) return setMsg('Feiertage im Format JJJJ-MM-TT, einer pro Zeile.');
-    try { await api('/api/settings', 'PUT', { ...s, holidays: list }); setMsg('Gespeichert.'); } catch (e) { setMsg((e as Error).message); }
+    const half = halfDays.split(/\s+/).filter(Boolean);
+    if (half.some((d) => !/^\d{2}-\d{2}$/.test(d))) return setMsg('Halbe Arbeitstage im Format MM-TT, einer pro Zeile.');
+    try { await api('/api/settings', 'PUT', { ...s, holidays: list, halfDays: half }); setMsg('Gespeichert.'); } catch (e) { setMsg((e as Error).message); }
   };
   return (
     <section>
@@ -138,6 +141,9 @@ export function SettingsPage() {
           <label>Sonntag %<input inputMode="numeric" value={s.sundayPct} onChange={(e) => setS({ ...s, sundayPct: Number(e.target.value) || 0 })} /></label>
           <label>Feiertag %<input inputMode="numeric" value={s.holidayPct} onChange={(e) => setS({ ...s, holidayPct: Number(e.target.value) || 0 })} /></label>
           <label className="check"><input type="checkbox" checked={s.equalSplit} onChange={(e) => setS({ ...s, equalSplit: e.target.checked })} /> Aufmaße ohne persönliche Zuordnung gleich verteilen (Probearbeiter halb)</label>
+        </fieldset>
+        <fieldset><legend>Halbe Arbeitstage (Urlaub zählt 0,5)</legend>
+          <textarea aria-label="Halbe Arbeitstage" rows={3} value={halfDays} onChange={(e) => setHalfDays(e.target.value)} placeholder="12-24" />
         </fieldset>
         <fieldset><legend>Feiertage</legend>
           <textarea aria-label="Feiertage" rows={12} value={holidays} onChange={(e) => setHolidays(e.target.value)} placeholder="2027-01-01" />

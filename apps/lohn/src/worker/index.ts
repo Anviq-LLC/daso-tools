@@ -157,7 +157,8 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     if (method === 'GET') return reply(await loadSettings(env));
     if (method === 'PUT') {
       const b = await body<Record<string, unknown>>();
-      const allowed = ['rates', 'tiers', 'holidays', 'absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct', 'equalSplit'];
+      const allowed = ['rates', 'tiers', 'holidays', 'halfDays', 'absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct', 'equalSplit'];
+      if (b.halfDays !== undefined && !(Array.isArray(b.halfDays) && b.halfDays.every((d) => typeof d === 'string' && /^\d{2}-\d{2}$/.test(d)))) throw new HttpError(400, 'Halbe Arbeitstage im Format MM-TT angeben.');
       const stmts = Object.entries(b).filter(([k]) => allowed.includes(k)).map(([k, v]) => env.DB.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(v)));
       if (stmts.length) await env.DB.batch(stmts);
       await log(env, who, 'Einstellungen geändert', Object.keys(b).join(', '));
