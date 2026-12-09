@@ -96,6 +96,14 @@ async function saveRoster(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
+// Planer, Buchhaltung and Geschäftsführung see everything; Obermonteure get the ratings page only.
+export async function officeAccess(env, email) {
+  const plan = await env.PLAN?.prepare('SELECT access_role FROM users WHERE lower(email) = ?').bind(email).first().catch(() => null);
+  if (['planer', 'buchhaltung'].includes(plan?.access_role)) return true;
+  const staff = await env.MA_DB?.prepare('SELECT role FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first().catch(() => null);
+  return /buchhalt|geschäftsführ|geschaeftsfuehr/i.test(staff?.role || '');
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -103,7 +111,7 @@ export default {
     const login = await accessEmail(request, env);
     let email = '', role = '';
     if (login) {
-      if (allowed.includes(login)) { email = login; role = 'full'; }
+      if (allowed.includes(login) || await officeAccess(env, login)) { email = login; role = 'full'; }
       else if (await isObermonteur(env.PLAN, login)) { email = login; role = 'ratings'; }
     } else if (env.DEV_IDENTITY === '1') { email = 'dev@localhost'; role = env.DEV_ROLE === 'ratings' ? 'ratings' : 'full'; }
     if (!path.startsWith('/api/')) {
