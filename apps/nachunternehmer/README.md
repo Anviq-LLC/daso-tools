@@ -30,7 +30,7 @@ Bonus/Abzug zeigt genau zwei Stundenfelder. Betrag = Monteurstunden × Projekt-M
 
 1. Projekt oder alle Projekte wählen; Mo–So mit Datum, Stunden, Tagesumsatz und Kosten je Team ansehen. Keine Monteurzuordnung oder erneute Tagesstundeneingabe.
 2. Wochenwerte bei Bedarf bearbeiten.
-3. Wochenstundenzettel einzeln oder gesammelt drucken / als PDF speichern. Teamstunden statt erfundener Einzelnamen. Kundenerlöse stehen nur intern in der Wochenübersicht.
+3. Wochenstundenzettel einzeln oder gesammelt drucken / als PDF speichern. Querformat, Teammitglieder aus der Teamverwaltung stehen unter dem Team, mit ihren Stunden (Teamstunden geteilt durch Personenzahl). Kundenerlöse stehen nur intern in der Wochenübersicht.
 4. Rechnung als PDF, ZUGFeRD-PDF oder UBL-/CII-XML einlesen. Rechnungsnummer und einziger Netto-Rechnungsbetrag werden automatisch übernommen. Nur Abweichungen melden; begründete Rechnungskorrektur mit Prüfer erlaubt, Quellwerte bleiben erhalten.
 5. Bonus/Abzug mit genau zwei Eingabefeldern: Monteur ± Stunden und Obermonteur ± Stunden. Projektsätze automatisch übernehmen; keine weitere Pflichtangabe. Skonto aus Projektvertrag auswählen, optional 5 % Sicherheitseinbehalt.
 6. „Rechnung für Zahlung bereitstellen“ erzeugt die PDF-Prüfkopie mit Stempel: geprüft von, Einbehalt aktuell und kumuliert pro Projekt/Firma, Skonto und Auszahlungsbetrag. Original erhalten; Stempel auf erster Seite; bei fehlender Fläche Inhalt auf derselben Seite verkleinern; leere Seiten in der Prüfkopie entfernen. XML-Lesefassung mit eingebettetem Original. Keine Bankzahlung.

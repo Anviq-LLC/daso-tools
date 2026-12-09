@@ -4,6 +4,7 @@ import { withRatings, ratingsView, setRating } from './ratings.js';
 import { loadExport } from './source.js';
 import { syncMaster } from './master.js';
 import { addToRoster } from './roster.js';
+import { applyFlow, payerName } from './flow.js';
 
 const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const part = (s) => JSON.parse(new TextDecoder().decode(b64(s)));
@@ -75,6 +76,22 @@ async function saveWeekWork(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
+async function saveFlow(request, env, email) {
+  const text = await request.text();
+  let body;
+  try { body = text.length < 2_000 ? JSON.parse(text) : null; } catch { body = null; }
+  const payer = body?.kind === 'transfers' ? await payerName(env, email) : '';
+  for (let i = 0; i < 3; i++) {
+    const { state, token } = await loadRow(env.DB, 'flow');
+    const next = applyFlow(state, body, payer);
+    if (!next) return json({ error: body?.kind === 'transfers' ? 'Nur David Sommerhoff und Sandra Harzbecker dürfen Überweisungen eintragen.' : 'Ungültige Anfrage.' }, body?.kind === 'transfers' ? 403 : 400);
+    const r = await saveRow(env.DB, 'flow', JSON.stringify(next), token, email);
+    if (r.status === 200) return json({ ok: true, flow: next });
+    if (r.status !== 409) return json({ error: 'Nicht gespeichert.' }, r.status);
+  }
+  return json({ error: 'Gleichzeitig geändert. Bitte erneut versuchen.' }, 409);
+}
+
 async function saveRoster(request, env, email) {
   const text = await request.text();
   let body;
@@ -131,6 +148,7 @@ export default {
     if (path === '/api/ratings' && request.method === 'PUT') return saveRating(request, env, email);
     if (path === '/api/roster' && request.method === 'POST') return saveRoster(request, env, email);
     if (path === '/api/week-work' && request.method === 'POST') return saveWeekWork(request, env, email);
+    if (path === '/api/flow' && request.method === 'POST' && role === 'full') return saveFlow(request, env, email);
     // Projects come live from the Einteilung; the static snapshot is only the fallback.
     if (path === '/api/plan-projects' && request.method === 'GET') {
       const rows = env.PLAN ? (await env.PLAN.prepare('SELECT id, name, project_number, address, archived_at FROM projects ORDER BY name').all().catch(() => ({ results: [] }))).results : [];
@@ -153,7 +171,8 @@ export default {
     if (path === '/api/state') {
       if (request.method === 'GET') {
         const { state, token } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');
-        return json({ mode: 'full', state: withRatings(state, ratings || {}), token });
+        const { state: flow } = await loadRow(env.DB, 'flow');
+        return json({ mode: 'full', state: withRatings(state, ratings || {}), token, flow: flow || { sheets: {}, transfers: {} }, canTransfer: !!await payerName(env, email) });
       }
       if (request.method === 'PUT') {
         const text = await request.text();

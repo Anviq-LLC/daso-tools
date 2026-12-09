@@ -10,7 +10,7 @@ export async function loadRemote() {
   const j = await res.json();
   remote = true;
   token = j.token;
-  return { state: j.state, mode: j.mode || 'full' };
+  return { state: j.state, mode: j.mode || 'full', flow: j.flow, canTransfer: !!j.canTransfer };
 }
 
 // Ratings have their own save path, so rating someone never changes the token of the main state.
@@ -26,6 +26,14 @@ export async function postRoster(body) {
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error || 'Speichern fehlgeschlagen (' + res.status + ')');
   return j.state;
+}
+
+// Sheet and transfer marks live in their own row; the server returns the full set.
+export async function postFlow(body) {
+  const res = await fetch('/api/flow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || 'Speichern fehlgeschlagen (' + res.status + ')');
+  return j.flow;
 }
 
 // Obermonteure save one week correction or Bonus/Abzug entry at a time; the server merges it into the main state.
