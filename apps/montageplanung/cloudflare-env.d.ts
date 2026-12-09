@@ -5,5 +5,6 @@ declare namespace Cloudflare {
     NU_DB?: D1Database;
     MA_DB?: D1Database;
     AUFMASS?: D1Database;
+    LOHN_DB?: D1Database;
   }
 }

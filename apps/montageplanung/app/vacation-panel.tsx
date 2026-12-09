@@ -14,10 +14,11 @@ type Slot = { resource_id: string; project_id: string | null; day: string; assig
 const labels: Record<string, string> = { pending: 'Offen', approved: 'Genehmigt', rejected: 'Abgelehnt', withdrawn: 'Zurückgezogen' };
 const de = (d: string) => d.split('-').reverse().join('.');
 const period = (r: VacationRequest) => (r.start_day === r.end_day ? de(r.start_day) : `${de(r.start_day)} bis ${de(r.end_day)}`);
-const dayCount = (r: VacationRequest) => vacationDays(r.start_day, r.end_day);
+const dayCount = (r: VacationRequest, halfDays?: string[]) => vacationDays(r.start_day, r.end_day, halfDays);
 const plural = (n: number) => `${String(n).replace('.', ',')} Arbeitstag${n === 1 ? '' : 'e'}`;
 
-export function VacationPanel({ me, requests, resources, assignments, projects, mutate }: {
+export function VacationPanel({ me, requests, resources, assignments, projects, mutate, halfDays }: {
+  halfDays?: string[];
   me?: { accessRole: string; resourceId: string | null };
   requests: VacationRequest[];
   resources: Named[];
@@ -34,7 +35,7 @@ export function VacationPanel({ me, requests, resources, assignments, projects, 
   const pending = requests.filter(r => r.status === 'pending');
   const decided = requests.filter(r => r.status !== 'pending').slice(0, 30);
   const mine = requests.filter(r => r.resource_id === me?.resourceId);
-  const preview = start && end && end >= start ? plural(vacationDays(start, end)) : '';
+  const preview = start && end && end >= start ? plural(vacationDays(start, end, halfDays)) : '';
 
   async function send() {
     if (await mutate({ action: 'requestVacation', start, end, note: note.trim() }, false)) { setStart(''); setEnd(''); setNote(''); }
@@ -63,7 +64,7 @@ export function VacationPanel({ me, requests, resources, assignments, projects, 
             <div key={r.id} style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', padding: '1rem 1.5rem', borderTop: '1px solid #edf0f5' }}>
               <div style={{ minWidth: 220 }}>
                 <b>{nameOf(r.resource_id)}</b>
-                <div>{period(r)} <small>({plural(dayCount(r))})</small></div>
+                <div>{period(r)} <small>({plural(dayCount(r, halfDays))})</small></div>
                 {r.note && <small>Notiz: {r.note}</small>}
                 {clash(r) && <div style={{ color: '#a65a00', fontSize: 13, marginTop: 4 }}>{clash(r)}</div>}
               </div>
@@ -99,7 +100,7 @@ export function VacationPanel({ me, requests, resources, assignments, projects, 
               <TableBody>
                 {mine.map(r => (
                   <TableRow key={r.id}>
-                    <TableCell><b>{period(r)}</b><br /><small>{plural(dayCount(r))}</small></TableCell>
+                    <TableCell><b>{period(r)}</b><br /><small>{plural(dayCount(r, halfDays))}</small></TableCell>
                     <TableCell>{labels[r.status] || r.status}{r.status !== 'pending' && r.status !== 'withdrawn' && r.decided_by ? <><br /><small>von {r.decided_by}</small></> : null}</TableCell>
                     <TableCell>{r.note}</TableCell>
                     <TableCell>

@@ -1,6 +1,7 @@
-// 24 and 31 December are half working days, so vacation on them uses half a day.
-export const vacationWeight = (day: string) => (/-12-(24|31)$/.test(day) ? 0.5 : 1);
-export const vacationDays = (start: string, end: string) => workdays(start, end).reduce((n, day) => n + vacationWeight(day), 0);
+// Half working days (MM-TT) come from the Lohn settings; these are the defaults.
+export const DEFAULT_HALF_DAYS = ['12-24', '12-31'];
+export const vacationWeight = (day: string, halfDays: readonly string[] = DEFAULT_HALF_DAYS) => (halfDays.includes(day.slice(5)) ? 0.5 : 1);
+export const vacationDays = (start: string, end: string, halfDays: readonly string[] = DEFAULT_HALF_DAYS) => workdays(start, end).reduce((n, day) => n + vacationWeight(day, halfDays), 0);
 
 export function workdays(start: string, end: string) {
   const days: string[] = [];
