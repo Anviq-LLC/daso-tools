@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { workdays } from '@/lib/workdays';
+import { workdays, vacationDays } from '@/lib/workdays';
 
 export type VacationRequest = { id: string; resource_id: string; start_day: string; end_day: string; note: string; status: string; created_at: string; decided_at: string | null; decided_by: string };
 type Named = { id: string; name: string };
@@ -14,8 +14,8 @@ type Slot = { resource_id: string; project_id: string | null; day: string; assig
 const labels: Record<string, string> = { pending: 'Offen', approved: 'Genehmigt', rejected: 'Abgelehnt', withdrawn: 'Zurückgezogen' };
 const de = (d: string) => d.split('-').reverse().join('.');
 const period = (r: VacationRequest) => (r.start_day === r.end_day ? de(r.start_day) : `${de(r.start_day)} bis ${de(r.end_day)}`);
-const dayCount = (r: VacationRequest) => workdays(r.start_day, r.end_day).length;
-const plural = (n: number) => `${n} Arbeitstag${n === 1 ? '' : 'e'}`;
+const dayCount = (r: VacationRequest) => vacationDays(r.start_day, r.end_day);
+const plural = (n: number) => `${String(n).replace('.', ',')} Arbeitstag${n === 1 ? '' : 'e'}`;
 
 export function VacationPanel({ me, requests, resources, assignments, projects, mutate }: {
   me?: { accessRole: string; resourceId: string | null };
@@ -34,7 +34,7 @@ export function VacationPanel({ me, requests, resources, assignments, projects, 
   const pending = requests.filter(r => r.status === 'pending');
   const decided = requests.filter(r => r.status !== 'pending').slice(0, 30);
   const mine = requests.filter(r => r.resource_id === me?.resourceId);
-  const preview = start && end && end >= start ? plural(workdays(start, end).length) : '';
+  const preview = start && end && end >= start ? plural(vacationDays(start, end)) : '';
 
   async function send() {
     if (await mutate({ action: 'requestVacation', start, end, note: note.trim() }, false)) { setStart(''); setEnd(''); setNote(''); }

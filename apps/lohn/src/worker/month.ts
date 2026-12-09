@@ -1,6 +1,6 @@
 import { GROSS, MONTHLY_PAYROLL_HOURS, MONTHLY_REVENUE_BONUS, type Inputs } from '../calc/payroll.ts';
 // Loads one month from the three databases and runs the calculation.
-import { computeMonth, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
+import { computeMonth, vacationWeight, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
 import { computeDay, daysOfMonth, berlinDay, berlin, isOfficeRole, reportVacationDates, type Day } from '../import/plan.ts';
 import { importAufmass, parseRecords } from '../import/aufmass.ts';
 import { deEur } from '../calc/labels.ts';
@@ -64,7 +64,7 @@ async function applyVacationBalances(
     const dates = [...(imported.get(row.resourceId) ?? [])];
     const used = periods.filter(period => period > since).reduce((total, period) => {
       const override = history.get(period)?.urlaub;
-      return total + (override === undefined ? dates.filter(day => day.startsWith(period)).length : override);
+      return total + (override === undefined ? dates.filter(day => day.startsWith(period)).reduce((n, day) => n + vacationWeight(day), 0) : override);
     }, 0);
     row.vacationBalanceBefore = left - used;
   }

@@ -137,3 +137,8 @@ test('NU-Stundenaufmaß liest den Einzelkostensatz aus der gespeicherten Besetzu
   const [row] = importAufmass(parseRecords(recs([report])), '2027-01').nu;
   assert.deepEqual([row.revenue, row.cost, row.issues], [18000, 8400, []]);
 });
+
+test('24 and 31 December count as half vacation days', async () => {
+  const { vacationWeight } = await import('../src/calc/month.ts');
+  assert.deepEqual(['2026-12-23', '2026-12-24', '2026-12-31', '2027-01-01'].map(vacationWeight), [1, 0.5, 0.5, 1]);
+});

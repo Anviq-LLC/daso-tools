@@ -8,6 +8,9 @@ import { dow, isOfficeRole } from '../import/plan.ts';
 import { de, deEur, HOURS_WITHOUT_REVENUE_HINT, MANUAL_HOURS_HINT } from './labels.ts';
 import { MONTHLY_PAYROLL_HOURS, summarizeEmployeePay, type Inputs } from './payroll.ts';
 
+// 24 and 31 December are half working days, so vacation on them uses half a day.
+export const vacationWeight = (day: string) => (/-12-(24|31)$/.test(day) ? 0.5 : 1);
+
 export type Terms = {
   name: string;
   lohngruppe: number | null;
@@ -157,7 +160,7 @@ export function computeMonth(input: {
     for (const d of days) {
       km += d.km;
       spesen += d.mealCents;
-      if (d.reportAbsence) payrollAbsences[d.reportAbsence]++;
+      if (d.reportAbsence) payrollAbsences[d.reportAbsence] += d.reportAbsence === 'vacation' ? vacationWeight(d.day) : 1;
       for (const k of Object.keys(cat) as (keyof typeof cat)[]) cat[k] += d.surcharge[k];
       workMin += d.workMinutes;
       travelMin += d.travelMinutes;
@@ -167,7 +170,7 @@ export function computeMonth(input: {
         if (!d.absent) overview.worked += d.workMinutes;
         overview.travel += d.travelMinutes;
         if (holidayOff) overview.holiday++;
-        else if (weekday && d.type === 'vacation') overview.vacation++;
+        else if (weekday && d.type === 'vacation') overview.vacation += vacationWeight(d.day);
         else if (weekday && d.type === 'sick') overview.sick++;
       }
       if (weekday && (d.absent || holidayOff)) {
@@ -177,7 +180,7 @@ export function computeMonth(input: {
           replacementByDay.set(d.day, cumulative - replacement);
           replacement = cumulative;
         }
-        if (d.type !== 'unpaid') paidAbsenceMin += 480;
+        if (d.type !== 'unpaid') paidAbsenceMin += d.type === 'vacation' ? 480 * vacationWeight(d.day) : 480;
         if (d.type === 'vacation' || d.type === 'unpaid' || d.type === 'sick') replacementDays[d.type]++;
         else if (holidayOff) replacementDays.holiday++;
       }
