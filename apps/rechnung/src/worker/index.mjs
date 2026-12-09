@@ -2,7 +2,7 @@ import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx} from '../calc/documents.mj
 import {bundleIssue} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
-import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
+import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 
@@ -54,7 +54,7 @@ function documentResponse(body,name,type='application/pdf',download=false) {
   return new Response(body,{headers:{'Content-Type':type,'Content-Disposition':disposition,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 }
 const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
-const subjectName=packet=>measurementFilename(packet).slice(0,-4);
+const subjectName=packet=>measurementSubject(packet);
 function publicPacket(packet) {
   const {delivery,parts,replies,...rest}=packet;
   if(packet.status==='draft'){
@@ -153,6 +153,7 @@ async function saveNewPacket(env,request,actor) {
     throw error;
   }
 }
+const mailReady=env=>!!(env.RESEND_API_KEY||(env.MAIL_BRIDGE_URL&&env.MAIL_BRIDGE_TOKEN));
 function bridgeReady(env,kind) {
   return kind==='OCR' ? !!(env.OCR_BRIDGE_URL && env.OCR_BRIDGE_TOKEN) : !!(env.MAIL_BRIDGE_URL && env.MAIL_BRIDGE_TOKEN);
 }
@@ -178,11 +179,23 @@ async function serializedFile(env,file) {
   requireThat(obj,'Die gespeicherte Datei fehlt.',404);
   return {name:file.name,type:file.type||'application/pdf',content:base64(new Uint8Array(await obj.arrayBuffer()))};
 }
+// Resend sends from a verified dasoluft.com address; replies go to the same mailbox.
+export async function deliver(env,mail,{key,to,cc,subject,text,attachments,...rest}) {
+  if (!env.RESEND_API_KEY) return bridge(env,'MAIL','/project-send',{mail,key,to,cc,subject,text,attachments,...rest});
+  requireThat(/@dasoluft\.com$/i.test(mail.sender||''),'Der Absender muss eine Adresse @dasoluft.com sein.',409);
+  const from=(mail.senderName||'Daso Lüftungsbau GmbH').replace(/[<>"\r\n]/g,'')+' <'+mail.sender+'>';
+  const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':key},
+    body:JSON.stringify({from,to,...(cc?.length?{cc}:{}),reply_to:mail.sender,subject,text,attachments:attachments.map(({name,content})=>({filename:name,content}))}),
+    signal:AbortSignal.timeout(45000)}).catch(()=>{throw new UserError('Zeitüberschreitung beim Mailversand.',502);});
+  const data=await response.json().catch(()=>({}));
+  requireThat(response.ok&&data.id,data.message||'Der Mailversand meldet HTTP '+response.status+'.',502);
+  return {messageId:data.id};
+}
 function event(packet,name,actor,detail='') {packet.timeline=[...(packet.timeline??[]),{event:name,at:stamp(),actor,detail}];}
 async function sendPacket(env,packet,input,actor) {
   requireThat(['draft','sending'].includes(packet.status),'Dieses Aufmaß wurde bereits versendet.',409);
   const mail=await cfg(env,'mail');
-  requireThat(bridgeReady(env,'MAIL')&&mail.sender&&mail.imapHost,'Bitte zuerst das SMTP- und IMAP-Postfach in den Einstellungen verbinden.',409);
+  requireThat(mailReady(env)&&mail.sender&&(env.RESEND_API_KEY||mail.imapHost),'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
   mail.imapFolder=imapMailbox(mail.imapFolder);
   const to=validateAddresses(input.to,true),cc=validateAddresses(input.cc),message=t(input.message,12000);
   requireThat(message,'Bitte die Nachricht ergänzen.');
@@ -197,8 +210,8 @@ async function sendPacket(env,packet,input,actor) {
   for (const [i,file] of packet.parts.entries()) {
     if (packet.delivery.messageIds[i]) continue;
     const legacyPart=packet.parts.length===1?'':' · Teil '+(i+1)+'/'+packet.parts.length;
-    const partSubject=subject.includes('['+packet.ref+']')?subject+legacyPart:partName(packet,i).slice(0,-4);
-    const result=await bridge(env,'MAIL','/project-send',{mail,project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
+    const partSubject=subject.includes('['+packet.ref+']')?subject+legacyPart:packet.parts.length>1?subject+' Teil '+(i+1)+'/'+packet.parts.length:subject;
+    const result=await deliver(env,mail,{project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
       text:message+'\n\nAufmaß-Referenz: ['+packet.ref+']',
       attachments:[await serializedFile(env,{...file,name:partName(packet,i)})]});
     requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
@@ -264,7 +277,7 @@ async function forwardReview(env,packet,input,actor) {
   const attachments=[];
   for (const file of sendFiles) attachments.push(await serializedFile(env,file));
   const message='Guten Tag,\n\nder Kunde hat für '+packet.project.name+' ein korrigiertes Aufmaß zurückgesendet. Bitte prüfen, ob die Korrektur freigegeben werden kann oder eine Nachbearbeitung nötig ist.\n\n'+(reply?.text??'')+'\n\nViele Grüße\nDaso Lüftungsbau';
-  const sent=await bridge(env,'MAIL','/send',{mail,key:packet.id+'-review-'+(reply?.id??'manuell'),to,cc:validateAddresses(input.cc),
+  const sent=await deliver(env,mail,{key:packet.id+'-review-'+(reply?.id??'manuell'),to,cc:validateAddresses(input.cc),
     subject:'Bitte um Freigabe · '+packet.project.name+' ['+packet.ref+']',text:message,attachments});
   requireThat(sent.messageId,'Der Maildienst hat keine Freigabe-Anfrage bestätigt.',502);
   packet.reviewForwardedAt=stamp();
@@ -298,7 +311,7 @@ async function classify(env,packet,input,actor) {
     event(packet,action==='approved'?'Ohne Korrektur bestätigt':'Mit Korrektur zurück',actor,t(input.note));
     if(action==='corrected' && packet.status!=='corrected') packet.reviewForwardedAt=null;
     const saved=await updateBatch(env,packet,action);
-    if (action==='corrected'&&!saved.reviewForwardedAt&&bridgeReady(env,'MAIL')&&(input.foremanEmail||saved.project.foremanEmail)) {
+    if (action==='corrected'&&!saved.reviewForwardedAt&&mailReady(env)&&(input.foremanEmail||saved.project.foremanEmail)) {
       try {return await forwardReview(env,saved,input,actor);} catch (error) {return {...saved,forwardError:error.message};}
     }
     return saved;
@@ -394,15 +407,15 @@ async function closingData(env,projectId) {
 }
 function mailSettings(input) {
   const mail={};
-  for(const key of ['sender','smtpHost','smtpUser','smtpSecurity','imapHost','imapUser','imapSecurity','imapFolder']) mail[key]=t(input[key],180);
+  for(const key of ['sender','senderName','imapHost','imapUser','imapSecurity','imapFolder']) mail[key]=t(input[key],180);
   mail.imapFolder=imapMailbox(mail.imapFolder);
   const hostname=/^[a-z0-9][a-z0-9.-]*$/i;
-  requireThat((!mail.sender||validAddress(mail.sender))&&[mail.smtpHost,mail.imapHost].filter(Boolean).every(v=>hostname.test(v)),'Bitte Postfach und Servernamen prüfen.');
-  for (const field of ['smtpPort','imapPort']) {
+  requireThat((!mail.sender||validAddress(mail.sender))&&[mail.imapHost].filter(Boolean).every(v=>hostname.test(v)),'Bitte Postfach und Servernamen prüfen.');
+  for (const field of ['imapPort']) {
     mail[field]=Number(input[field]);
     requireThat(Number.isInteger(mail[field])&&mail[field]>0&&mail[field]<=65535,'Bitte gültige Mailserver-Ports eingeben.');
   }
-  requireThat(['tls','starttls'].includes(mail.smtpSecurity)&&['tls','starttls'].includes(mail.imapSecurity),'Bitte eine TLS-Option auswählen.');
+  requireThat(['tls','starttls'].includes(mail.imapSecurity),'Bitte eine TLS-Option auswählen.');
   return mail;
 }
 async function fileObject(env,meta,download) {
@@ -427,7 +440,7 @@ async function api(request,env,actor) {
   const url=new URL(request.url), p=url.pathname, method=request.method;
   const body=()=>request.json();
   const download=url.searchParams.get('download')==='1';
-  if (p==='/api/settings'&&method==='GET') return json({mail:await cfg(env,'mail'),mailer:bridgeReady(env,'MAIL'),ocr:bridgeReady(env,'OCR')});
+  if (p==='/api/settings'&&method==='GET') return json({mail:await cfg(env,'mail'),mailer:mailReady(env),ocr:bridgeReady(env,'OCR')});
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
     requireThat(input.kind==='mail','Diese Einstellung ist unbekannt.');

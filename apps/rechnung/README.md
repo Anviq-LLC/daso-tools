@@ -28,7 +28,8 @@ Workers Builds on `main` with root directory `apps/rechnung`. The build applies 
 
 ## Mail
 
-Sending and fetching replies need `integration/bridge.py` running on a host with HTTPS, and the secrets
-`MAIL_BRIDGE_URL` and `MAIL_BRIDGE_TOKEN` on the Worker. The mailbox itself is configured under Einstellungen.
-Until then a dispatch can be recorded by hand. Optional reading of returned documents uses `OCR_BRIDGE_URL`
-and `OCR_BRIDGE_TOKEN`.
+Customer mails go out through Resend. Set the secret `RESEND_API_KEY` on the Worker
+(`pnpm wrangler secret put RESEND_API_KEY`); the sender must be an address of the verified domain dasoluft.com
+and is set under Einstellungen together with the sender name. Customer replies reach that mailbox.
+Reading the mailbox (IMAP) and optional reading of returned documents use the bridge in `integration/bridge.py`
+(`MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `OCR_BRIDGE_URL`, `OCR_BRIDGE_TOKEN`) and are not connected yet.

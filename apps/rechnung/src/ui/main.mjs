@@ -140,7 +140,7 @@ function dispatchDetail(p) {
     '<div class="wide">'+fieldText('Nachricht','message',p.message,'rows="14" required')+'</div>'+
     '<div class="wide row"><button class="btn primary">'+(p.status==='sending'?'Versand fortsetzen':'An Kunden senden')+'</button>'+
     (p.status==='draft'?btn('Versand dokumentieren','status','','data-mode="historical"')+btn('Entwurf auflösen','drop','danger'):'')+
-    '</div></form>'+(state.settings?.mailer===false?'<p class="small">SMTP-Verbindung in den Einstellungen erforderlich.</p>':'')+'</section>':'';
+    '</div></form>'+(state.settings?.mailer===false?'<p class="small">Versand in den Einstellungen einrichten.</p>':'')+'</section>':'';
   const replyRows=(p.replies??[]).map(r=>'<div class="reply-box"><strong>'+esc(r.name||r.subject||'Rücklauf')+'</strong><p class="small">'+esc([r.sender,date(r.receivedAt),r.subject===r.name?'':r.subject].filter(Boolean).join(' · '))+'</p>'+
     (r.text?'<details class="details"><summary>Nachricht / Vermerk</summary><p class="small">'+esc(r.text).replaceAll('\n','<br>')+'</p></details>':'')+
     r.attachments.map(f=>fileRow(f.name,pathFor(p,'replies/'+encodeURIComponent(r.id)+'/'+f.index),mb(f.size),kindOfAttachment(f),
@@ -235,12 +235,12 @@ function settingsPage() {
   const folder=imapMailbox(m.imapFolder);
   return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+
     '<div class="stack">'+
-    '<section class="panel block"><div class="row spread space"><h2>Versandpostfach</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
+    '<section class="panel block"><div class="row spread space"><h2>Versand und Absender</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
     '<p class="small space">Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner für Aufmaße.</p>'+
-    '<form class="field-grid" data-form="mail">'+field('Postfach / Absender','sender',m.sender,'type="email"')+field('Eingangsordner für Aufmaße','imapFolder',folder==='INBOX'?'Posteingang':folder)+
-    field('SMTP-Server','smtpHost',m.smtpHost,'placeholder="ihr-kas-login.kasserver.com"')+field('SMTP-Benutzer','smtpUser',m.smtpUser)+field('SMTP-Port','smtpPort',m.smtpPort||465,'type="number" required')+securitySelect('SMTP-Verschlüsselung','smtpSecurity',m.smtpSecurity||'tls')+
-    field('IMAP-Server','imapHost',m.imapHost,'placeholder="ihr-kas-login.kasserver.com"')+field('IMAP-Benutzer','imapUser',m.imapUser)+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+
-    '<div class="row wide"><button class="btn primary">Postfach speichern</button></div></form><p class="small">Zugangsdaten liegen als Secrets im SMTP-/IMAP-Dienst.</p></section>'+
+    '<form class="field-grid" data-form="mail">'+field('Absender-Name','senderName',m.senderName||'Daso Lüftungsbau GmbH')+field('Absender-Adresse (@dasoluft.com)','sender',m.sender,'type="email"')+
+    field('Eingangsordner für Aufmaße (Rücklauf)','imapFolder',folder==='INBOX'?'Posteingang':folder)+
+    field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="ihr-kas-login.kasserver.com"')+field('IMAP-Benutzer','imapUser',m.imapUser)+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+
+    '<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Der Betreff lautet „Daso Lüftungsbau GmbH - Aufmaß Projekt Zeitraum“. Antworten von Kunden gehen an die Absender-Adresse. Das automatische Auslesen des Postfachs ist noch nicht angeschlossen.</p></section>'+
     '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div><p class="small">PDFs und Fotos können im Versand manuell eingelesen werden. Der Lesedienst liefert Vorschläge für gedruckte und handschriftlich korrigierte Positionen.</p></section>'+
     '</div>';
 }

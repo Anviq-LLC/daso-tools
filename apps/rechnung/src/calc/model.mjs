@@ -72,11 +72,15 @@ export const addressList = value => [...new Set(String(value ?? '').trim().split
 export const validAddress = address => /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(address);
 export const safeFilename = input => String(input).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9.-]+/gi,'-').replace(/^-|-$/g,'').slice(0,125) || 'Aufmass';
 export const downloadName = (input, fallback='Aufmass.pdf') => String(input??'').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g,'-').trim().replace(/[. ]+$/g,'') || fallback;
-export function measurementFilename({fromWeek,toWeek,project}, index=0, parts=1) {
+function periodLabel({fromWeek,toWeek}) {
   const [year,week]=fromWeek.split('-W'), [endYear,endWeek]=(toWeek||fromWeek).split('-W');
-  const period=week===endWeek&&year===endYear ? 'KW '+week
+  return week===endWeek&&year===endYear ? 'KW '+week
     : year===endYear ? 'KW '+week+'-'+endWeek
     : 'KW '+week+' '+year+' bis KW '+endWeek+' '+endYear;
+}
+export const measurementSubject=({fromWeek,toWeek,project})=>'Daso Lüftungsbau GmbH - Aufmaß '+project.name+' '+periodLabel({fromWeek,toWeek});
+export function measurementFilename({fromWeek,toWeek,project}, index=0, parts=1) {
+  const period=periodLabel({fromWeek,toWeek});
   const projectName=downloadName(project.name,'Projekt').slice(0,135).trimEnd().replace(/[. ]+$/g,'');
   return [period,projectName,...(parts>1?['Teil '+(index+1)]:[]),'Daso'].join(' - ')+'.pdf';
 }

@@ -122,7 +122,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     const batch=await get('/api/packets','POST',form),base='/api/packets/'+batch.id;
     assert.equal(batch.status,'draft');
     assert.equal(batch.parts[0].name,'KW 48 - Musterprojekt - Daso.pdf');
-    assert.equal(batch.subject,'KW 48 - Musterprojekt - Daso');
+    assert.equal(batch.subject,'Daso Lüftungsbau GmbH - Aufmaß Musterprojekt KW 48');
     assert.match(batch.message,/Lukasz Gbel/);
     assert.deepEqual(batch.to,['bauleitung@example.test','zweite@example.test']);
     const saved=await req(base+'/parts/0?download=1');
