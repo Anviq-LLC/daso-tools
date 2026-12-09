@@ -82,7 +82,6 @@ export function importAufmass(
           continue;
         }
         out.revenue.push(...dayRevenue);
-        if (requirePersonalAllocation) out.warnings.push(`${label} ${dayKey}: vorläufig gleich verteilt.`);
       }
     }
   }

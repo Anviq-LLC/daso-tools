@@ -1,0 +1,86 @@
+import PostalMime from 'postal-mime';
+import {openImap} from './imap.mjs';
+import {sendSmtp} from './smtp.mjs';
+import {buildMessage} from './message.mjs';
+
+const REFERENCE=/\[AV-[0-9A-F]{12}\]/gi;
+const FORMATS=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
+const bytesToBase64=bytes=>{let out='';for(let i=0;i<bytes.length;i+=12288)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+12288)));return out;};
+
+export function projectFolders(base,sep,project) {
+  const name=project.name.normalize('NFC').replaceAll(sep,sep==='·'?'–':'·').replace(/[\x00-\x1f\x7f*%]/g,' ').trim()||project.id;
+  const sent=base+sep+name;
+  return {sent,returned:sent+' Rücklauf Kunde'};
+}
+const hasMessageId=async(imap,folder,id)=>{await imap.select(folder,true);return (await imap.search('HEADER Message-ID '+JSON.stringify(id))).length>0;};
+
+// Sends through SMTP, then files a copy in the project folder when an IMAP login is available.
+export async function sendAndFile({open,settings,password,mail,project}) {
+  const domain=settings.sender.split('@')[1];
+  const messageId='<av.'+mail.key.replace(/[^a-zA-Z0-9_-]/g,'_')+'@'+domain+'>';
+  const message=buildMessage({from:settings.sender,fromName:settings.senderName,to:mail.to,cc:mail.cc,subject:mail.subject,text:mail.text,attachments:mail.attachments,messageId});
+  if (message.length>(settings.messageLimit??36_000_000)) throw Object.assign(new Error('size'),{userMessage:'Die E-Mail ist zu groß. Bitte die PDF-Datei in kleinere Teile aufteilen.'});
+  const io=await open({host:settings.smtpHost,port:settings.smtpPort,security:settings.smtpSecurity});
+  await sendSmtp(io,{host:settings.smtpHost,security:settings.smtpSecurity,user:settings.smtpUser||settings.sender,password,sender:settings.sender,
+    recipients:[...mail.to,...(mail.cc??[])],message},mail.submitted);
+  let filed=true;
+  if (project&&settings.imapHost) {
+    try {
+      const imap=await openImap(await open({host:settings.imapHost,port:settings.imapPort,security:settings.imapSecurity}),{security:settings.imapSecurity,user:settings.imapUser||settings.sender,password});
+      try {
+        const sep=await imap.separator(), {sent}=projectFolders(settings.imapFolder||'INBOX',sep,project);
+        await imap.ensure(sent);
+        if (!(await hasMessageId(imap,sent,messageId))) await imap.append(sent,message);
+      } finally {await imap.logout();}
+    } catch {filed=false;}
+  }
+  return {messageId,filed};
+}
+
+// Reads recent mail for the pending batches, files replies in the project folder and returns the new ones.
+export async function readReplies({open,settings,password,batches}) {
+  const imap=await openImap(await open({host:settings.imapHost,port:settings.imapPort,security:settings.imapSecurity}),{security:settings.imapSecurity,user:settings.imapUser||settings.sender,password});
+  const messages=[];let unmatched=0,bytesLeft=16_000_000;
+  try {
+    const base=settings.imapFolder||'INBOX';
+    await imap.select(base,true);
+    const since=new Date(Date.now()-45*864e5), months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const uids=(await imap.search('SINCE '+since.getUTCDate()+'-'+months[since.getUTCMonth()]+'-'+since.getUTCFullYear())).slice(-30).reverse();
+    const sep=await imap.separator(), targets=new Map(), found=[];
+    for (const uid of uids) {
+      const raw=await imap.fetch(uid);
+      if (!raw) continue;
+      const mail=await PostalMime.parse(raw);
+      const sender=(mail.from?.address||'').toLowerCase();
+      if (sender===settings.sender.toLowerCase()) continue;
+      const references=(String(mail.references||'')+' '+String(mail.inReplyTo||'')).match(/<[^>]+>/g)??[];
+      const subject=mail.subject||'', text=(mail.text||'').slice(0,12000);
+      const codes=new Set((subject+'\n'+text).toUpperCase().match(REFERENCE)??[]);
+      if (!references.length&&!codes.size) continue;
+      const byId=batches.filter(batch=>references.some(ref=>batch.messageIds.includes(ref)));
+      const batch=byId.length===1?byId[0]:byId.length?null:codes.size===1?batches.find(item=>'['+item.ref+']'===[...codes][0]):null;
+      if (!batch) {unmatched++;continue;}
+      const id=mail.messageId||'imap:'+uid;
+      const folders=projectFolders(base,sep,batch.project);
+      if (!targets.has(folders.returned)) {await imap.ensure(folders.returned);targets.set(folders.returned,true);}
+      found.push({uid,batch,id,mail,sender,subject,text,references,folder:folders.returned});
+    }
+    for (const item of found) {
+      await imap.select(item.folder,true);
+      const copied=(await imap.search('HEADER Message-ID '+JSON.stringify(item.id))).length>0;
+      await imap.select(base,true);
+      if (!copied) await imap.copy(item.uid,item.folder);
+      if (item.batch.knownReplies.includes(item.id)) continue;
+      const attachments=[];
+      for (const part of item.mail.attachments??[]) {
+        const content=new Uint8Array(part.content);
+        if (!FORMATS.has(part.mimeType)||!content.length||content.length>Math.min(bytesLeft,10_000_000)) continue;
+        bytesLeft-=content.length;
+        attachments.push({type:part.mimeType,name:part.filename||'Ruecklauf',content:bytesToBase64(content)});
+      }
+      messages.push({id:item.id,sender:item.sender,packetId:item.batch.id,subject:item.subject,references:item.references,attachments,
+        receivedAt:item.mail.date?new Date(item.mail.date).toISOString():new Date().toISOString(),text:item.text});
+    }
+  } finally {await imap.logout();}
+  return {messages,unmatched};
+}

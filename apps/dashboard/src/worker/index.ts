@@ -10,6 +10,7 @@ import { knownFirmNames, loadFirmDirectory, resolveWith } from './firms.ts';
 import { toCsv } from './export.ts';
 import { sha256Hex } from '../api/guard.ts';
 import { employeeMonth } from './employee-month.ts';
+import { openInvoices } from './invoices.ts';
 
 const SECURITY = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -448,6 +449,10 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (p === '/api/employee-month' && method === 'GET') {
     need(can.personnel(who));
     return reply(await employeeMonth(env, month(q.get('month')), text(q.get('id'), 100)));
+  }
+  if (p === '/api/open-invoices' && method === 'GET') {
+    need(can.costs(who));
+    return reply(await openInvoices(env, berlinToday()));
   }
   if (p === '/api/audit') { need(can.rules(who)); return reply((await env.DB.prepare('SELECT at, actor, action, detail FROM audit ORDER BY at DESC LIMIT 200').all()).results); }
 

@@ -24,7 +24,7 @@ export async function loadSettings(env: Env): Promise<Settings & { equalSplit: b
     rates: j('rates', DEFAULT_SETTINGS.rates), tiers: j('tiers', DEFAULT_SETTINGS.tiers), holidays: j('holidays', []),
     absenceThreshold: j('absenceThreshold', DEFAULT_SETTINGS.absenceThreshold), saturdayRate: j('saturdayRate', 40),
     nightPct: j('nightPct', 25), sundayPct: j('sundayPct', 100), holidayPct: j('holidayPct', 150),
-    equalSplit: j('equalSplit', false),
+    equalSplit: j('equalSplit', true),
   };
 }
 

@@ -8,11 +8,12 @@ import { Projects } from './pages/Projects.tsx';
 import { Year } from './pages/Year.tsx';
 import { Costs } from './pages/Costs.tsx';
 import { Bwa } from './pages/Bwa.tsx';
+import { Invoices } from './pages/Invoices.tsx';
 import { Settings } from './pages/Settings.tsx';
 import type { AccountingReport } from '../calc/accounting-pdf.ts';
 import { accountingMonths } from '../calc/accounting-history.ts';
 
-const TABS = ['Übersicht', 'Mitarbeiter', 'Subs', 'Projekte', 'Jahr', 'Kosten', 'BWA/SuSa', 'Einstellungen'] as const;
+const TABS = ['Übersicht', 'Mitarbeiter', 'Subs', 'Projekte', 'Jahr', 'Kosten', 'Rechnungen', 'BWA/SuSa', 'Einstellungen'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -47,7 +48,7 @@ export function App() {
     setBusy(false);
   };
   const canWrite = me?.role === 'gf' || me?.role === 'buchhaltung';
-  const needsMonth = tab !== 'Jahr' && tab !== 'Einstellungen' && tab !== 'BWA/SuSa' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Mitarbeiter' && tab !== 'Projekte';
+  const needsMonth = tab !== 'Jahr' && tab !== 'Einstellungen' && tab !== 'BWA/SuSa' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Mitarbeiter' && tab !== 'Projekte';
 
   return (
     <>
@@ -56,7 +57,7 @@ export function App() {
           <img src="/daso-logo.png" alt="DaSO" />
           <div><strong>DaSO Dashboard</strong><span>Umsatz, Personal und Kosten</span></div>
         </a>
-        <nav>{TABS.map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
+        <nav>{TABS.filter((t) => t !== 'Rechnungen' || canWrite).map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
         {me && <div className="who">{me.email}<br />{me.developer ? 'Entwickler' : { gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung', viewer: 'Lesezugriff' }[me.role]}</div>}
         <a className={'logout' + (me ? '' : ' alone')} href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
@@ -86,6 +87,7 @@ export function App() {
         {tab === 'Projekte' && <Projects canEdit={canWrite} />}
         {tab === 'Jahr' && me && <Year year={Number((month || me.today).slice(0, 4))} accounting={history} reports={reports} />}
         {tab === 'Kosten' && me && <Costs me={me} month={month} onChange={load} reports={reports} onAccounting={() => setTab('BWA/SuSa')} />}
+        {tab === 'Rechnungen' && <Invoices />}
         {tab === 'BWA/SuSa' && me && <Bwa me={me} month={month} onChange={() => { load(); setBooksVersion((v) => v + 1); }} />}
         {tab === 'Einstellungen' && me && <Settings me={me} month={month} />}
       </main>

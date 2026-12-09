@@ -5,6 +5,14 @@ import {accessEmail,allowed} from './auth.mjs';
 import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
+import {dunningRules,stageLabels} from '../calc/dunning.mjs';
+import {buildOpenItems} from '../calc/open-items.mjs';
+import {openSocket} from '../mail/sockets.mjs';
+import {checkSmtp} from '../mail/smtp.mjs';
+import {openImap} from '../mail/imap.mjs';
+import {readReplies,sendAndFile} from '../mail/mailbox.mjs';
+import {open as unseal,seal} from '../mail/secret.mjs';
+import {PROVIDERS,readDocument} from '../mail/vision.mjs';
 
 const byteLimit=24_000_000;
 // Pay and cost figures the PDF export never prints; Büro staff must not receive them.
@@ -153,7 +161,23 @@ async function saveNewPacket(env,request,actor) {
     throw error;
   }
 }
-const mailReady=env=>!!(env.RESEND_API_KEY||(env.MAIL_BRIDGE_URL&&env.MAIL_BRIDGE_TOKEN));
+const nativeMail=mail=>!!(mail?.smtpHost&&mail.passwordSealed);
+const mailReady=(env,mail)=>nativeMail(mail)||!!(env.RESEND_API_KEY||(env.MAIL_BRIDGE_URL&&env.MAIL_BRIDGE_TOKEN));
+const serviceError=error=>error instanceof UserError?error:new UserError(error.userMessage||'Der Mailserver ist nicht erreichbar.',502);
+async function deliverSmtp(env,mail,{key,to,cc=[],subject,text,attachments,project}) {
+  const ledger=await cfg(env,'send:'+key);
+  if (ledger.status==='sent') return {messageId:ledger.messageId};
+  requireThat(ledger.status!=='pending','Ein Versandversuch ist noch ungeklärt. Bitte im Postfach prüfen, ob die E-Mail angekommen ist.',409);
+  const password=await unseal(env,mail.passwordSealed).catch(error=>{throw serviceError(error);});
+  try {
+    const result=await sendAndFile({open:openSocket,settings:mail,password,project,mail:{key,to,cc,subject,text,attachments,submitted:()=>setCfg(env,'send:'+key,{status:'pending'})}});
+    await setCfg(env,'send:'+key,{status:'sent',messageId:result.messageId});
+    return {messageId:result.messageId};
+  } catch (error) {
+    if (error.rejected) await setCfg(env,'send:'+key,{});
+    throw serviceError(error);
+  }
+}
 function bridgeReady(env,kind) {
   return kind==='OCR' ? !!(env.OCR_BRIDGE_URL && env.OCR_BRIDGE_TOKEN) : !!(env.MAIL_BRIDGE_URL && env.MAIL_BRIDGE_TOKEN);
 }
@@ -179,8 +203,9 @@ async function serializedFile(env,file) {
   requireThat(obj,'Die gespeicherte Datei fehlt.',404);
   return {name:file.name,type:file.type||'application/pdf',content:base64(new Uint8Array(await obj.arrayBuffer()))};
 }
-// Resend sends from a verified dasoluft.com address; replies go to the same mailbox.
+// Mail goes through the saved SMTP login, else Resend (verified dasoluft.com sender; replies go to the same mailbox), else the bridge.
 export async function deliver(env,mail,{key,to,cc,subject,text,attachments,...rest}) {
+  if (nativeMail(mail)) return deliverSmtp(env,mail,{key,to,cc,subject,text,attachments,project:rest.project});
   if (!env.RESEND_API_KEY) return bridge(env,'MAIL','/project-send',{mail,key,to,cc,subject,text,attachments,...rest});
   requireThat(/@dasoluft\.com$/i.test(mail.sender||''),'Der Absender muss eine Adresse @dasoluft.com sein.',409);
   const from=(mail.senderName||'Daso Lüftungsbau GmbH').replace(/[<>"\r\n]/g,'')+' <'+mail.sender+'>';
@@ -195,7 +220,7 @@ function event(packet,name,actor,detail='') {packet.timeline=[...(packet.timelin
 async function sendPacket(env,packet,input,actor) {
   requireThat(['draft','sending'].includes(packet.status),'Dieses Aufmaß wurde bereits versendet.',409);
   const mail=await cfg(env,'mail');
-  requireThat(mailReady(env)&&mail.sender&&(env.RESEND_API_KEY||mail.imapHost),'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
+  requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
   mail.imapFolder=imapMailbox(mail.imapFolder);
   const to=validateAddresses(input.to,true),cc=validateAddresses(input.cc),message=t(input.message,12000);
   requireThat(message,'Bitte die Nachricht ergänzen.');
@@ -238,7 +263,9 @@ async function syncMailbox(env,actor) {
   const pending=(await all(env,"SELECT * FROM batches WHERE state IN ('sending','sent','received','corrected','approved')")).map(parse);
   const batches=pending.map(p=>({id:p.id,ref:p.ref,project:{id:p.projectId,name:p.project.name},
     messageIds:p.delivery?.messageIds?.filter(Boolean)??[],knownReplies:(p.replies??[]).map(reply=>reply.id)}));
-  const result=await bridge(env,'MAIL','/project-inbox',{mail,batches});
+  const result=nativeMail(mail)
+    ?await readReplies({open:openSocket,settings:mail,password:await unseal(env,mail.passwordSealed),batches}).catch(error=>{throw serviceError(error);})
+    :await bridge(env,'MAIL','/project-inbox',{mail,batches});
   const allowed=new Set(batches.map(batch=>batch.id));
   let matched=0;
   for (const reply of (result.messages??[]).slice(0,40)) {
@@ -311,7 +338,7 @@ async function classify(env,packet,input,actor) {
     event(packet,action==='approved'?'Ohne Korrektur bestätigt':'Mit Korrektur zurück',actor,t(input.note));
     if(action==='corrected' && packet.status!=='corrected') packet.reviewForwardedAt=null;
     const saved=await updateBatch(env,packet,action);
-    if (action==='corrected'&&!saved.reviewForwardedAt&&mailReady(env)&&(input.foremanEmail||saved.project.foremanEmail)) {
+    if (action==='corrected'&&!saved.reviewForwardedAt&&mailReady(env,await cfg(env,'mail'))&&(input.foremanEmail||saved.project.foremanEmail)) {
       try {return await forwardReview(env,saved,input,actor);} catch (error) {return {...saved,forwardError:error.message};}
     }
     return saved;
@@ -379,6 +406,37 @@ async function bookInvoice(env,packet,input,actor) {
   }
   return updateBatch(env,packet);
 }
+// Open invoices with their dunning stage, plus Aufmaße that went out but are not invoiced yet.
+export async function openItems(env,now=today()) {
+  const [rows,projects,saved]=await Promise.all([
+    all(env,"SELECT * FROM batches WHERE state IN ('billed','sent','received','corrected','approved') ORDER BY created_at"),
+    projectsFor(env).then(r=>new Map(r.projects.map(project=>[project.id,project]))).catch(()=>new Map()),
+    cfg(env,'dunning')
+  ]);
+  const rules=dunningRules(saved);
+  const {items,pending}=buildOpenItems(rows.map(parse),projects,rules,now);
+  return {rules,today:now,labels:stageLabels,items,pending};
+}
+const dunningText={
+  reminder:project=>'Guten Tag,\n\nzu unserer Rechnung für '+project+' konnten wir noch keinen Zahlungseingang feststellen. Vielleicht hat sich die Zahlung mit diesem Schreiben überschnitten. Andernfalls bitten wir um Überweisung des offenen Betrags.\n\nViele Grüße\nDaso Lüftungsbau GmbH',
+  first:project=>'Guten Tag,\n\ntrotz unserer Zahlungserinnerung ist die Rechnung für '+project+' weiterhin offen. Wir bitten um Zahlung des offenen Betrags innerhalb der nächsten 7 Tage.\n\nViele Grüße\nDaso Lüftungsbau GmbH',
+  second:project=>'Guten Tag,\n\ndie Rechnung für '+project+' ist trotz Erinnerung und Mahnung weiterhin offen. Wir fordern Sie auf, den offenen Betrag umgehend zu überweisen.\n\nViele Grüße\nDaso Lüftungsbau GmbH'
+};
+async function sendDunning(env,packet,input,actor) {
+  requireThat(packet.status==='billed'&&packet.invoice,'Zu diesem Aufmaß gibt es keine Rechnung.',409);
+  const item=(await openItems(env)).items.find(row=>row.id===packet.id);
+  requireThat(item,'Diese Rechnung ist nicht offen.',409);
+  requireThat(item.next&&item.next===input.stage,'Diese Stufe ist nicht fällig oder wurde bereits gesendet.',409);
+  const mail=await cfg(env,'mail');
+  requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
+  const to=validateAddresses(input.to||item.invoiceTo,true);
+  const subject='Daso Lüftungsbau GmbH - '+stageLabels[item.next]+' Rechnung '+(item.reference||item.project);
+  const result=await deliver(env,mail,{key:packet.id+'-dunning-'+item.next,to,cc:[],subject,text:dunningText[item.next](item.project),attachments:[]});
+  requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
+  packet.invoice.dunning=[...(packet.invoice.dunning??[]),{stage:item.next,at:stamp(),actor,to}];
+  event(packet,stageLabels[item.next]+' versendet',actor,to.join(', '));
+  return updateBatch(env,packet);
+}
 async function closingData(env,projectId) {
   const [batches,marks,draft]=await Promise.all([
     all(env,'SELECT * FROM batches WHERE project_id=? ORDER BY created_at',projectId),
@@ -407,15 +465,19 @@ async function closingData(env,projectId) {
 }
 function mailSettings(input) {
   const mail={};
-  for(const key of ['sender','senderName','imapHost','imapUser','imapSecurity','imapFolder']) mail[key]=t(input[key],180);
+  for(const key of ['sender','senderName','imapHost','imapUser','imapSecurity','imapFolder','smtpHost','smtpUser','smtpSecurity']) mail[key]=t(input[key],180);
   mail.imapFolder=imapMailbox(mail.imapFolder);
   const hostname=/^[a-z0-9][a-z0-9.-]*$/i;
-  requireThat((!mail.sender||validAddress(mail.sender))&&[mail.imapHost].filter(Boolean).every(v=>hostname.test(v)),'Bitte Postfach und Servernamen prüfen.');
+  requireThat((!mail.sender||validAddress(mail.sender))&&[mail.imapHost,mail.smtpHost].filter(Boolean).every(v=>hostname.test(v)),'Bitte Postfach und Servernamen prüfen.');
   for (const field of ['imapPort']) {
     mail[field]=Number(input[field]);
     requireThat(Number.isInteger(mail[field])&&mail[field]>0&&mail[field]<=65535,'Bitte gültige Mailserver-Ports eingeben.');
   }
   requireThat(['tls','starttls'].includes(mail.imapSecurity),'Bitte eine TLS-Option auswählen.');
+  if (mail.smtpHost) {
+    mail.smtpPort=Number(input.smtpPort);
+    requireThat(Number.isInteger(mail.smtpPort)&&mail.smtpPort>0&&mail.smtpPort<=65535&&['tls','starttls'].includes(mail.smtpSecurity),'Bitte den SMTP-Port und die Verschlüsselung prüfen.');
+  }
   return mail;
 }
 async function fileObject(env,meta,download) {
@@ -430,21 +492,64 @@ async function ocrReply(env,packet,input) {
   requireThat(attachment,'Bitte eine Datei im Rücklauf auswählen.');
   requireThat(attachment.size<=14_000_000,'Bitte für die Texterkennung eine Datei bis 14 MB verwenden.');
   const rows=packet.correctedLines??packet.lines;
-  const result=await bridge(env,'OCR','/read',{attachment:await serializedFile(env,attachment),
-    positions:rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}))});
+  const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
+  const request={attachment:await serializedFile(env,attachment),
+    positions:rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}))};
+  const result=key
+    ?await readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model},request).catch(error=>{throw serviceError(error);})
+    :await bridge(env,'OCR','/read',request);
   return {summary:t(result.summary,2500),proposals:(Array.isArray(result.proposals)?result.proposals:[]).slice(0,300).filter(p=>
     Number.isInteger(p.index)&&p.index>=0&&p.index<rows.length).map(p=>({index:p.index,quantity:Number.isFinite(p.quantity)?p.quantity:null,
       price:Number.isSafeInteger(p.price)?p.price:null,evidence:t(p.evidence,600),confidence:t(p.confidence,30)}))};
+}
+async function saveMail(env,input) {
+  const previous=await cfg(env,'mail'), next=mailSettings(input), password=String(input.password??'');
+  if (password) next.passwordSealed=await seal(env,password).catch(error=>{throw serviceError(error);});
+  else if (previous.passwordSealed) next.passwordSealed=previous.passwordSealed;
+  await setCfg(env,'mail',next);
+}
+async function saveVision(env,input) {
+  const previous=await cfg(env,'vision'), keys={...previous.keys};
+  requireThat(input.provider in PROVIDERS,'Bitte einen Anbieter auswählen.');
+  for (const name of Object.keys(PROVIDERS)) {
+    const value=String(input.keys?.[name]??'').trim();
+    if (input.remove?.includes(name)) delete keys[name];
+    else if (value) keys[name]=await seal(env,value).catch(error=>{throw serviceError(error);});
+  }
+  await setCfg(env,'vision',{provider:input.provider,model:t(input.model,80),keys});
+}
+async function settingsView(env) {
+  const {passwordSealed,...mail}=await cfg(env,'mail'), vision=await cfg(env,'vision'), full={...mail,passwordSealed};
+  return {dunning:dunningRules(await cfg(env,'dunning')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
+    ocr:!!vision.keys?.[vision.provider]||bridgeReady(env,'OCR'),providers:PROVIDERS,
+    vision:{provider:vision.provider||'anthropic',model:vision.model||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))}};
+}
+// Logs in to SMTP and IMAP with the saved settings without sending anything.
+async function testMailbox(env) {
+  const mail=await cfg(env,'mail');
+  requireThat(mail.passwordSealed,'Bitte zuerst das Postfach-Passwort speichern.',409);
+  const password=await unseal(env,mail.passwordSealed).catch(error=>{throw serviceError(error);}), result={};
+  const step=async(name,run)=>{try{await run();result[name]='ok';}catch(error){result[name]=error.userMessage||'Verbindung nicht möglich.';}};
+  if (mail.smtpHost) await step('smtp',async()=>checkSmtp(await openSocket({host:mail.smtpHost,port:mail.smtpPort,security:mail.smtpSecurity}),{security:mail.smtpSecurity,user:mail.smtpUser||mail.sender,password}));
+  if (mail.imapHost) await step('imap',async()=>{
+    const imap=await openImap(await openSocket({host:mail.imapHost,port:mail.imapPort,security:mail.imapSecurity}),{security:mail.imapSecurity,user:mail.imapUser||mail.sender,password});
+    try {await imap.select(imapMailbox(mail.imapFolder),true);} finally {await imap.logout();}
+  });
+  return result;
 }
 async function api(request,env,actor) {
   const url=new URL(request.url), p=url.pathname, method=request.method;
   const body=()=>request.json();
   const download=url.searchParams.get('download')==='1';
-  if (p==='/api/settings'&&method==='GET') return json({mail:await cfg(env,'mail'),mailer:mailReady(env),ocr:bridgeReady(env,'OCR')});
+  if (p==='/api/open-items'&&method==='GET') return json(await openItems(env));
+  if (p==='/api/settings'&&method==='GET') return json(await settingsView(env));
+  if (p==='/api/settings/test'&&method==='POST') return json(await testMailbox(env));
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
-    requireThat(input.kind==='mail','Diese Einstellung ist unbekannt.');
-    await setCfg(env,'mail',mailSettings(input.mail??{}));
+    requireThat(['mail','dunning','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
+    if(input.kind==='dunning') await setCfg(env,'dunning',dunningRules(Object.fromEntries(Object.entries(input.dunning??{}).map(([key,value])=>[key,Number(value)]))));
+    else if(input.kind==='vision') await saveVision(env,input.vision??{});
+    else await saveMail(env,input.mail??{});
     return json({ok:true});
   }
   if (p==='/api/measurements'&&method==='GET') {
@@ -508,6 +613,7 @@ async function api(request,env,actor) {
     if(method==='GET'&&!action) return json(publicPacket(packet));
     if(method==='POST'&&action==='send') return json(await sendPacket(env,packet,await body(),actor));
     if(method==='POST'&&action==='status') return json(publicPacket(await classify(env,packet,await body(),actor)));
+    if(method==='POST'&&action==='dunning') return json(publicPacket(await sendDunning(env,packet,await body(),actor)));
     if(method==='POST'&&action==='payments') return json(publicPacket(await bookInvoice(env,packet,await body(),actor)));
     if(method==='POST'&&action==='ocr') return json(await ocrReply(env,packet,await body()));
     if(method==='DELETE'&&!action) {
@@ -544,7 +650,12 @@ async function api(request,env,actor) {
   throw new UserError('Die Funktion ist nicht verfügbar.',404);
 }
 const CSP="default-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'";
-export default {async fetch(request,env){
+export default {
+async scheduled(event,env,ctx){
+  const mail=await cfg(env,'mail');
+  if (nativeMail(mail)&&mail.imapHost) ctx.waitUntil(syncMailbox(env,'Automatik').catch(()=>{}));
+},
+async fetch(request,env){
   const url=new URL(request.url);
   try {
     const actor=await accessEmail(request,env);

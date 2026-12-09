@@ -8,6 +8,7 @@
   "workers_dev": true,
   "routes": [{ "pattern": "rechnung.dasoluft.com", "custom_domain": true }],
   "observability": { "enabled": true },
+  "triggers": { "crons": ["*/15 * * * *"] },
   "build": { "command": "pnpm run build && node scripts/migrate.mjs" },
   "vars": {
     "CF_ACCESS_TEAM_DOMAIN": "dasoluft.cloudflareaccess.com",

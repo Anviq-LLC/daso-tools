@@ -13,7 +13,7 @@ const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
   data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
-const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['settings','Einstellungen']];
+const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['open','Offene Posten'],['settings','Einstellungen']];
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -229,23 +229,54 @@ function packetPage(tab) {
 function securitySelect(label,name,val) {
   return '<label>'+label+'<select name="'+name+'"><option value="tls" '+(val!=='starttls'?'selected':'')+'>TLS</option><option value="starttls" '+(val==='starttls'?'selected':'')+'>STARTTLS</option></select></label>';
 }
+const stageClass={ok:'ok',overdue:'warn',reminder:'warn',first:'bad',second:'bad'};
+function openPage() {
+  const o=state.open;
+  if(state.loading||!o)return shell('Offene Posten','Offene Rechnungen je Kunde mit Mahnstufe.')+empty(state.loading?'Offene Posten werden geladen …':'Offene Posten konnten nicht geladen werden.');
+  const customers=[...new Set([...o.items,...o.pending].map(row=>row.customer||'Ohne Kunde'))].sort();
+  const sections=customers.map(customer=>{
+    const items=o.items.filter(row=>(row.customer||'Ohne Kunde')===customer), pending=o.pending.filter(row=>(row.customer||'Ohne Kunde')===customer);
+    const open=items.reduce((n,row)=>n+row.open,0);
+    return '<section class="panel block"><div class="row spread space"><h2>'+esc(customer)+'</h2><strong>'+euro(open)+' offen</strong></div>'+
+      (items.length?'<div class="table-wrap"><table><thead><tr><th>Rechnung</th><th>Datum</th><th>Betrag</th><th>Offen</th><th>Tage offen</th><th>Status</th><th></th></tr></thead><tbody>'+
+        items.map(row=>'<tr><td>'+esc(row.reference||row.project)+'<div class="small">'+esc(row.project)+' · '+esc(row.period)+'</div></td><td>'+date(row.date)+'</td><td>'+euro(row.amount)+'</td><td>'+euro(row.open)+'</td><td>'+row.daysOpen+'</td><td>'+pill(o.labels[row.stage],stageClass[row.stage])+(row.sent.length?'<div class="small">Gesendet: '+row.sent.map(entry=>esc(o.labels[entry.stage])+' '+date(entry.at)).join(', ')+'</div>':'')+'</td><td>'+(row.next?btn(esc(o.labels[row.next])+' senden','dunning','','data-id="'+row.id+'" data-stage="'+row.next+'"'):'')+'</td></tr>').join('')+'</tbody></table></div>':'')+
+      (pending.length?'<p class="small space">Noch nicht abgerechnet: '+pending.map(row=>esc(row.project)+' ('+esc(row.period)+', '+esc(names[row.status])+', '+euro(row.net)+')').join('; ')+'</p>':'')+'</section>';
+  }).join('');
+  return shell('Offene Posten','Offene Rechnungen je Kunde mit Mahnstufe. Zahlungsziel '+o.rules.dueDays+' Tage, Erinnerung ab '+o.rules.reminderAfter+', 1. Mahnung ab '+o.rules.firstAfter+', 2. Mahnung ab '+o.rules.secondAfter+' Tagen nach Fälligkeit.')+'<div class="stack">'+(sections||empty('Keine offenen Rechnungen.'))+'</div>';
+}
+const presets={
+  allinkl:{smtpHost:'w01e61fb.kasserver.com',smtpPort:465,smtpSecurity:'tls',imapHost:'w01e61fb.kasserver.com',imapPort:993,imapSecurity:'tls'},
+  gmail:{smtpHost:'smtp.gmail.com',smtpPort:465,smtpSecurity:'tls',imapHost:'imap.gmail.com',imapPort:993,imapSecurity:'tls'},
+  microsoft:{smtpHost:'smtp.office365.com',smtpPort:587,smtpSecurity:'starttls',imapHost:'outlook.office365.com',imapPort:993,imapSecurity:'tls'}
+};
+const providerSelect=(providers,val)=>'<label>Anbieter<select name="provider">'+Object.entries(providers).map(([id,p])=>'<option value="'+id+'" '+(id===val?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>';
 function settingsPage() {
   const s=state.settings,m=s?.mail??{};
   if(state.loading||!s)return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+empty(state.loading?'Einstellungen werden geladen …':'Einstellungen konnten nicht geladen werden.');
-  const folder=imapMailbox(m.imapFolder);
+  const folder=imapMailbox(m.imapFolder), v=s.vision??{provider:'anthropic',keysSet:{}};
+  const keyField=(id,label)=>field(label+' API-Schlüssel',id,'','type="password" autocomplete="off" placeholder="'+(v.keysSet[id]?'gespeichert, zum Ändern neu eingeben':'nicht gesetzt')+'"');
   return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+
     '<div class="stack">'+
-    '<section class="panel block"><div class="row spread space"><h2>Versand und Absender</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
-    '<p class="small space">Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner für Aufmaße.</p>'+
-    '<form class="field-grid" data-form="mail">'+field('Absender-Name','senderName',m.senderName||'Daso Lüftungsbau GmbH')+field('Absender-Adresse (@dasoluft.com)','sender',m.sender,'type="email"')+
+    '<section class="panel block"><div class="row spread space"><h2>Postfach (Versand und Rücklauf)</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
+    '<p class="small space">Versand per SMTP, Rücklauf per IMAP, beides mit demselben Postfach. Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner. Das Postfach wird alle 15 Minuten automatisch abgerufen.</p>'+
+    '<form class="field-grid" data-form="mail"><label>Voreinstellung<select name="preset"><option value="">Eigene Einstellungen</option><option value="allinkl">ALL-INKL</option><option value="gmail">Gmail</option><option value="microsoft">Microsoft 365</option></select></label>'+
+    field('Absender-Name','senderName',m.senderName||'Daso Lüftungsbau GmbH')+field('Absender-Adresse','sender',m.sender,'type="email" required')+
+    field('Passwort des Postfachs','password','','type="password" autocomplete="new-password" placeholder="'+(m.passwordSet?'gespeichert, zum Ändern neu eingeben':'noch nicht gesetzt')+'"')+
     field('Eingangsordner für Aufmaße (Rücklauf)','imapFolder',folder==='INBOX'?'Posteingang':folder)+
-    field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="ihr-kas-login.kasserver.com"')+field('IMAP-Benutzer','imapUser',m.imapUser)+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+
-    '<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Der Betreff lautet „Daso Lüftungsbau GmbH - Aufmaß Projekt Zeitraum“. Antworten von Kunden gehen an die Absender-Adresse. Das automatische Auslesen des Postfachs ist noch nicht angeschlossen.</p></section>'+
-    '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div><p class="small">PDFs und Fotos können im Versand manuell eingelesen werden. Der Lesedienst liefert Vorschläge für gedruckte und handschriftlich korrigierte Positionen.</p></section>'+
+    field('SMTP-Server (Versand)','smtpHost',m.smtpHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('SMTP-Port','smtpPort',m.smtpPort||465,'type="number"')+securitySelect('SMTP-Verschlüsselung','smtpSecurity',m.smtpSecurity)+field('SMTP-Benutzer (leer = Absender)','smtpUser',m.smtpUser)+
+    field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+field('IMAP-Benutzer (leer = Absender)','imapUser',m.imapUser)+
+    '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Verbindung testen','mail-test')+btn('Postfach jetzt abrufen','inbox')+'</div></form>'+
+    '<p class="small">Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. Ohne SMTP-Zugang wird ersatzweise Resend genutzt, falls dort ein Schlüssel hinterlegt ist.</p></section>'+
+    '<section class="panel block"><h2>Mahnwesen</h2><form class="field-grid" data-form="dunning">'+field('Zahlungsziel (Tage)','dueDays',s.dunning?.dueDays??14,'type="number" min="0" required')+field('Zahlungserinnerung (Tage nach Fälligkeit)','reminderAfter',s.dunning?.reminderAfter??7,'type="number" min="0" required')+field('1. Mahnung (Tage nach Fälligkeit)','firstAfter',s.dunning?.firstAfter??21,'type="number" min="0" required')+field('2. Mahnung (Tage nach Fälligkeit)','secondAfter',s.dunning?.secondAfter??35,'type="number" min="0" required')+'<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Fällige Stufen werden unter Offene Posten angezeigt und auf Knopfdruck an die Rechnungsadresse des Projekts gesendet.</p></section>'+
+    '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div>'+
+    '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs.</p>'+
+    '<form class="field-grid" data-form="vision">'+providerSelect(s.providers,v.provider)+field('Modell (leer = Standard)','model',v.model,'placeholder="'+esc(s.providers[v.provider]?.model??'')+'"')+
+    keyField('anthropic','Claude')+keyField('openai','ChatGPT')+keyField('xai','Grok')+
+    '<div class="row wide"><button class="btn primary">Speichern</button></div></form></section>'+
     '</div>';
 }
 function render() {
-  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():packetPage(state.tab);
+  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():packetPage(state.tab);
   app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
@@ -262,6 +293,7 @@ async function loadTab(clear=true) {
       state.data=data;
       state.selected.clear();
     } else if(tab==='settings') state.settings=await api('/api/settings');
+    else if(tab==='open') state.open=await api('/api/open-items');
     else{
       const [packets,settings,invoiceTo]=await Promise.all([api('/api/packets'),api('/api/settings').catch(()=>state.settings),api('/api/invoice-recipients').catch(()=>state.invoiceTo)]);
       if(tab===state.tab){state.packets=packets;state.settings=settings;state.invoiceTo=invoiceTo;}
@@ -417,6 +449,8 @@ app.addEventListener('click',event=>{
     const {action,id,mode,url,name,kind,reply,index,project}=button.dataset,p=currentPacket();
     if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;await loadTab();}
     if(action==='reload')await loadTab();
+    if(action==='mail-test'){notify('Verbindung wird geprüft …');const r=await api('/api/settings/test','POST');const say=(n,x)=>x===undefined?'':n+': '+(x==='ok'?'Anmeldung erfolgreich':x.replace(/\.$/,''))+'. ';notify((say('SMTP',r.smtp)+say('IMAP',r.imap)).trim()||'Keine Server eingetragen.',[r.smtp,r.imap].some(x=>x!==undefined&&x!=='ok'));}
+    if(action==='dunning'){const done=await api('/api/packets/'+id+'/dunning','POST',{stage:button.dataset.stage});await loadTab(false);notify((done.timeline?.at(-1)?.event||'Gesendet')+'.');}
     if(action==='previous'||action==='next'||action==='default-week'){
       state.week=action==='default-week'?defaultMeasurementWeek():weekOf(shiftDay(weekStart(state.week),action==='previous'?-7:7));
       await loadTab();
@@ -474,6 +508,10 @@ app.addEventListener('click',event=>{
 });
 app.addEventListener('change',event=>{
   const el=event.target;
+  if(el.name==='preset'&&presets[el.value]){
+    for(const [name,value] of Object.entries(presets[el.value]))el.form.elements[name].value=value;
+    return;
+  }
   if(el.matches('[data-pick]')){
     if(el.checked){
       const selectedProject=state.data.reports.find(r=>state.selected.has(r.id))?.projectId;
@@ -545,6 +583,12 @@ app.addEventListener('submit',event=>{
         row.quantity=x.quantity??row.quantity;row.price=x.price??row.price;row.value=Math.round(row.quantity*row.price);
       }
       state.editRows=lines;state.ocr=null;render();notify('Vorschläge in die manuelle Bearbeitung übernommen.');
+    }
+    if(tab==='vision'){
+      await api('/api/settings','PUT',{kind:'vision',vision:{provider:data.provider,model:data.model,keys:{anthropic:data.anthropic,openai:data.openai,xai:data.xai}}});await loadTab(false);notify('Lesedienst gespeichert.');
+    }
+    if(tab==='dunning'){
+      await api('/api/settings','PUT',{kind:'dunning',dunning:data});await loadTab(false);notify('Mahnwesen gespeichert.');
     }
     if(tab==='mail'){
       await api('/api/settings','PUT',{kind:'mail',mail:data});await loadTab(false);notify('Einstellungen gespeichert.');
