@@ -4,5 +4,6 @@ declare namespace Cloudflare {
     BUCKET?: R2Bucket;
     NU_DB?: D1Database;
     MA_DB?: D1Database;
+    AUFMASS?: D1Database;
   }
 }
