@@ -52,6 +52,7 @@ test('single worker gets the Mitarbeiterwert, several workers without assignment
     ['r1', '2027-01-12', 4500], ['r2', '2027-01-12', 4500],
   ]);
   assert.match(two.warnings.join(), /Zuordnung fehlt/);
+  assert.ok(two.excluded.length > 0 && two.excluded.every((r) => r.cents > 0));
   const split = importAufmass(parseRecords(recs([mk(['e1', 'e2'])])), '2027-01', { allowEqualSplit: true });
   assert.equal(split.revenue.reduce((n, r) => n + r.cents, 0), 9000);
   assert.match(split.warnings.join(), /vorläufig/);

@@ -9,7 +9,7 @@ import { dow } from './plan.ts';
 
 export type Record_ = { id: string; kind: string; data: string };
 export type AufmassImport = {
-  revenue: RevenueRow[]; enteredRevenue: RevenueRow[]; nu: NuRow[]; warnings: string[];
+  revenue: RevenueRow[]; enteredRevenue: RevenueRow[]; excluded: RevenueRow[]; nu: NuRow[]; warnings: string[];
   unchecked: { day: string; project: string }[];
 };
 
@@ -38,7 +38,7 @@ function byServiceDay(r: Report): Report[] {
 export function importAufmass(
   data: Data, month: string, opts: { allowEqualSplit?: boolean } = {},
 ): AufmassImport {
-  const out: AufmassImport = { revenue: [], enteredRevenue: [], nu: [], warnings: [], unchecked: [] };
+  const out: AufmassImport = { revenue: [], enteredRevenue: [], excluded: [], nu: [], warnings: [], unchecked: [] };
   const project = new Map<string, Project>(data.projects.map((p) => [p.id, p]));
   const planOf = new Map<string, string>();
   for (const p of data.projects) for (const e of p.employees || []) {
@@ -78,6 +78,7 @@ export function importAufmass(
         const requirePersonalAllocation = !personal && dow(dayKey) !== 6;
         if (requirePersonalAllocation && !opts.allowEqualSplit) {
           out.warnings.push(`${label} ${dayKey}: Zuordnung fehlt (${members.length} Mitarbeiter ohne persönliche Zuordnung), Umsatz für Bonus nicht übernommen.`);
+          out.excluded.push(...dayRevenue);
           continue;
         }
         out.revenue.push(...dayRevenue);

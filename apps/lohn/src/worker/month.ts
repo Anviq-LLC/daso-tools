@@ -3,6 +3,7 @@ import { GROSS, MONTHLY_PAYROLL_HOURS, MONTHLY_REVENUE_BONUS, type Inputs } from
 import { computeMonth, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
 import { computeDay, daysOfMonth, berlinDay, berlin, isOfficeRole, reportVacationDates, type Day } from '../import/plan.ts';
 import { importAufmass, parseRecords } from '../import/aufmass.ts';
+import { deEur } from '../calc/labels.ts';
 import type { Env } from './auth.ts';
 import { fullMonth, type NuPeriods } from '../calc/nu-periods.ts';
 import { databaseSources, sourceRange, type PayrollSources } from './sources.ts';
@@ -187,6 +188,15 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
   const projectNames = new Map(projects.map(p => [p.id, p.name]));
   const result = computeMonth({ month, settings, terms, days, projectNames, revenue, enteredRevenue: imp.enteredRevenue, asOf: now.day, nu: imp.nu, foremanMinutes, foremanDaily, otherNuCosts, nuAssign, adjustments: adj, tools, carryIn, revenueBonusOverrides, payrollInputs, importWarnings: warnings });
   await applyVacationBalances(result, pastPayroll, sources);
+  // A missing split in the Aufmaß must be visible, not a silent zero in the bonus.
+  for (const row of result.rows) {
+    const byProject = new Map<string, typeof imp.excluded>();
+    for (const e of imp.excluded.filter((e) => e.resourceId === row.resourceId)) byProject.set(e.label ?? '', [...(byProject.get(e.label ?? '') ?? []), e]);
+    for (const [label, rows] of byProject) {
+      const days = [...new Set(rows.map((e) => e.day.slice(8) + '.' + e.day.slice(5, 7) + '.'))].join(', ');
+      row.warnings.push(`${label}: Zuordnung im Aufmaß fehlt (${days}), ${deEur(rows.reduce((n, e) => n + e.cents, 0))} nicht im Umsatzbonus.`);
+    }
+  }
   // Employees without any hours, terms or revenue in the month only add noise.
   result.rows = result.rows.filter((r) => r.overview?.revenue || r.overview?.holiday || r.warnings.length || r.metrics.workMinutes || r.metrics.revenue || r.lines.length || r.km || r.spesen ||
     r.payrollAbsences?.vacation || r.payrollAbsences?.unpaid || r.payrollAbsences?.sick || r.vacationBalanceBefore !== undefined ||
