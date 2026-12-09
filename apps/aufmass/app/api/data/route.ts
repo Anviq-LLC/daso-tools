@@ -165,6 +165,7 @@ export async function POST(request:Request){try{
  }
  else if(action==='deleteReport'){
    const r=reportById(text(b.id)),reason=text(b.reason,2000);id=r.id;
+   if(r.state==='ready')await planner(request).catch(()=>{throw new Error('Abgeschlossene Aufmaße darf nur ein Planer löschen.')});
    need(reason,'Bitte einen Grund für das Löschen angeben.');need(!b.updatedAt||r.updatedAt===b.updatedAt,'Aufmaß wurde zwischenzeitlich geändert.');need(!data.reports.some(c=>c.parentReportId===r.id),'Bitte zuerst die verknüpften Mehraufwandberichte entfernen.');
    const files=data.files.filter(f=>f.reportId===r.id);
    puts.push({kind:'deletedreport',value:{id:'deleted:'+r.id,report:r,files,reason,user,at:now}});deletes.push(r.id,...files.map(f=>f.id));detail=`${r.date} · ${r.team} · ${reason}`;
