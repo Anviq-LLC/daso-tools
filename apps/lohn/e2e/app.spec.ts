@@ -65,7 +65,7 @@ test.describe('app', () => {
   test('detail panel and correction', async ({ page }) => {
     await page.goto('/');
     await page.getByLabel('Monat').fill('2027-02');
-    await page.getByRole('button', { name: 'Ben Beispiel' }).click();
+    await page.getByRole('button', { name: 'Ben Beispiel', exact: true }).click();
     const detail = page.getByLabel('Details Ben Beispiel');
     await expect(detail).toContainText('Umsatzbonus');
     await expect(detail).toContainText('Werkzeugrate');
