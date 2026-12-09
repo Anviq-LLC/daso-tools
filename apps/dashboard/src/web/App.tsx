@@ -9,11 +9,12 @@ import { Year } from './pages/Year.tsx';
 import { Costs } from './pages/Costs.tsx';
 import { Bwa } from './pages/Bwa.tsx';
 import { Invoices } from './pages/Invoices.tsx';
+import { Access } from './pages/Access.tsx';
 import { Settings } from './pages/Settings.tsx';
 import type { AccountingReport } from '../calc/accounting-pdf.ts';
 import { accountingMonths } from '../calc/accounting-history.ts';
 
-const TABS = ['Übersicht', 'Mitarbeiter', 'Subs', 'Projekte', 'Jahr', 'Kosten', 'Rechnungen', 'BWA/SuSa', 'Einstellungen'] as const;
+const TABS = ['Übersicht', 'Mitarbeiter', 'Subs', 'Projekte', 'Jahr', 'Kosten', 'Rechnungen', 'BWA/SuSa', 'Zugriff', 'Einstellungen'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -48,7 +49,7 @@ export function App() {
     setBusy(false);
   };
   const canWrite = me?.role === 'gf' || me?.role === 'buchhaltung';
-  const needsMonth = tab !== 'Jahr' && tab !== 'Einstellungen' && tab !== 'BWA/SuSa' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Mitarbeiter' && tab !== 'Projekte';
+  const needsMonth = tab !== 'Jahr' && tab !== 'Einstellungen' && tab !== 'BWA/SuSa' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Zugriff' && tab !== 'Mitarbeiter' && tab !== 'Projekte';
 
   return (
     <>
@@ -57,13 +58,13 @@ export function App() {
           <img src="/daso-logo.png" alt="DaSO" />
           <div><strong>DaSO Dashboard</strong><span>Umsatz, Personal und Kosten</span></div>
         </a>
-        <nav>{TABS.filter((t) => t !== 'Rechnungen' || canWrite).map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
+        <nav>{TABS.filter((t) => (t !== 'Rechnungen' || canWrite) && (t !== 'Zugriff' || me?.role === 'gf')).map((t) => <button key={t} className={'tab' + (t === tab ? ' on' : '')} onClick={() => setTab(t)}>{t}</button>)}</nav>
         {me && <div className="who">{me.email}<br />{me.developer ? 'Entwickler' : { gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung', viewer: 'Lesezugriff' }[me.role]}</div>}
         <a className={'logout' + (me ? '' : ' alone')} href="/cdn-cgi/access/logout">Abmelden</a>
       </header>
       <main>
         <h1>{tab}</h1>
-        {month && tab !== 'Einstellungen' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Mitarbeiter' && tab !== 'Projekte' && (
+        {month && tab !== 'Einstellungen' && tab !== 'Übersicht' && tab !== 'Subs' && tab !== 'Rechnungen' && tab !== 'Zugriff' && tab !== 'Mitarbeiter' && tab !== 'Projekte' && (
           <div className="toolbar">
             {tab === 'Jahr' ? <>
               <button onClick={() => setMonth(shiftMonth(month, -12))} aria-label="Vorjahr">‹</button>
@@ -88,6 +89,7 @@ export function App() {
         {tab === 'Jahr' && me && <Year year={Number((month || me.today).slice(0, 4))} accounting={history} reports={reports} />}
         {tab === 'Kosten' && me && <Costs me={me} month={month} onChange={load} reports={reports} onAccounting={() => setTab('BWA/SuSa')} />}
         {tab === 'Rechnungen' && <Invoices />}
+        {tab === 'Zugriff' && <Access />}
         {tab === 'BWA/SuSa' && me && <Bwa me={me} month={month} onChange={() => { load(); setBooksVersion((v) => v + 1); }} />}
         {tab === 'Einstellungen' && me && <Settings me={me} month={month} />}
       </main>
