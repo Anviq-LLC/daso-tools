@@ -156,10 +156,20 @@ try{
  assert.equal(archived.length,1,'a deleted Aufmaß lands in the archive');assert.equal(archived[0].reason,'falsche Baustelle');
  const purge=async who=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers:{'Content-Type':'application/json',...await as(who+'@example.invalid')},body:JSON.stringify({projectId,id:archived[0].id})});
  assert.equal((await purge('foreman')).status,403,'an Obermonteur cannot delete for good');
- assert.equal((await purge('test-user')).status,403,'a Planer who is not on the purge list cannot delete for good');
  assert.equal((await archiveOf('foreman')).length,1,'refused purges keep the archive');
- assert.equal((await purge('alex')).status,200,'a person on the purge list can delete for good');
+ // deleted by mistake: a finished Aufmaß comes back from the archive (only a Planer may restore it), then goes away again
+ const restore=async(who,entry=archived[0].id)=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers:{'Content-Type':'application/json',...await as(who+'@example.invalid')},body:JSON.stringify({projectId,id:entry,action:'restore'})});
+ assert.equal((await restore('foreman')).status,403,'an Obermonteur cannot restore a finished Aufmaß');
+ assert.equal((await restore('test-user')).status,200,'a Planer restores it');
+ assert.equal((await archiveOf('foreman')).length,0);
+ report=(await state()).reports.find(r=>r.id===id);assert.equal(report.state,'ready','a restored finished Aufmaß keeps its state');
+ await call('deleteReport',{id,updatedAt:report.updatedAt,reason:'doch falsch'});
+ const second=(await archiveOf('foreman'))[0];
+ const purgeEntry=async who=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers:{'Content-Type':'application/json',...await as(who+'@example.invalid')},body:JSON.stringify({projectId,id:second.id})});
+ assert.equal((await purgeEntry('foreman')).status,403,'an Obermonteur cannot delete for good');
+ assert.equal((await purgeEntry('test-user')).status,200,'a Planer can delete for good');
  assert.equal((await archiveOf('alex')).length,0);
+ assert.equal((await mf.dispatchFetch('http://test/api/archive',{method:'POST',headers:{'Content-Type':'application/json',...await as('alex@example.invalid')},body:JSON.stringify({projectId,id:second.id})})).status,400,'a purged entry is gone');
  console.log('PASS: roles (Planer, Obermonteur, Buchhaltung read-only), server-owned prices, finished Aufmaße stay editable, removed review/billing/dispatch actions, deletion with reason, archive and permanent deletion only for the purge list.');
 
  assert.equal(business.weekOf('2027-01-01'),'2026-W53');assert.equal(business.parseDecimal('1.234,56'),1234.56);
@@ -175,7 +185,8 @@ try{
  await checkTimeRevenueDays({call,state,business,pdf,ui,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkProjectContacts({call,state,business,ui,setProjectId:x=>{projectId=x;}});
  await checkAttachmentStorage({call,state,mf,headers,pdf,PDFDocument,setProjectId:x=>{projectId=x;}});
- await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;}});
+ const archiveApi={fetch:async()=>mf.dispatchFetch('http://test/api/archive?project='+projectId,{headers}),post:async(action,id)=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers,body:JSON.stringify({projectId,id,action})})};
+ await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;},archive:archiveApi});
  await checkApprovedLVDescriptions({Miniflare,script:worker.script,sql,headers,project:p});
  await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui,assignEmployeeCodes:(await import(out+'/modules/employees.js')).assignEmployeeCodes});
  await checkProjectMerge({call,state,upload,mf,db,plan,headers,setProjectId:x=>{projectId=x;}});
