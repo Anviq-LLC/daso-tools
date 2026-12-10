@@ -142,7 +142,7 @@ async function viewTimes() {
 }
 
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
-const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt' };
+const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert' };
 
 // Tool access (Planer, Obermonteur, ...) is separate from the job text. Only admins reach this view, the server checks again.
 function accessCell(e, data) {
@@ -197,7 +197,31 @@ async function viewStaff() {
   ];
 }
 
-const VIEWS = { today: ['Heute', viewToday, (s) => s.me?.office], calendar: ['Kalender', viewCalendar, () => true], vacation: ['Urlaub', viewVacation, () => true], times: ['Zeiten', viewTimes, (s) => s.admin], staff: ['Stammdaten', viewStaff, (s) => s.admin] };
+async function viewAccess() {
+  const [grants, data] = await Promise.all([api('access'), api('employees')]);
+  if (!grants || !data) return [];
+  const apps = Object.entries(grants.apps);
+  const known = new Set(data.employees.map((e) => (e.email || '').toLowerCase()));
+  // Logins without an employee record (shared mailboxes, the owner) stay visible and editable.
+  const extra = Object.keys(grants.grants).filter((m) => !known.has(m)).map((m) => ({ id: '', name: 'Ohne Mitarbeiterdatensatz', email: m }));
+  const rows = [...data.employees.filter((e) => !e.archived_at), ...extra].map((e) => {
+    const mine = grants.grants[(e.email || '').toLowerCase()] || {};
+    const cells = apps.map(([key, def]) => {
+      if (!e.email) return h('td', {}, h('span', { class: 'muted' }, '–'));
+      const on = h('input', { type: 'checkbox', checked: key in mine, 'aria-label': def.label + ' für ' + e.name });
+      const sel = def.roles.length ? h('select', { 'aria-label': 'Rolle in ' + def.label }, def.roles.map((r) => h('option', { value: r, selected: r === mine[key] }, r))) : null;
+      const save = async () => { if (!(await api('access', { id: e.id, email: e.email, app: key, enabled: on.checked, role: sel ? sel.value : '' }))) on.checked = !on.checked; };
+      on.onchange = save;
+      if (sel) sel.onchange = () => { if (on.checked) save(); };
+      return h('td', {}, h('div', { class: 'actions' }, on, sel));
+    });
+    return h('tr', {}, h('td', {}, e.name), h('td', {}, e.email || 'E-Mail fehlt'), ...cells);
+  });
+  return [card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Hier wird pro Person festgelegt, welche Apps sie öffnen dürfen. Archivieren oder Löschen entzieht den Zugang überall.'),
+    table(['Name', 'E-Mail', ...apps.map(([, d]) => d.label)], rows, 'Noch keine Mitarbeiter.'))];
+}
+
+const VIEWS = { today: ['Heute', viewToday, (s) => s.me?.office], calendar: ['Kalender', viewCalendar, () => true], vacation: ['Urlaub', viewVacation, () => true], times: ['Zeiten', viewTimes, (s) => s.admin], staff: ['Stammdaten', viewStaff, (s) => s.admin], access: ['Zugänge', viewAccess, (s) => s.admin] };
 
 async function render() {
   const available = Object.entries(VIEWS).filter(([, v]) => v[2]({ ...state.me, me: state.me?.me }));

@@ -1,6 +1,7 @@
 import { accessEmail } from './auth.js';
 import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
 import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js';
+import { APPS, cleanGrant, groupGrants } from './app-access.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -17,12 +18,12 @@ function crossSite(request) {
   return !!origin && origin !== new URL(request.url).origin;
 }
 
-// admin: a Planer in the Montageplanung or a listed email. self: an employee whose login email is stored here.
+// Access is granted per person (Zugänge). admin: role admin or a listed owner email. me: the employee record behind a login.
 async function whoIs(env, email) {
   const listed = String(env.MA_ALLOWED_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).includes(email);
-  const admin = listed || !!(await env.PLAN?.prepare("SELECT 1 AS ok FROM users WHERE lower(email) = ? AND access_role = 'planer'").bind(email).first().catch(() => null));
-  const row = await env.DB.prepare('SELECT id, name, role FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first();
-  return { admin, email, me: row ? { ...row, office: isOfficeRole(row.role) } : null };
+  const grant = await env.DB.prepare("SELECT role FROM app_access WHERE email = ? AND app = 'mitarbeiter'").bind(email).first();
+  const row = grant ? await env.DB.prepare('SELECT id, name, role FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first() : null;
+  return { admin: listed || grant?.role === 'admin', email, me: row ? { ...row, office: isOfficeRole(row.role) } : null };
 }
 
 const isMaster = async (env) => (await env.DB.prepare("SELECT value FROM settings WHERE key = 'master'").first())?.value === '1';
@@ -212,6 +213,7 @@ async function handle(env, who, request, path, url) {
         ? await env.PLAN.prepare("UPDATE users SET access_role = ?, resource_id = COALESCE(resource_id, ?) WHERE id = ? AND access_role = ? AND (access_role <> 'planer' OR (SELECT COUNT(*) FROM users WHERE access_role = 'planer') > 1)").bind(next, link, user.id, user.access_role).run()
         : await env.PLAN.prepare('INSERT INTO users (id, email, name, access_role, resource_id) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), emp.email, emp.name, next, link).run();
     } catch { return fail('Der Zugang konnte nicht gespeichert werden (E-Mail oder Mitarbeiter hat in der Einteilung schon einen Zugang).', 409); }
+    if (done.meta.changes && emp.email) await env.DB.prepare("INSERT INTO app_access (email, app, role, granted_by, granted_at) VALUES (?, 'einteilung', ?, ?, ?) ON CONFLICT(email, app) DO UPDATE SET role = excluded.role, granted_by = excluded.granted_by, granted_at = excluded.granted_at").bind(emp.email.toLowerCase(), next, who.email, now).run();
     if (!done.meta.changes) return fail(user.access_role === 'planer' ? 'Der letzte Planer kann nicht entfernt werden.' : 'Die Rolle wurde inzwischen geändert. Bitte neu laden.', 409);
     try {
       await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -222,7 +224,40 @@ async function handle(env, who, request, path, url) {
   if (get && path === '/api/employees/audit') {
     return json({ entries: (await env.DB.prepare('SELECT at, actor, action, employee_name, old_value, new_value FROM audit_log ORDER BY at DESC LIMIT 100').all()).results });
   }
+  if (get && path === '/api/access') {
+    const rows = (await env.DB.prepare('SELECT email, app, role FROM app_access').all()).results;
+    return json({ apps: Object.fromEntries(Object.entries(APPS).map(([k, v]) => [k, v])), grants: groupGrants(rows) });
+  }
+  if (path === '/api/access') {
+    let emp = body.id ? await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id)).first() : null;
+    // Only an already granted login without an employee record can be changed or removed here.
+    if (!emp && body.email) {
+      const mail = String(body.email).toLowerCase();
+      if (await env.DB.prepare('SELECT 1 AS ok FROM app_access WHERE email = ? LIMIT 1').bind(mail).first()) emp = { id: '', name: mail, email: mail, archived_at: null };
+    }
+    if (!emp) return fail('Mitarbeiter nicht gefunden.', 404);
+    if (!emp.email) return fail('Ohne E-Mail-Adresse kann kein Zugang vergeben werden.', 400);
+    let role;
+    try { role = cleanGrant(String(body.app), body.role); } catch (err) { return fail(err.message, 400); }
+    const email = emp.email.toLowerCase();
+    if (body.app === 'einteilung' && env.PLAN) {
+      const planers = (await env.DB.prepare("SELECT email FROM app_access WHERE app = 'einteilung' AND role = 'planer'").all()).results.map((r) => r.email);
+      if (planers.includes(email) && !(body.enabled && role === 'planer') && !planers.some((m) => m !== email)) return fail('Der letzte Planer kann nicht entfernt werden.', 409);
+      if (body.enabled) await env.PLAN.prepare('UPDATE users SET access_role = ? WHERE lower(email) = ?').bind(role, email).run();
+    }
+    if (!body.enabled) {
+      if (email === who.email && body.app === 'mitarbeiter') return fail('Der eigene Zugang zu dieser App kann nicht entfernt werden.', 400);
+      await env.DB.prepare('DELETE FROM app_access WHERE email = ? AND app = ?').bind(email, body.app).run();
+    } else {
+      if (emp.archived_at) return fail('Archivierte Mitarbeiter haben keinen Zugang. Bitte zuerst wiederherstellen.', 409);
+      await env.DB.prepare('INSERT INTO app_access (email, app, role, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email, app) DO UPDATE SET role = excluded.role, granted_by = excluded.granted_by, granted_at = excluded.granted_at').bind(email, body.app, role, who.email, now).run();
+    }
+    await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), now, who.email, 'app_access', emp.id, emp.name, body.enabled ? '' : body.app, body.enabled ? body.app + (role ? ': ' + role : '') : '').run();
+    return json(await view(env));
+  }
   if (path === '/api/employees/archive') {
+    if (body.archived) await env.DB.prepare('DELETE FROM app_access WHERE email = (SELECT lower(email) FROM employees WHERE id = ?)').bind(String(body.id || '')).run();
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
     return json(await view(env));
   }
@@ -249,6 +284,7 @@ async function handle(env, who, request, path, url) {
     if (blockers.length) return fail(blockers[0], emp ? 409 : 404);
     // The tombstone keeps "Aus der Einteilung übernehmen" from bringing the person back.
     await env.DB.batch([
+      env.DB.prepare('DELETE FROM app_access WHERE email = (SELECT lower(email) FROM employees WHERE id = ?)').bind(emp.id),
       env.DB.prepare('INSERT OR REPLACE INTO deleted_employees (id, name, deleted_at, deleted_by) VALUES (?, ?, ?, ?)').bind(emp.id, emp.name, now, who.email),
       env.DB.prepare('DELETE FROM employees WHERE id = ? AND archived_at IS NOT NULL').bind(emp.id),
     ]);

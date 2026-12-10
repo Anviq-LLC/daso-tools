@@ -33,7 +33,7 @@ test('guard: no email, archived and self-demotion are refused', () => {
 });
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
+const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles', 'app-access'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
 const mf = new Miniflare({
   modules,
   compatibilityDate: '2026-05-15',
@@ -53,7 +53,7 @@ for (const id of ['p1', 'p2', 'm1', 'm2']) await plan.prepare('INSERT INTO resou
 await plan.prepare('CREATE UNIQUE INDEX user_email ON users (email)').run();
 await plan.prepare('CREATE UNIQUE INDEX user_resource ON users (resource_id)').run();
 
-const emp = (id, name, role, email, archived) => db.prepare('INSERT INTO employees (id, name, role, email, archived_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, name, role, email, archived || null, 'x').run();
+const emp = async (id, name, role, email, archived) => { await db.prepare('INSERT INTO employees (id, name, role, email, archived_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, name, role, email, archived || null, 'x').run(); if (email) await db.prepare("INSERT OR IGNORE INTO app_access (email, app, role, granted_at) VALUES (?, 'mitarbeiter', 'mitarbeiter', 'x')").bind(email).run(); };
 const login = (id, email, role, rid) => plan.prepare('INSERT INTO users (id, email, name, access_role, resource_id) VALUES (?, ?, ?, ?, ?)').bind(id, email, email, role, rid).run();
 await emp('p1', 'Paula Planer', 'Büro', 'paula@example.test');
 await emp('p2', 'Peter Planer', 'Büro', 'peter@example.test');
@@ -62,6 +62,7 @@ await emp('m2', 'Mia Neu', 'Obermonteur', 'mia@example.test');
 await emp('m3', 'Ohne Mail', 'Monteur', null);
 await emp('m4', 'Alt Archiv', 'Monteur', 'alt@example.test', '2026-01-01');
 await emp('o1', 'Berta Büro', 'Büro', 'berta@example.test');
+await db.prepare("UPDATE app_access SET role = 'admin' WHERE email IN ('paula@example.test', 'peter@example.test')").run();
 await login('u-p1', 'paula@example.test', 'planer', 'p1');
 await login('u-p2', 'peter@example.test', 'planer', 'p2');
 await login('u-m1', 'max@example.test', 'monteur', 'm1');
@@ -150,7 +151,6 @@ test('the last Planer can never be removed, not even by a listed admin', async (
 });
 
 test('the role change is what the other tools read: Nachunternehmer isObermonteur and Portal role', async () => {
-  // Same query as isObermonteur in apps/nachunternehmer/src/worker.js.
   const isObermonteur = async (email) => !!(await plan.prepare("SELECT 1 AS ok FROM users WHERE lower(email) = ? AND access_role = 'obermonteur'").bind(email).first());
   const portal = async (email, employee) => resolveRole({ email, planUser: await plan.prepare('SELECT id, email, name, access_role, resource_id FROM users WHERE lower(email) = ?').bind(email).first(), employee });
   const max = { role: 'Monteur' };

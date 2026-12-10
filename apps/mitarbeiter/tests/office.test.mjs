@@ -20,7 +20,7 @@ test('office rules: days, pauses and vacation requests are validated', () => {
 });
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
+const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles', 'app-access'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
 const mf = new Miniflare({
   modules,
   compatibilityDate: '2026-05-15',
@@ -31,7 +31,7 @@ const db = await mf.getD1Database('DB');
 for (const f of (await readdir(root + 'migrations')).sort()) {
   for (const s of (await readFile(root + 'migrations/' + f, 'utf8')).split(';')) if (s.trim()) await db.prepare(s.trim()).run();
 }
-const ins = (id, name, role, email) => db.prepare('INSERT INTO employees (id, name, role, email, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, role, email, 'x').run();
+const ins = async (id, name, role, email) => { await db.prepare('INSERT INTO employees (id, name, role, email, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, role, email, 'x').run(); await db.prepare("INSERT OR IGNORE INTO app_access (email, app, role, granted_at) VALUES (?, 'mitarbeiter', 'mitarbeiter', 'x')").bind(email).run(); };
 await ins('anna', 'Anna Büro', 'Büro', 'anna@example.test');
 await ins('berta', 'Berta Büro', 'Büro', 'berta@example.test');
 await ins('max', 'Max Monteur', 'Monteur', 'max@example.test');
