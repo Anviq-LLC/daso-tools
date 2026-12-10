@@ -20,3 +20,9 @@ test('ignores days older than two weeks', () => {
   const punches = [{ project_id: 'p1', started: '2026-11-01T06:00:00Z', ended: '2026-11-01T15:00:00Z' }];
   assert.deepEqual(missingRevenue(punches, [], planOf, now), []);
 });
+
+test('the waiting time is configurable', () => {
+  const punches = [{ project_id: 'p1', started: '2026-12-07T06:00:00Z', ended: '2026-12-07T15:00:00Z' }];
+  assert.equal(missingRevenue(punches, [], planOf, now, 14, 24).length, 1);
+  assert.equal(missingRevenue(punches, [], planOf, now, 14, 48).length, 0);
+});

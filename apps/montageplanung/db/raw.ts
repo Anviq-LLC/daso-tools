@@ -47,5 +47,8 @@ export async function currentUser(r:Request):Promise<CurrentUser|null>{
   if(!email) return null;
   const row=await db().prepare('SELECT u.* FROM users u LEFT JOIN resources r ON r.id=u.resource_id WHERE u.email=? AND r.archived_at IS NULL').bind(email).first<any>();
   if(!row) return null;
-  return {id:row.id,email:row.email,name:row.name,accessRole:row.access_role,resourceId:row.resource_id};
+  // Access and role are granted per person in the Mitarbeiter tool (Zugänge); this table only links the login to the person.
+  const grant=await env.MA_DB?.prepare("SELECT role FROM app_access WHERE email=? AND app='einteilung'").bind(email).first<{role:AccessRole}>().catch(()=>null);
+  if(!grant) return null;
+  return {id:row.id,email:row.email,name:row.name,accessRole:grant.role,resourceId:row.resource_id};
 }

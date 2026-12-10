@@ -23,7 +23,9 @@ export async function GET(request: Request) {
       if (r.kind === 'report') reports.push(d);
     }
     const names = new Map(punches.map((p) => [p.project_id, p.project]));
-    return json({ reminders: missingRevenue(punches, reports, planOf).map((m) => ({ ...m, project: names.get(m.project_id) || '' })) });
+    const hoursRow = await env.LOHN_DB?.prepare("SELECT value FROM settings WHERE key = 'revenueReminderHours'").first<{ value: string }>().catch(() => null);
+    const hours = Number(hoursRow?.value) > 0 ? Number(hoursRow?.value) : 48;
+    return json({ reminders: missingRevenue(punches, reports, planOf, Date.now(), 14, hours).map((m) => ({ ...m, project: names.get(m.project_id) || '' })) });
   } catch {
     return json({ reminders: [] });
   }
