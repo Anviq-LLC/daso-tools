@@ -164,4 +164,16 @@ test('the role change is what the other tools read: Nachunternehmer isObermonteu
   await call('boss@example.test', '/api/employees/access', { id: 'm1', accessRole: 'monteur' });
 });
 
+test('a role sets every app grant at once and keeps the Einteilung role in step', async () => {
+  const grantsOf = async () => (await db.prepare("SELECT app, role FROM app_access WHERE email = 'max@example.test' ORDER BY app").all()).results.map((r) => r.app + ':' + r.role).join(',');
+  assert.equal((await call('boss@example.test', '/api/access/role', { id: 'm1', role: 'obermonteur' })).status, 200);
+  assert.equal(await grantsOf(), 'aufmass:,einteilung:obermonteur,mitarbeiter:mitarbeiter,nachunternehmer:bewertung,portal:');
+  assert.equal(await roleOf('max@example.test'), 'obermonteur');
+  assert.equal((await call('boss@example.test', '/api/access/role', { id: 'm1', role: 'nope' })).status, 400);
+  assert.equal((await call('boss@example.test', '/api/access/role', { id: 'm1', role: '' })).status, 200);
+  assert.equal(await grantsOf(), '');
+  assert.equal((await call('boss@example.test', '/api/access/role', { id: 'm4', role: 'monteur' })).status, 409, 'archived people cannot be granted access');
+  await call('boss@example.test', '/api/access/role', { id: 'm1', role: 'monteur' });
+});
+
 test.after(() => mf.dispose());

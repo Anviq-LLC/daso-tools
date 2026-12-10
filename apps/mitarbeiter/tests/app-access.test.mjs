@@ -13,3 +13,13 @@ test('apps without roles take no role, apps with roles require a valid one', () 
 test('grants are grouped per email', () => {
   assert.deepEqual(groupGrants([{ email: 'a@x', app: 'portal', role: '' }, { email: 'a@x', app: 'lohn', role: 'gf' }]), { 'a@x': { portal: '', lohn: 'gf' } });
 });
+
+import { ROLES, matchRole } from '../src/app-access.js';
+test('every role preset only uses valid apps and roles', () => {
+  for (const r of Object.values(ROLES)) for (const [app, role] of Object.entries(r.grants)) assert.equal(cleanGrant(app, role), role);
+});
+test('a person is matched to a role only on an exact fit', () => {
+  assert.equal(matchRole({}), '');
+  assert.equal(matchRole(ROLES.monteur.grants), 'monteur');
+  assert.equal(matchRole({ ...ROLES.monteur.grants, aufmass: '' }), 'individuell');
+});

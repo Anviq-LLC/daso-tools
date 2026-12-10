@@ -1,7 +1,7 @@
 import { accessEmail } from './auth.js';
 import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
 import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js';
-import { APPS, cleanGrant, groupGrants } from './app-access.js';
+import { APPS, ROLES, cleanGrant, groupGrants, matchRole } from './app-access.js';
 import { changeEmail, listAccess } from './cf-access.js';
 import { open as unseal, seal } from './secret.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
@@ -228,7 +228,29 @@ async function handle(env, who, request, path, url) {
   }
   if (get && path === '/api/access') {
     const rows = (await env.DB.prepare('SELECT email, app, role FROM app_access').all()).results;
-    return json({ apps: Object.fromEntries(Object.entries(APPS).map(([k, v]) => [k, v])), grants: groupGrants(rows) });
+    const grants = groupGrants(rows);
+    return json({ apps: APPS, grants, matched: Object.fromEntries(Object.entries(grants).map(([m, g]) => [m, matchRole(g)])), roles: Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, v.label])) });
+  }
+  if (path === '/api/access/role') {
+    const emp = await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id || '')).first();
+    if (!emp) return fail('Mitarbeiter nicht gefunden.', 404);
+    if (!emp.email) return fail('Ohne E-Mail-Adresse kann kein Zugang vergeben werden.', 400);
+    const preset = body.role ? ROLES[body.role] : { label: 'Kein Zugang', grants: {} };
+    if (!preset) return fail('Unbekannte Rolle.', 400);
+    if (preset.grants && Object.keys(preset.grants).length && emp.archived_at) return fail('Archivierte Mitarbeiter haben keinen Zugang. Bitte zuerst wiederherstellen.', 409);
+    const email = emp.email.toLowerCase();
+    if (email === who.email && preset.grants.mitarbeiter !== 'admin') return fail('Die eigene Rolle kann hier nicht verkleinert werden.', 400);
+    const planers = (await env.DB.prepare("SELECT email FROM app_access WHERE app = 'einteilung' AND role = 'planer'").all()).results.map((r) => r.email);
+    if (planers.includes(email) && preset.grants.einteilung !== 'planer' && !planers.some((m) => m !== email)) return fail('Der letzte Planer kann nicht entfernt werden.', 409);
+    const before = (await env.DB.prepare('SELECT app, role FROM app_access WHERE email = ?').bind(email).all()).results;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM app_access WHERE email = ?').bind(email),
+      ...Object.entries(preset.grants).map(([app, role]) => env.DB.prepare('INSERT INTO app_access (email, app, role, granted_by, granted_at) VALUES (?, ?, ?, ?, ?)').bind(email, app, role, who.email, now)),
+    ]);
+    if (preset.grants.einteilung && env.PLAN) await env.PLAN.prepare('UPDATE users SET access_role = ? WHERE lower(email) = ?').bind(preset.grants.einteilung, email).run();
+    await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), now, who.email, 'app_role', emp.id, emp.name, before.length + ' Apps', preset.label).run();
+    return json(await view(env));
   }
   if (path === '/api/access') {
     let emp = body.id ? await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id)).first() : null;

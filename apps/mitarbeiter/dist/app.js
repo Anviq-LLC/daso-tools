@@ -142,7 +142,7 @@ async function viewTimes() {
 }
 
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
-const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert', cloudflare_email: 'Cloudflare-Anmeldeliste' };
+const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert', app_role: 'Rolle gesetzt', cloudflare_email: 'Cloudflare-Anmeldeliste' };
 
 async function cloudflareCard() {
   const d = await api('cloudflare');
@@ -173,13 +173,23 @@ async function viewAccess() {
   const mineOf = (email) => grants.grants[(email || '').toLowerCase()] || {};
   const known = new Set(data.employees.map((e) => (e.email || '').toLowerCase()));
   // Logins without an employee record (shared mailboxes, the owner) stay visible and editable.
-  const people = [...data.employees, ...Object.keys(grants.grants).filter((m) => !known.has(m)).map((m) => ({ id: '', name: 'Ohne Mitarbeiterdatensatz', role: '', email: m }))];
-  const label = (key, role) => grants.apps[key].label + (role ? ` (${role})` : '');
+  const people = [...data.employees, ...Object.keys(grants.grants).filter((m) => !known.has(m)).map((m) => ({ id: '', name: m, role: '', email: m, loginOnly: true }))];
 
   const f = { id: h('input', { type: 'hidden' }), name: h('input', { maxlength: 100, placeholder: 'Vor- und Nachname', required: true }), role: h('input', { maxlength: 60, placeholder: 'z. B. Monteur oder Büro', list: 'roles' }), email: h('input', { type: 'email', placeholder: 'Login-E-Mail' }) };
   const bulk = h('textarea', { rows: 6, style: 'width:100%', placeholder: 'Max Mustermann; Monteur; max@example.com' });
   const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Person hinzufügen');
-  const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Person hinzufügen'; };
+  const form = h('details', { class: 'card', open: !!state.showForm },
+    h('summary', { style: 'padding:16px 21px;cursor:pointer;font-weight:600' }, 'Person hinzufügen oder bearbeiten'),
+    h('div', { class: 'formgrid', style: 'padding:6px 21px 20px;align-items:end' }, f.id, field('Name', f.name), field('Funktion', f.role), field('E-Mail', f.email),
+      h('div', { class: 'actions' }, btn('Speichern', async () => {
+        const creating = !f.id.value, mail = f.email.value.trim().toLowerCase();
+        const out = await api('employees', { id: f.id.value, name: f.name.value, role: f.role.value, email: f.email.value });
+        if (!out) return;
+        state.showForm = false;
+        if (creating && mail) state.openAccess = mail;
+        render();
+      }, true), btn('Abbrechen', () => { for (const i of Object.values(f)) i.value = ''; form.open = false; state.showForm = false; }))),
+    h('datalist', { id: 'roles' }, ['Monteur', 'Obermonteur', 'Büro'].map((r) => h('option', {}, r))));
 
   const panel = (e) => {
     const mine = mineOf(e.email);
@@ -195,45 +205,54 @@ async function viewAccess() {
     return h('tr', {}, h('td', { colspan: 6, style: 'background:#fcfbff;white-space:normal' }, h('div', { class: 'formgrid', style: 'grid-template-columns:repeat(3,minmax(0,1fr))' }, cells)));
   };
 
+
+  const roleCell = (e, matched) => {
+    if (e.loginOnly) return h('span', { class: 'pill' }, matched === 'individuell' ? 'Individuell' : grants.roles[matched] || 'Individuell');
+    if (e.archived_at) return h('span', { class: 'muted' }, 'Kein Zugang');
+    const sel = h('select', { 'aria-label': 'Rolle von ' + e.name, disabled: !e.email },
+      h('option', { value: '' }, 'Kein Zugang'),
+      Object.entries(grants.roles).map(([k, v]) => h('option', { value: k, selected: k === matched }, v)),
+      matched === 'individuell' ? h('option', { value: 'individuell', selected: true, disabled: true }, 'Individuell') : null);
+    sel.onchange = async () => {
+      if (sel.value === 'individuell') return;
+      const label = sel.value ? grants.roles[sel.value] : 'Kein Zugang';
+      if (!confirm(`${e.name} auf „${label}“ setzen? Alle App-Zugänge werden danach durch diese Rolle bestimmt.`)) { render(); return; }
+      if (await api('access/role', { id: e.id, role: sel.value })) render(); else render();
+    };
+    return sel;
+  };
+
   const rows = people.flatMap((e) => {
     const mine = mineOf(e.email), archived = !!e.archived_at, open = state.openAccess === (e.email || '').toLowerCase();
-    const pills = Object.entries(mine).map(([k, r]) => h('span', { class: 'pill', style: 'margin:0 5px 4px 0;display:inline-block' }, label(k, r)));
+    const matched = grants.matched[(e.email || '').toLowerCase()] ?? '';
     const row = h('tr', { style: archived ? 'opacity:.6' : '' },
-      h('td', {}, e.name), h('td', {}, e.role || ''), h('td', {}, e.email || 'E-Mail fehlt'),
+      h('td', {}, h('b', { style: 'font-weight:500;display:block' }, e.loginOnly ? 'Ohne Mitarbeiterdatensatz' : e.name), h('small', { class: 'muted' }, e.email || 'E-Mail fehlt')),
+      h('td', {}, e.role || ''),
+      h('td', {}, roleCell(e, matched)),
       h('td', {}, e.id ? h('span', { class: 'pill ' + (archived ? 'amber' : 'green') }, archived ? 'Archiviert' : 'Aktiv') : h('span', { class: 'pill' }, 'Nur Zugang')),
-      h('td', { style: 'white-space:normal' }, pills.length ? pills : h('span', { class: 'muted' }, 'Kein Zugang')),
-      h('td', {}, h('div', { class: 'actions' },
-        e.email && !archived ? btn(open ? 'Schließen' : 'Zugänge', () => { state.openAccess = open ? null : e.email.toLowerCase(); render(); }) : null,
-        e.id ? btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Person bearbeiten'; f.name.focus(); }) : null,
-        e.id ? btn(archived ? 'Wiederherstellen' : 'Archivieren', async () => { if (archived || confirm(`${e.name} archivieren? Der Zugang zu allen Apps wird entzogen.`)) if (await api('employees/archive', { id: e.id, archived: !archived })) render(); }) : null,
-        e.id && archived ? btn('Endgültig löschen', async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); }) : null,
-        !e.id ? btn('Zugang entziehen', async () => { if (!confirm(`Alle Zugänge von ${e.email} entziehen?`)) return; for (const k of Object.keys(mine)) if (!(await api('access', { id: '', email: e.email, app: k, enabled: false, role: '' }))) break; render(); }) : null)));
+      h('td', {}, h('div', { class: 'actions', style: 'justify-content:flex-end' },
+        e.email && !archived ? btn(open ? 'Schließen' : 'Anpassen', () => { state.openAccess = open ? null : e.email.toLowerCase(); render(); }) : null,
+        e.id ? h('button', { class: 'btn quiet', type: 'button', onclick: () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; form.open = true; state.showForm = true; f.name.focus(); } }, 'Bearbeiten') : null,
+        e.id ? h('button', { class: 'btn quiet', type: 'button', onclick: async () => { if (archived || confirm(`${e.name} archivieren? Der Zugang zu allen Apps wird entzogen.`)) if (await api('employees/archive', { id: e.id, archived: !archived })) render(); } }, archived ? 'Wiederherstellen' : 'Archivieren') : null,
+        e.id && archived ? h('button', { class: 'btn quiet danger', type: 'button', onclick: async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); } }, 'Löschen') : null,
+        e.loginOnly ? h('button', { class: 'btn quiet danger', type: 'button', onclick: async () => { if (!confirm(`Alle Zugänge von ${e.email} entziehen?`)) return; for (const k of Object.keys(mine)) if (!(await api('access', { id: '', email: e.email, app: k, enabled: false, role: '' }))) break; render(); } }, 'Entziehen') : null)));
     return open && !archived ? [row, panel(e)] : [row];
   });
-  const changeText = (a) => a.action === 'cloudflare_email' ? (a.new_value || a.old_value) : a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
+  const changeText = (a) => a.action === 'cloudflare_email' ? (a.new_value || a.old_value) : a.action === 'app_role' ? a.old_value + ' → ' + a.new_value : a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
+  const more = (label, ...nodes) => h('details', { class: 'card' }, h('summary', { style: 'padding:16px 21px;cursor:pointer;font-weight:600' }, label), ...nodes);
   return [
-    card(null, h('div', { class: 'cardhead' },
+    card(null, h('div', { class: 'cardhead' }, h('p', { class: 'muted', style: 'margin:0' }, 'Jede Person hat eine Rolle, die festlegt, welche Apps sie öffnen darf. Unter „Anpassen“ lassen sich einzelne Apps abweichend setzen. Archivieren entzieht den Zugang überall.')),
+      table(['Person', 'Funktion', 'Rolle', 'Status', ''], rows, 'Noch keine Personen.')),
+    form,
+    more('Import und Führend-Schalter', card(null, h('div', { class: 'cardhead' },
       h('div', {}, h('strong', {}, data.master ? 'Dieses Tool ist führend.' : 'Dieses Tool ist noch nicht führend.'),
         h('p', { class: 'muted', style: 'margin:6px 0 0' }, data.master ? 'Die Einteilung übernimmt Name und Funktion von hier und legt keine Mitarbeiter mehr selbst an.' : 'Solange das aus ist, werden Mitarbeiter wie bisher in der Einteilung gepflegt. Zeiten und Abwesenheiten aus diesem Tool erreichen die Lohnabrechnung erst, wenn es führend ist.')),
-      h('div', { class: 'actions' }, btn('Aus der Einteilung übernehmen', async () => { if (await api('import', {})) render(); }), btn(data.master ? 'Wieder ausschalten' : 'Als führend einschalten', async () => { if (await api('master', { on: !data.master })) render(); })))),
-    card(null, h('div', { class: 'cardhead' }, title),
-      h('div', { class: 'formgrid', style: 'padding:18px 21px;align-items:end' }, f.id, field('Name', f.name), field('Funktion', f.role), field('E-Mail', f.email),
-        h('div', { class: 'actions' }, btn('Speichern', async () => {
-          const creating = !f.id.value, mail = f.email.value.trim().toLowerCase();
-          const out = await api('employees', { id: f.id.value, name: f.name.value, role: f.role.value, email: f.email.value });
-          if (!out) return;
-          if (creating && mail) state.openAccess = mail;
-          render();
-        }, true), btn('Abbrechen', reset))),
-      h('datalist', { id: 'roles' }, ['Monteur', 'Obermonteur', 'Büro'].map((r) => h('option', {}, r)))),
-    card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
+      h('div', { class: 'actions' }, btn('Aus der Einteilung übernehmen', async () => { if (await api('import', {})) render(); }), btn(data.master ? 'Wieder ausschalten' : 'Als führend einschalten', async () => { if (await api('master', { on: !data.master })) render(); })))), card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
       h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Eine Zeile pro Person: Name; Funktion; E-Mail. Bekannte Namen und E-Mail-Adressen werden übersprungen.'), bulk,
-        h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true)))),
-    card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Die Funktion beschreibt die Tätigkeit. Unter „Zugänge“ steht, welche Apps jemand öffnen darf. Archivieren entzieht den Zugang zu allen Apps, Löschen entfernt die Person ganz.'),
-      table(['Name', 'Funktion', 'E-Mail', 'Status', 'Zugänge', ''], rows, 'Noch keine Personen. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
-    cloud,
-    card(null, h('details', { style: 'padding:14px 21px' }, h('summary', {}, `Verlauf der Zugänge (${log?.entries.length ?? 0})`),
-      table(['Zeitpunkt', 'Von', 'Aktion', 'Person', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, changeText(a)))), 'Noch keine Änderungen.'))),
+        h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true))))),
+    cloud ? more('Anmeldeliste bei Cloudflare', cloud) : null,
+    more(`Verlauf der Zugänge (${log?.entries.length ?? 0})`,
+      table(['Zeitpunkt', 'Von', 'Aktion', 'Person', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, changeText(a)))), 'Noch keine Änderungen.')),
   ];
 }
 
