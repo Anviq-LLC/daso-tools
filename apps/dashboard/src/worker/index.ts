@@ -11,8 +11,6 @@ import { toCsv } from './export.ts';
 import { sha256Hex } from '../api/guard.ts';
 import { employeeMonth } from './employee-month.ts';
 import { openInvoices } from './invoices.ts';
-import { changeEmail, listAccess } from './access.ts';
-import { open as unseal, seal } from '../../../rechnung/src/mail/secret.mjs';
 
 const SECURITY = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -443,36 +441,6 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (p === '/api/open-invoices' && method === 'GET') {
     need(can.costs(who));
     return reply(await openInvoices(env, berlinToday()));
-  }
-  if (p.startsWith('/api/access')) {
-    need(can.rules(who));
-    const account = env.CF_ACCOUNT_ID || '';
-    const stored = await env.DB.prepare("SELECT value FROM settings WHERE key = 'cf-access-token'").first<{ value: string }>();
-    const token = stored ? await unseal(env, stored.value).catch(() => '') : '';
-    if (p === '/api/access' && method === 'GET') {
-      if (!token) return reply({ configured: false });
-      return reply({ configured: true, you: who.email, protectedEmails: [env.DASO_OWNER_EMAIL].filter(Boolean), apps: await listAccess(fetch, token, account) });
-    }
-    if (p === '/api/access/token' && method === 'PUT') {
-      const next = String((await body<{ token?: string }>()).token ?? '').trim();
-      if (!next) throw new HttpError(400, 'Bitte einen Token eingeben.');
-      await listAccess(fetch, next, account);
-      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('cf-access-token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await seal(env, next)).run();
-      await log(env, who, 'access-token', 'gespeichert');
-      return reply({ ok: true });
-    }
-    if (p === '/api/access/token' && method === 'DELETE') {
-      await env.DB.prepare("DELETE FROM settings WHERE key = 'cf-access-token'").run();
-      await log(env, who, 'access-token', 'entfernt');
-      return reply({ ok: true });
-    }
-    if (p === '/api/access/email' && method === 'POST') {
-      if (!token) throw new HttpError(400, 'Bitte zuerst den Cloudflare-Token hinterlegen.');
-      const b = await body<{ appId?: string; policyId?: string; email?: string; add?: boolean }>();
-      const result = await changeEmail(fetch, token, { account, appId: String(b.appId), policyId: String(b.policyId), email: String(b.email ?? ''), add: b.add !== false, actor: who.email, protectedEmails: [env.DASO_OWNER_EMAIL].filter(Boolean) as string[] });
-      await log(env, who, b.add === false ? 'access-remove' : 'access-add', `${b.email} ${b.appId}`);
-      return reply(result);
-    }
   }
   if (p === '/api/audit') { need(can.rules(who)); return reply((await env.DB.prepare('SELECT at, actor, action, detail FROM audit ORDER BY at DESC LIMIT 200').all()).results); }
 
