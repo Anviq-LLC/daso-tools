@@ -39,6 +39,9 @@ async function planUser(email:string):Promise<{role:Identity['role'];name:string
  const plan=(env as unknown as {PLAN_DB?:D1Database}).PLAN_DB;if(!plan)return null;
  const row=await plan.prepare('SELECT name,access_role FROM users WHERE email = ?').bind(email).first<{name:string;access_role:string}>();
  if(!row)return null;
+ // The Mitarbeiter tool (Zugänge) decides who may open this app; the role still comes from the Einteilung users table.
+ const ma=(env as unknown as {MA_DB?:D1Database}).MA_DB;
+ if(ma&&!await ma.prepare("SELECT 1 AS ok FROM app_access WHERE email = ? AND app = 'aufmass'").bind(email).first().catch(()=>null))return 'none';
  const role=({planer:'Planer',obermonteur:'Obermonteur',buchhaltung:'Buchhaltung'} as Record<string,Identity['role']>)[row.access_role];
  return role?{role,name:row.name}:'none';
 }
