@@ -43,5 +43,5 @@ export function displayReport(report) {
   const lines=clientLines(report);
   return {id:report.id,projectId:report.projectId,date:report.date,endDate:report.endDate || report.date,
     week:weekOf(report.endDate || report.date), team:[...new Set([report.team,...(report.crews??[]).map(crew=>crew.team)].filter(Boolean))].join(' · '),
-    area:report.area || '', kind:report.kind || 'measurement', cents:sum(lines), lineCount:lines.length};
+    area:report.area || '', kind:report.kind || 'measurement', parentId:report.parentReportId || '', cents:sum(lines), lineCount:lines.length};
 }
