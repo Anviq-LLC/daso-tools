@@ -18,14 +18,22 @@ function d1(sql) {
 
 const PLAN = () => d1(`
   CREATE TABLE users (id TEXT, email TEXT, name TEXT, access_role TEXT, resource_id TEXT);
-  CREATE TABLE projects (id TEXT, name TEXT, address TEXT);
+  CREATE TABLE projects (id TEXT, name TEXT, address TEXT, customer_id TEXT);
+  CREATE TABLE resources (id TEXT, name TEXT, archived_at TEXT);
+  CREATE TABLE contacts (customer_id TEXT, name TEXT, role TEXT, phone TEXT, mobile TEXT);
+  CREATE TABLE documents (project_id TEXT, name TEXT, created TEXT);
+  CREATE TABLE punches (resource_id TEXT, started TEXT, ended TEXT);
+  INSERT INTO resources VALUES ('r2','Max Monteur',NULL),('r3','Olaf Ober',NULL);
+  INSERT INTO contacts VALUES ('c1','Frau Bauleitung','Bauleitung','','0171 1234');
+  INSERT INTO documents VALUES ('p1','Lageplan.pdf','2026-11-01');
+  INSERT INTO punches VALUES ('r2','2026-12-02T06:00:00Z',NULL);
   CREATE TABLE assignments (id TEXT, resource_id TEXT, project_id TEXT, day TEXT, assignment_type TEXT DEFAULT 'project');
   INSERT INTO users VALUES ('u1','plan@dasoluft.com','Paula Planer','planer',NULL),
     ('u2','monti@dasoluft.com','Max Monteur','monteur','r2'),
     ('u3','ober@dasoluft.com','Olaf Ober','obermonteur','r3');
-  INSERT INTO projects VALUES ('p1','Schule Nord','Hauptstr. 1, Köln');
+  INSERT INTO projects VALUES ('p1','Schule Nord','Hauptstr. 1, Köln','c1');
   INSERT INTO assignments VALUES ('a1','r2','p1','2026-12-02','project'),('a2','r2','p1','2026-12-04','project'),
-    ('a3','r2',NULL,'2026-12-03','vacation'),('a4','r2','p1','2026-12-20','project'),('a5','r3','p1','2026-12-02','project');
+    ('a3','r2',NULL,'2026-12-03','vacation'),('a4','r2','p1','2026-12-20','project'),('a5','r3','p1','2026-12-02','project'),('a6','r2','p1','2026-11-27','project');
 `);
 const MA = () => d1(`
   CREATE TABLE employees (id TEXT, name TEXT, role TEXT, email TEXT, archived_at TEXT);
@@ -98,7 +106,7 @@ test('Monteur sees own Einteilung of the next 7 days and own leave, not others',
   assert.match(html, /Hallo Max/);
   assert.match(html, /Schule Nord/);
   assert.match(html, /Urlaub<\/b>/, 'vacation assignment shown by type');
-  assert.equal((html.match(/Hauptstr\. 1/g) || []).length, 2, 'two project days inside the window, the one on the 20th is out');
+  assert.equal((html.split('Meine Einteilung')[1].match(/Hauptstr\. 1/g) || []).length, 2, 'two project days inside the window, the one on the 20th and the past one are out');
   assert.match(html, /Seminar/);
   assert.match(html, /Offen/);
   assert.doesNotMatch(html, /daso-aufmasstool|daso-lohntool|daso-admin-dashboard|Anwesenheit<|Zu erledigen/);
@@ -194,4 +202,16 @@ test('no verified login means 401, writes are refused, assets pass through', asy
   assert.equal((await worker.fetch(new Request('https://p/', { method: 'POST' }), e)).status, 404);
   assert.equal(await (await worker.fetch(new Request('https://p/daso-logo.png'), e)).text(), 'png');
   assert.equal((await worker.fetch(new Request('https://p/', { headers: {} }), { ...e, DEV_EMAIL: 'monti@dasoluft.com' })).status, 200);
+});
+
+test('Monteur sieht Baustelle, Team, Ansprechpartner und was noch offen ist', async () => {
+  const { html } = await page(env(), 'monti@dasoluft.com');
+  assert.match(html, /Heute auf der Baustelle/);
+  assert.match(html, /Schule Nord/);
+  assert.match(html, /maps\/search/);
+  assert.match(html, /Team<\/dt><dd>Olaf Ober/);
+  assert.match(html, /tel:01711234/);
+  assert.match(html, /Lageplan\.pdf/);
+  assert.match(html, /Kein Stempeln am/, 'Einsatztag ohne Stempeln wird gemeldet');
+  assert.match(html, /Eingestempelt seit/);
 });

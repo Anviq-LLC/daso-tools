@@ -12,6 +12,10 @@ const targets = [
 ];
 for (const t of targets) copyFileSync(join(root, 'design/daso-tokens.css'), join(root, t));
 
+// Shared component styles, used by the plain HTML apps.
+const ui = ['apps/portal/dist/daso-ui.css'];
+for (const t of ui) copyFileSync(join(root, 'design/daso-ui.css'), join(root, t));
+
 const icons = [
   'apps/aufmass/public/favicon.png',
   'apps/dashboard/public/favicon.png',

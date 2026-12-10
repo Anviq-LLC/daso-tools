@@ -1,7 +1,7 @@
 import { accessEmail } from './auth.js';
 import { resolveRole, TOOLS, toolUrls } from './roles.js';
-import { lookup, einteilung, ownLeave, openPunch, pendingRequests, isoDay, planOverview, employeesWithoutEmail, nuOverview, aufmassOverview } from './data.js';
-import { startPage, planerPage, noAccess } from './view.js';
+import { lookup, einteilung, ownLeave, openPunch, pendingRequests, isoDay, planOverview, jobsToday, fieldPunch, daysWithoutPunch, employeesWithoutEmail, nuOverview, aufmassOverview } from './data.js';
+import { startPage, planerPage, noAccess, fmtDay } from './view.js';
 
 const html = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 
@@ -29,6 +29,12 @@ export async function render(env, email, now = new Date()) {
   }
   const employeeId = employee?.id || planUser?.resource_id || null;
   const gf = role === 'gf';
+  const resource = planUser?.resource_id || null;
+  const [job, fPunch, missed] = gf || !resource ? [undefined, undefined, []] : await Promise.all([jobsToday(env, resource, from), fieldPunch(env, resource), daysWithoutPunch(env, resource, from)]);
+  const urls = toolUrls(env);
+  const todo = [];
+  if (fPunch && fPunch.started.slice(0, 10) < from) todo.push({ text: 'Stempeluhr läuft noch von ' + fmtDay(fPunch.started.slice(0, 10)), hint: 'Bitte ausstempeln, sonst stimmt die Zeit nicht.', url: urls.einteilung, action: 'Öffnen' });
+  if (missed.length) todo.push({ text: missed.length === 1 ? 'Kein Stempeln am ' + fmtDay(missed[0]) : 'Kein Stempeln an ' + missed.length + ' Einsatztagen', hint: missed.map(fmtDay).join(', '), url: urls.einteilung, action: 'Nachtragen' });
   const [rows, leave, punch, pending, noEmail] = await Promise.all([
     gf ? null : einteilung(env, planUser?.resource_id || employee?.id, from),
     !gf && employeeId ? ownLeave(env, employeeId, from) : null,
@@ -36,14 +42,14 @@ export async function render(env, email, now = new Date()) {
     role === 'buero' || gf ? pendingRequests(env) : undefined,
     role === 'buero' || gf ? employeesWithoutEmail(env) : undefined,
   ]);
-  return html(startPage({ name, role, roleLabel, from, rows, leave, punch, pending, noEmail, tiles, urls: toolUrls(env) }));
+  return html(startPage({ name, role, roleLabel, from, rows, leave, punch, pending, noEmail, tiles, urls, job, fieldPunch: fPunch, todo }));
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Not found', { status: 404 });
-    if (/^\/(daso-logo\.png|favicon\.png|daso-tokens\.css|vendor\/[\w.-]+)$/.test(url.pathname)) return env.ASSETS.fetch(request);
+    if (/^\/(daso-logo\.png|favicon\.png|daso-tokens\.css|daso-ui\.css|vendor\/[\w.-]+)$/.test(url.pathname)) return env.ASSETS.fetch(request);
     if (url.pathname === '/health') return new Response('ok');
     // DEV_EMAIL only exists in `wrangler dev`; it is never set in the deployed Worker.
     const email = env.DEV_EMAIL ? String(env.DEV_EMAIL).toLowerCase() : await accessEmail(request, env);

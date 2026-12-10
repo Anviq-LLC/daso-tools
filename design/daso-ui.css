@@ -1,0 +1,39 @@
+/* Shared Daso components: header, card, row, pill, button, tile, form fields. Edit here, then run `node design/sync.mjs`. */
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font)}
+.dh{background:var(--panel);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;align-items:center;gap:12px}
+.dh img{height:40px;width:auto}
+.dh .who{margin-left:auto;text-align:right;font-size:13px;color:var(--muted);line-height:1.3}
+.dh .who b{display:block;color:var(--ink)}
+.dh a.out{color:var(--accent);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
+.dh a.out:hover{text-decoration:underline}
+.dmain{max-width:760px;margin:0 auto;padding:18px 16px 40px}
+.dmain h1{font-size:24px;margin:4px 0;letter-spacing:-.4px}
+.dmain h2{font-size:13px;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);margin:26px 0 10px}
+.sub{color:var(--muted);margin:0 0 12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-lg);padding:6px 16px}
+.card.pad{padding:16px}
+.row{padding:12px 0;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;align-items:baseline}
+.row:first-child{border-top:0}
+.row b{font-weight:600}
+.row small{display:block;color:var(--muted)}
+.day{white-space:nowrap;font-weight:600;min-width:74px}
+.empty{padding:14px 0;color:var(--muted)}
+.pill{font-size:12px;border-radius:6px;padding:3px 8px;background:var(--soft);color:var(--accent);white-space:nowrap}
+.pill.ok{background:#eaf6f0;color:var(--ok)}
+.pill.no{background:#fcefee;color:var(--err)}
+.pill.warn{background:#fff4e0;color:#9a5b00}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:var(--radius);border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 14px var(--font);text-decoration:none;cursor:pointer}
+.btn:hover{border-color:var(--focus)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.tiles{display:grid;grid-template-columns:1fr;gap:12px}
+.tile{display:block;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-lg);padding:20px 18px;min-height:96px;text-decoration:none;color:var(--ink);box-shadow:var(--shadow)}
+.tile:active,.tile:hover{border-color:var(--accent)}
+.tile strong{display:block;font-size:20px;color:var(--accent)}
+.tile span{color:var(--muted);font-size:14px}
+select,input,textarea{font:inherit;color:var(--ink)}
+select.pick{appearance:none;-webkit-appearance:none;border:1px solid var(--line);background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23777c90' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center;border-radius:6px;padding:9px 30px 9px 11px;font-size:13px;min-width:150px;cursor:pointer}
+select.pick:hover:not(:disabled){border-color:var(--focus)}
+select.pick:disabled{opacity:.5;cursor:default}
+@media(min-width:560px){.tiles{grid-template-columns:1fr 1fr}}

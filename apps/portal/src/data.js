@@ -73,3 +73,34 @@ export async function aufmassOverview(env, today) {
   ).bind(today).first().catch(QUIET);
   return r ? { drafts: r.drafts ?? 0, created: r.created ?? 0 } : null;
 }
+
+// ---- Field staff: today's site(s), open clock-in and days without a clock-in (Einteilung tables, read only).
+const NON_ABSENCE = "COALESCE(a.assignment_type, 'project') = 'project'";
+
+export async function jobsToday(env, resourceId, day) {
+  if (!resourceId || !env.PLAN) return null;
+  const jobs = (await env.PLAN.prepare(`SELECT DISTINCT p.id, p.name, p.address, p.customer_id FROM assignments a JOIN projects p ON p.id = a.project_id WHERE a.resource_id = ? AND a.day = ? AND ${NON_ABSENCE} ORDER BY p.name`).bind(resourceId, day).all().catch(() => null))?.results;
+  if (!jobs) return null;
+  return Promise.all(jobs.map(async (j) => ({
+    ...j,
+    team: ((await env.PLAN.prepare(`SELECT DISTINCT r.name FROM assignments a JOIN resources r ON r.id = a.resource_id WHERE a.project_id = ? AND a.day = ? AND a.resource_id <> ? AND ${NON_ABSENCE} AND r.archived_at IS NULL ORDER BY r.name`).bind(j.id, day, resourceId).all().catch(() => null))?.results || []).map((r) => r.name),
+    contacts: j.customer_id ? (await env.PLAN.prepare("SELECT name, role, phone, mobile FROM contacts WHERE customer_id = ? AND (phone <> '' OR mobile <> '') ORDER BY name LIMIT 2").bind(j.customer_id).all().catch(() => null))?.results || [] : [],
+    docs: (await env.PLAN.prepare('SELECT name FROM documents WHERE project_id = ? ORDER BY created DESC LIMIT 4').bind(j.id).all().catch(() => null))?.results || [],
+  })));
+}
+
+// undefined when the table is unavailable, so the block stays out instead of claiming "Aus".
+export async function fieldPunch(env, resourceId) {
+  if (!resourceId || !env.PLAN) return undefined;
+  const r = await env.PLAN.prepare('SELECT started FROM punches WHERE resource_id = ? AND ended IS NULL ORDER BY started DESC LIMIT 1').bind(resourceId).all().catch(() => null);
+  return r ? r.results[0] ?? null : undefined;
+}
+
+// Past workdays (last 7) with a site assignment but no clock-in.
+export async function daysWithoutPunch(env, resourceId, today) {
+  if (!resourceId || !env.PLAN) return [];
+  const res = await env.PLAN.prepare(
+    `SELECT DISTINCT a.day FROM assignments a WHERE a.resource_id = ? AND a.day >= ? AND a.day < ? AND ${NON_ABSENCE} AND NOT EXISTS (SELECT 1 FROM punches u WHERE u.resource_id = a.resource_id AND substr(u.started, 1, 10) = a.day) ORDER BY a.day`,
+  ).bind(resourceId, addDays(today, -7), today).all().catch(() => null);
+  return res?.results.map((r) => r.day) || [];
+}
