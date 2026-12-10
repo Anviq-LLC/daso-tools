@@ -200,18 +200,6 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     await log(env, who, 'alias', `${b.alias} -> ${b.canonical}`);
     return reply({ ok: true });
   }
-  if (p === '/api/roles') {
-    need(can.rules(who));
-    if (method === 'GET') return reply((await env.DB.prepare('SELECT email, role, name, sensitive FROM roles ORDER BY email').all()).results);
-    if (method === 'DELETE') { await env.DB.prepare('DELETE FROM roles WHERE email = ?').bind(text(q.get('email'), 200).toLowerCase()).run(); return reply({ ok: true }); }
-    const b = await body();
-    if (b.role !== 'gf' && b.role !== 'buchhaltung' && b.role !== 'viewer') throw new HttpError(400, 'Ungültige Rolle.');
-    await env.DB.prepare('INSERT INTO roles (email, role, name, sensitive) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, name = excluded.name, sensitive = excluded.sensitive')
-      .bind(text(b.email, 200).toLowerCase(), b.role, opt(b.name, 120), b.sensitive ? 1 : 0).run();
-    await log(env, who, 'role', `${b.email} ${b.role}`);
-    return reply({ ok: true });
-  }
-
   // ---- keys for the read-only data API (shown once, only the hash is stored)
   if (p === '/api/api-keys') {
     need(can.rules(who));

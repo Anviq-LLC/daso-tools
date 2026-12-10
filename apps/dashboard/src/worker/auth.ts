@@ -55,9 +55,10 @@ export async function identify(request: Request, env: Env): Promise<Identity> {
     throw new HttpError(401, 'Bitte anmelden.');
   }
   if (env.DASO_OWNER_EMAIL?.trim().toLowerCase() === email) return { email, role: 'gf', sensitive: true };
-  const row = await env.DB.prepare('SELECT role, sensitive FROM roles WHERE email = ?').bind(email).first<{ role: Role; sensitive: number }>();
+  // Granted per person in the Mitarbeiter tool (Zugänge).
+  const row = await env.MA_DB?.prepare("SELECT role FROM app_access WHERE email = ? AND app = 'dashboard'").bind(email).first<{ role: Role }>();
   if (!row) throw new HttpError(403, 'Kein Zugang zum Dashboard.');
-  return { email, role: row.role, sensitive: row.role === 'gf' || row.sensitive === 1 };
+  return { email, role: row.role, sensitive: row.role === 'gf' || row.role === 'buchhaltung' };
 }
 
 // Spec section 9: Buchhaltung records costs and imports BWA/SuSa but never changes rules or targets.

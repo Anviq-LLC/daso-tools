@@ -7,7 +7,6 @@ type S = { approval: 'saved' | 'customer'; targets: { from: string; dailyCents: 
 export function Settings({ me, month }: { me: Me; month: string }) {
   const gf = me.role === 'gf';
   const [s, setS] = useState<S | null>(null);
-  const [roles, setRoles] = useState<any[]>([]);
   const [aliases, setAliases] = useState<any[]>([]);
   const [audit, setAudit] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
@@ -16,7 +15,7 @@ export function Settings({ me, month }: { me: Me; month: string }) {
   const load = () => {
     api<S>('/api/settings').then(setS).catch((e) => setMsg(e.message));
     api('/api/aliases').then(setAliases).catch(() => {});
-    if (gf) { api('/api/roles').then(setRoles).catch(() => {}); api('/api/audit').then(setAudit).catch(() => {}); api('/api/api-keys').then(setKeys).catch(() => {}); }
+    if (gf) { api('/api/audit').then(setAudit).catch(() => {}); api('/api/api-keys').then(setKeys).catch(() => {}); }
   };
   useEffect(load, []);
   if (!s) return <div className="card">{msg || 'Lade…'}</div>;
@@ -30,10 +29,6 @@ export function Settings({ me, month }: { me: Me; month: string }) {
       setS(await api<S>('/api/settings', { method: 'POST', json: { approval: f.approval, targets, employerPct: Number(f.employer), defaultHourly: hourly, modelSaturdayBonus: f.bonus === 'on', saturdayForecastCents: sat, taxReservePct: Number(f.tax), extraHolidays: f.holidays.split(/[\s,]+/).filter(Boolean) } }));
       setMsg('Gespeichert. Bitte Monat aktualisieren, damit die Freigaberegel neu angewendet wird.');
     } catch (x) { setMsg((x as Error).message); }
-  };
-  const addRole = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-    try { await api('/api/roles', { method: 'POST', json: { email: f.email, role: f.role, name: f.name, sensitive: f.sensitive === 'on' } }); (e.target as HTMLFormElement).reset(); load(); } catch (x) { setMsg((x as Error).message); }
   };
   const newKey = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -76,16 +71,6 @@ export function Settings({ me, month }: { me: Me; month: string }) {
       </section>
 
       {gf && <>
-        <section className="card">
-          <h2>Benutzer</h2>
-          <table><thead><tr><th>E-Mail</th><th>Rolle</th><th>Name</th><th>Personalkosten sichtbar</th><th></th></tr></thead><tbody>
-            {roles.map((r) => <tr key={r.email}><td>{r.email}</td><td>{r.role}</td><td>{r.name}</td><td>{r.sensitive ? 'ja' : 'nein'}</td><td><button className="btn" onClick={() => api(`/api/roles?email=${encodeURIComponent(r.email)}`, { method: 'DELETE' }).then(load)}>Entfernen</button></td></tr>)}</tbody></table>
-          <form className="row" onSubmit={addRole} style={{ marginTop: 8 }}>
-            <label>E-Mail<input name="email" type="email" required /></label><label>Name<input name="name" /></label>
-            <label>Rolle<select name="role"><option value="viewer">Lesen</option><option value="buchhaltung">Buchhaltung</option><option value="gf">Geschäftsführung</option></select></label>
-            <label>Personalkosten sichtbar<input name="sensitive" type="checkbox" /></label><button className="btn primary">Speichern</button>
-          </form>
-        </section>
         <section className="card">
           <h2>Ereignisprotokoll</h2>
           <div className="scroll"><table><thead><tr><th>Zeit</th><th>Wer</th><th>Aktion</th><th>Detail</th></tr></thead><tbody>{audit.map((a, i) => <tr key={i}><td>{new Date(a.at).toLocaleString('de-DE')}</td><td>{a.actor}</td><td>{a.action}</td><td style={{ whiteSpace: 'normal', textAlign: 'left' }}>{a.detail}</td></tr>)}</tbody></table></div>
