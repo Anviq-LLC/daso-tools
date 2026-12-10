@@ -2,6 +2,8 @@ import { accessEmail } from './auth.js';
 import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
 import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js';
 import { APPS, cleanGrant, groupGrants } from './app-access.js';
+import { changeEmail, listAccess } from './cf-access.js';
+import { open as unseal, seal } from './secret.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -256,6 +258,34 @@ async function handle(env, who, request, path, url) {
       .bind(crypto.randomUUID(), now, who.email, 'app_access', emp.id, emp.name, body.enabled ? '' : body.app, body.enabled ? body.app + (role ? ': ' + role : '') : '').run();
     return json(await view(env));
   }
+  if (path.startsWith('/api/cloudflare')) {
+    const account = env.CF_ACCOUNT_ID || '';
+    const stored = (await env.DB.prepare("SELECT value FROM settings WHERE key = 'cf-access-token'").first())?.value;
+    const token = stored ? await unseal(env, stored).catch(() => '') : '';
+    const owners = String(env.MA_ALLOWED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (get && path === '/api/cloudflare') {
+      if (!token) return json({ configured: false });
+      return json({ configured: true, you: who.email, protectedEmails: owners, apps: await listAccess(fetch, token, account) });
+    }
+    if (path === '/api/cloudflare/token' && body.token !== undefined) {
+      const next = String(body.token || '').trim();
+      if (!next) return fail('Bitte einen Token eingeben.', 400);
+      await listAccess(fetch, next, account);
+      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('cf-access-token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await seal(env, next)).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/cloudflare/token') {
+      await env.DB.prepare("DELETE FROM settings WHERE key = 'cf-access-token'").run();
+      return json({ ok: true });
+    }
+    if (path === '/api/cloudflare/email') {
+      if (!token) return fail('Bitte zuerst den Cloudflare-Token hinterlegen.', 400);
+      const result = await changeEmail(fetch, token, { account, appId: String(body.appId), policyId: String(body.policyId), email: String(body.email ?? ''), add: body.add !== false, actor: who.email, protectedEmails: owners });
+      await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(crypto.randomUUID(), now, who.email, 'cloudflare_email', '', String(body.email ?? ''), body.add === false ? 'entfernt' : '', body.add === false ? '' : 'hinzugefügt').run();
+      return json(result);
+    }
+  }
   if (path === '/api/employees/archive') {
     if (body.archived) await env.DB.prepare('DELETE FROM app_access WHERE email = (SELECT lower(email) FROM employees WHERE id = ?)').bind(String(body.id || '')).run();
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
@@ -318,6 +348,6 @@ export default {
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (crossSite(request)) return fail('Anfrage von einer fremden Seite abgelehnt.', 403);
     try { return await handle(env, who, request, path, url); }
-    catch (e) { return fail(e instanceof Error ? e.message : 'Fehler.'); }
+    catch (e) { return fail(e instanceof Error ? e.message : 'Fehler.', e?.status || 400); }
   },
 };

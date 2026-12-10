@@ -33,7 +33,7 @@ test('guard: no email, archived and self-demotion are refused', () => {
 });
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles', 'app-access'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
+const modules = await Promise.all(['worker', 'auth', 'employees', 'office', 'roles', 'app-access', 'cf-access', 'secret'].map(async (n) => ({ type: 'ESModule', path: `src/${n}.js`, contents: await readFile(`${root}src/${n}.js`, 'utf8') })));
 const mf = new Miniflare({
   modules,
   compatibilityDate: '2026-05-15',

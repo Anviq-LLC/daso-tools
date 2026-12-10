@@ -142,10 +142,32 @@ async function viewTimes() {
 }
 
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
-const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert' };
+const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert', cloudflare_email: 'Cloudflare-Anmeldeliste' };
+
+async function cloudflareCard() {
+  const d = await api('cloudflare');
+  if (!d) return null;
+  const token = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Cloudflare API-Token' });
+  if (!d.configured) return card(null, h('div', { class: 'cardhead' }, h('h2', {}, 'Anmeldeliste bei Cloudflare')),
+    h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 10px' }, 'Hier lassen sich E-Mail-Adressen außerhalb der Firmendomain zur Cloudflare-Anmeldung hinzufügen oder entfernen. Dafür braucht diese Seite einen Token mit „Access: Apps und Richtlinien“ (Lesen und Bearbeiten).'),
+      h('div', { class: 'actions' }, token, btn('Speichern und prüfen', async () => { if (await api('cloudflare/token', { token: token.value })) render(); }, true))));
+  const rows = d.apps.flatMap((app) => app.policies.map((p) => {
+    const mail = h('input', { type: 'email', placeholder: 'E-Mail hinzufügen' });
+    const editable = p.decision === 'allow';
+    const change = async (email, add) => { if (await api('cloudflare/email', { appId: app.id, policyId: p.id, email, add })) render(); };
+    return h('tr', {}, h('td', { style: 'white-space:normal' }, h('b', {}, app.name), h('div', { class: 'muted small' }, app.domains.join(', '))),
+      h('td', { style: 'white-space:normal' }, p.name + (p.shared ? ` (gilt für ${p.apps} Apps)` : '')),
+      h('td', { style: 'white-space:normal' }, p.emails.map((e) => h('span', { class: 'pill', style: 'margin:0 5px 4px 0;display:inline-block' }, e, editable && e !== d.you && !d.protectedEmails.includes(e) ? h('button', { class: 'textlink', style: 'margin-left:6px', onclick: () => { if (confirm(`${e} den Zugang entziehen?`)) change(e, false); } }, '×') : null)),
+        p.otherRules ? h('div', { class: 'muted small' }, `Dazu ${p.otherRules} weitere Regel(n), hier nicht änderbar.`) : null),
+      h('td', {}, editable ? h('div', { class: 'actions' }, mail, btn('Hinzufügen', () => mail.value && change(mail.value, true))) : null));
+  }));
+  return card(null, h('div', { class: 'cardhead' }, h('h2', {}, 'Anmeldeliste bei Cloudflare'), btn('Token entfernen', async () => { if (confirm('Cloudflare-Token entfernen?') && await api('cloudflare/token', {})) render(); })),
+    h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Wer hier oder über die Firmendomain zugelassen ist, kommt bis zur Anmeldung der Tools. Welche App jemand öffnen darf, steht oben bei den Zugängen.'),
+    table(['App', 'Richtlinie', 'Zugelassene Adressen', ''], rows, 'Keine Richtlinien gefunden.'));
+}
 
 async function viewAccess() {
-  const [grants, data, log] = await Promise.all([api('access'), api('employees'), api('employees/audit')]);
+  const [grants, data, log, cloud] = await Promise.all([api('access'), api('employees'), api('employees/audit'), cloudflareCard()]);
   if (!grants || !data) return [];
   const apps = Object.entries(grants.apps);
   const mineOf = (email) => grants.grants[(email || '').toLowerCase()] || {};
@@ -188,7 +210,7 @@ async function viewAccess() {
         !e.id ? btn('Zugang entziehen', async () => { if (!confirm(`Alle Zugänge von ${e.email} entziehen?`)) return; for (const k of Object.keys(mine)) if (!(await api('access', { id: '', email: e.email, app: k, enabled: false, role: '' }))) break; render(); }) : null)));
     return open && !archived ? [row, panel(e)] : [row];
   });
-  const changeText = (a) => a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
+  const changeText = (a) => a.action === 'cloudflare_email' ? (a.new_value || a.old_value) : a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
   return [
     card(null, h('div', { class: 'cardhead' },
       h('div', {}, h('strong', {}, data.master ? 'Dieses Tool ist führend.' : 'Dieses Tool ist noch nicht führend.'),
@@ -209,6 +231,7 @@ async function viewAccess() {
         h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true)))),
     card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Die Funktion beschreibt die Tätigkeit. Unter „Zugänge“ steht, welche Apps jemand öffnen darf. Archivieren entzieht den Zugang zu allen Apps, Löschen entfernt die Person ganz.'),
       table(['Name', 'Funktion', 'E-Mail', 'Status', 'Zugänge', ''], rows, 'Noch keine Personen. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
+    cloud,
     card(null, h('details', { style: 'padding:14px 21px' }, h('summary', {}, `Verlauf der Zugänge (${log?.entries.length ?? 0})`),
       table(['Zeitpunkt', 'Von', 'Aktion', 'Person', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, changeText(a)))), 'Noch keine Änderungen.'))),
   ];
