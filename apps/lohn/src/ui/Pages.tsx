@@ -140,6 +140,7 @@ export function SettingsPage() {
           <label>Nachtzuschlag 20 bis 6 Uhr %<input inputMode="numeric" value={s.nightPct} onChange={(e) => setS({ ...s, nightPct: Number(e.target.value) || 0 })} /></label>
           <label>Sonntag %<input inputMode="numeric" value={s.sundayPct} onChange={(e) => setS({ ...s, sundayPct: Number(e.target.value) || 0 })} /></label>
           <label>Feiertag %<input inputMode="numeric" value={s.holidayPct} onChange={(e) => setS({ ...s, holidayPct: Number(e.target.value) || 0 })} /></label>
+          <label>Erinnerung an fehlenden Umsatz nach (Stunden)<input inputMode="numeric" value={s.revenueReminderHours} onChange={(e) => setS({ ...s, revenueReminderHours: Number(e.target.value) || 0 })} /></label>
           <label className="check"><input type="checkbox" checked={s.equalSplit} onChange={(e) => setS({ ...s, equalSplit: e.target.checked })} /> Aufmaße ohne persönliche Zuordnung gleich verteilen (Probearbeiter halb)</label>
         </fieldset>
         <fieldset><legend>Halbe Arbeitstage (Urlaub zählt 0,5)</legend>
@@ -162,47 +163,6 @@ export function AuditPage() {
       <h1>Protokoll</h1>
       <div className="scroll"><table><thead><tr><th>Zeit</th><th>Person</th><th>Aktion</th><th>Details</th></tr></thead>
         <tbody>{rows.map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.detail}</td></tr>)}</tbody></table></div>
-    </section>
-  );
-}
-
-type Role = { email: string; role: string; name: string; developer?: boolean };
-const ROLE_LABEL: Record<string, string> = { gf: 'Geschäftsführung', buchhaltung: 'Buchhaltung' };
-
-export function AccessPage({ me }: { me: string }) {
-  const [roles, setRoles] = useState<Role[]>([]);
-  const [f, setF] = useState({ email: '', role: 'buchhaltung', name: '' });
-  const [msg, setMsg] = useState('');
-  const load = useCallback(() => api<Role[]>('/api/roles').then(setRoles).catch((e) => setMsg(e.message)), []);
-  useEffect(() => { load(); }, [load]);
-  const run = async (fn: () => Promise<unknown>) => { try { setMsg(''); await fn(); await load(); } catch (e) { setMsg((e as Error).message); } };
-  return (
-    <section>
-      <h1>Zugänge</h1>
-      <p className="muted">Wer sich im Lohntool anmelden darf. Wer hier nicht steht, sieht keine Daten.</p>
-      {msg && <p role="alert" className="error">{msg}</p>}
-      <div className="scroll"><table>
-        <thead><tr><th>E-Mail</th><th>Name</th><th>Rolle</th><th /></tr></thead>
-        <tbody>
-          {roles.map((r) => r.developer || r.email === me ? (
-            <tr key={r.email}><td>{r.email}</td><td>{r.name}</td><td>{r.developer ? 'Entwickler' : ROLE_LABEL[r.role]}</td><td /></tr>
-          ) : (
-            <tr key={r.email}>
-              <td>{r.email}</td><td>{r.name}</td>
-              <td><select aria-label={`Rolle ${r.email}`} value={r.role} onChange={(e) => run(() => api('/api/roles', 'PUT', { ...r, role: e.target.value }))}>
-                {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
-              <td><button onClick={() => run(() => api(`/api/roles/${encodeURIComponent(r.email)}`, 'DELETE'))}>Entfernen</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table></div>
-      <h2>Zugang hinzufügen</h2>
-      <form className="inline" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/api/roles', 'PUT', f); setF({ ...f, email: '', name: '' }); }); }}>
-        <input type="email" required placeholder="E-Mail" aria-label="E-Mail" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-        <input placeholder="Name" aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <select aria-label="Rolle" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <button className="primary">Zugang setzen</button>
-      </form>
     </section>
   );
 }

@@ -56,7 +56,8 @@ export async function identify(request: Request, env: Env): Promise<Identity> {
     throw new HttpError(401, 'Bitte anmelden.');
   }
   if (env.DASO_OWNER_EMAIL?.trim().toLowerCase() === email) return { email, role: 'gf' };
-  const row = await env.DB.prepare('SELECT role FROM roles WHERE email = ?').bind(email).first<{ role: Role }>();
+  // Granted per person in the Mitarbeiter tool (Zugänge).
+  const row = await env.MA_DB?.prepare("SELECT role FROM app_access WHERE email = ? AND app = 'lohn'").bind(email).first<{ role: Role }>();
   if (!row) throw new HttpError(403, 'Kein Zugang zum Lohntool.');
   return { email, role: row.role };
 }

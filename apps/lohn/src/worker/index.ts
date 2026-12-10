@@ -157,8 +157,9 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     if (method === 'GET') return reply(await loadSettings(env));
     if (method === 'PUT') {
       const b = await body<Record<string, unknown>>();
-      const allowed = ['rates', 'tiers', 'holidays', 'halfDays', 'absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct', 'equalSplit'];
+      const allowed = ['rates', 'tiers', 'holidays', 'halfDays', 'revenueReminderHours', 'absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct', 'equalSplit'];
       if (b.halfDays !== undefined && !(Array.isArray(b.halfDays) && b.halfDays.every((d) => typeof d === 'string' && /^\d{2}-\d{2}$/.test(d)))) throw new HttpError(400, 'Halbe Arbeitstage im Format MM-TT angeben.');
+      if (b.revenueReminderHours !== undefined && !(Number.isInteger(b.revenueReminderHours) && (b.revenueReminderHours as number) >= 1 && (b.revenueReminderHours as number) <= 720)) throw new HttpError(400, 'Die Wartezeit für die Umsatz-Erinnerung muss zwischen 1 und 720 Stunden liegen.');
       const stmts = Object.entries(b).filter(([k]) => allowed.includes(k)).map(([k, v]) => env.DB.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(v)));
       if (stmts.length) await env.DB.batch(stmts);
       await log(env, who, 'Einstellungen geändert', Object.keys(b).join(', '));
@@ -433,28 +434,6 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     await payrollInputChange(env, mo, rid, { [b.key]: entered === '' ? null : entered }).run();
     await log(env, who, 'Lohnabrechnung', `${mo} ${rid} ${b.key}`);
     return reply({ ok: true });
-  }
-  if ((m = p.match(/^\/api\/roles\/(.+)$/)) && method === 'DELETE') {
-    if (who.role !== 'gf') throw new HttpError(403, 'Nur die Geschäftsführung verwaltet Zugänge.');
-    const email = decodeURIComponent(m[1]).toLowerCase();
-    if (email === who.email) throw new HttpError(409, 'Der eigene Zugang kann nicht entfernt werden.');
-    await env.DB.prepare('DELETE FROM roles WHERE email = ?').bind(email).run();
-    await log(env, who, 'Zugang entfernt', email);
-    return reply({ ok: true });
-  }
-  if (p === '/api/roles') {
-    if (who.role !== 'gf') throw new HttpError(403, 'Nur die Geschäftsführung verwaltet Zugänge.');
-    if (method === 'GET') {
-      const rows = (await env.DB.prepare('SELECT email, role, name FROM roles ORDER BY email').all<{ email: string; role: string; name: string }>()).results;
-      return reply(developer ? [{ email: developer, role: 'gf', name: '', developer: true }, ...rows.filter((r) => r.email !== developer)] : rows);
-    }
-    if (method === 'PUT') {
-      const b = await body<{ email: string; role: string; name?: string }>();
-      if (!['buchhaltung', 'gf'].includes(b.role)) throw new HttpError(400, 'Rolle unbekannt.');
-      await env.DB.prepare('INSERT INTO roles (email, role, name) VALUES (?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, name = excluded.name').bind(text(b.email, 200).toLowerCase(), b.role, b.name || '').run();
-      await log(env, who, 'Zugang gesetzt', `${b.email} ${b.role}`);
-      return reply({ ok: true });
-    }
   }
   if (p === '/api/audit' && method === 'GET') return reply((await env.DB.prepare('SELECT at, actor, action, detail FROM audit ORDER BY at DESC LIMIT 200').all()).results);
   throw new HttpError(404, 'Nicht gefunden.');

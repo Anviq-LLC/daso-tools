@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api } from './api.ts';
 import { MonthPage } from './MonthPage.tsx';
 import { PayrollPage } from './Payroll.tsx';
-import { AccessPage, EmployeesPage, SettingsPage, AuditPage } from './Pages.tsx';
+import { EmployeesPage, SettingsPage, AuditPage } from './Pages.tsx';
 import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
@@ -11,7 +11,7 @@ import '@fontsource/ibm-plex-sans/latin-700.css';
 import logo from './logo.png';
 import './style.css';
 
-const TABS = [['month', 'Monat'], ['payroll', 'Lohnabrechnung'], ['employees', 'Mitarbeiter'], ['settings', 'Einstellungen'], ['audit', 'Protokoll'], ['access', 'Zugänge']] as const;
+const TABS = [['month', 'Monat'], ['payroll', 'Lohnabrechnung'], ['employees', 'Mitarbeiter'], ['settings', 'Einstellungen'], ['audit', 'Protokoll']] as const;
 type Tab = (typeof TABS)[number][0];
 type Session = { email: string; role: string; developer?: boolean };
 
@@ -30,7 +30,7 @@ function App() {
       <header className="bar">
         <a className="brand" href="/" aria-label="DaSO Lohntool Startseite"><img src={logo} alt="Daso Lüftungsbau" /><div><strong>Daso Lüftungsbau</strong><span>Lohnvorbereitung</span></div></a>
         <nav aria-label="Bereiche">
-          {TABS.filter(([k]) => k !== 'access' || me.role === 'gf').map(([k, label]) => (
+          {TABS.map(([k, label]) => (
             <button key={k} className={tab === k ? 'tab on' : 'tab'} aria-current={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </nav>
@@ -42,7 +42,6 @@ function App() {
         {tab === 'payroll' && <PayrollPage month={month} setMonth={setMonth} role={me.role} />}
         {tab === 'employees' && <EmployeesPage month={month} setMonth={setMonth} />}
         {tab === 'settings' && <SettingsPage />}
-        {tab === 'access' && me.role === 'gf' && <AccessPage me={me.email} />}
         {tab === 'audit' && <AuditPage />}
       </main>
     </>

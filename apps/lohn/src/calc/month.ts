@@ -33,11 +33,12 @@ export type Settings = {
   saturdayRate: number; // percent
   holidays: string[];
   halfDays: string[];
+  revenueReminderHours: number;
   nightPct: number; sundayPct: number; holidayPct: number;
 };
 export const DEFAULT_SETTINGS: Settings = {
   rates: { 1: 1470, 2: 1516, 3: 1570, 4: 1627, 5: 1720, 6: 1809, 7: 1898, 8: 2037, 9: 2262 },
-  tiers: STANDARD_TIERS, absenceThreshold: 800_000, saturdayRate: 40, holidays: [], halfDays: DEFAULT_HALF_DAYS,
+  tiers: STANDARD_TIERS, absenceThreshold: 800_000, saturdayRate: 40, holidays: [], halfDays: DEFAULT_HALF_DAYS, revenueReminderHours: 48,
   nightPct: 25, sundayPct: 100, holidayPct: 150,
 };
 export type RevenueRow = { resourceId: string; day: string; projectId: string; label?: string; cents: number; approved: boolean };

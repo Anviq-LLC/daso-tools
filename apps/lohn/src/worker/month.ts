@@ -21,7 +21,7 @@ export async function loadSettings(env: Env): Promise<Settings & { equalSplit: b
   const j = <T>(k: string, d: T): T => { try { return m[k] ? JSON.parse(m[k]) : d; } catch { return d; } };
   return {
     ...DEFAULT_SETTINGS,
-    rates: j('rates', DEFAULT_SETTINGS.rates), tiers: j('tiers', DEFAULT_SETTINGS.tiers), holidays: j('holidays', []), halfDays: j('halfDays', DEFAULT_HALF_DAYS),
+    rates: j('rates', DEFAULT_SETTINGS.rates), tiers: j('tiers', DEFAULT_SETTINGS.tiers), holidays: j('holidays', []), halfDays: j('halfDays', DEFAULT_HALF_DAYS), revenueReminderHours: j('revenueReminderHours', 48),
     absenceThreshold: j('absenceThreshold', DEFAULT_SETTINGS.absenceThreshold), saturdayRate: j('saturdayRate', 40),
     nightPct: j('nightPct', 25), sundayPct: j('sundayPct', 100), holidayPct: j('holidayPct', 150),
     equalSplit: j('equalSplit', true),
