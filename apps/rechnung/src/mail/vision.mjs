@@ -26,6 +26,23 @@ async function call(fetcher,url,headers,payload) {
 }
 const parse=text=>{try{return JSON.parse(text);}catch{throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');}};
 
+// Asks the provider which models this key may use (every supported provider offers a /models list).
+export async function listModels({provider,key,baseUrl,fetcher=fetch}) {
+  if (!PROVIDERS[provider]||!key) throw failure('Bitte zuerst den API-Schlüssel eintragen.');
+  let url, headers;
+  if (provider==='anthropic') {url='https://api.anthropic.com/v1/models?limit=100';headers={'x-api-key':key,'anthropic-version':'2023-06-01'};}
+  else {
+    const base=provider==='openai'?'https://api.openai.com/v1':provider==='xai'?'https://api.x.ai/v1':String(baseUrl||'').replace(/\/+$/,'');
+    if (!/^https:\/\//.test(base)) throw failure('Bitte die HTTPS-Adresse des Anbieters eintragen.');
+    url=base+'/models';headers={Authorization:'Bearer '+key};
+  }
+  const response=await fetcher(url,{headers,signal:AbortSignal.timeout(20000)}).catch(()=>{throw failure('Zeitüberschreitung beim Lesedienst.');});
+  const data=await response.json().catch(()=>({}));
+  if (!response.ok) throw failure('Der Anbieter meldet: '+(data.error?.message||('HTTP '+response.status)).slice(0,240));
+  const names=(Array.isArray(data)?data:data.data??data.models??[]).map(item=>typeof item==='string'?item:item?.id).filter(name=>typeof name==='string'&&name);
+  return [...new Set(names)].sort().slice(0,500);
+}
+
 export async function readDocument({provider,key,model,baseUrl,fetcher=fetch},{attachment,positions}) {
   const spec=PROVIDERS[provider];
   if (!spec||!key) throw failure('Der Lesedienst ist noch nicht eingerichtet.');

@@ -281,10 +281,10 @@ function settingsPage() {
     '<form class="field-grid" data-form="dunning-text">'+[['reminder','Text Zahlungserinnerung'],['first','Text 1. Mahnung'],['second','Text 2. Mahnung']].map(([k,l])=>fieldText(l,k,s.dunningTexts?.[k]??'','rows="6"')).join('')+'<p class="small wide">Platzhalter: {projekt}, {rechnung}, {betrag}, {faellig}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div>'+
     '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs. Mit „Eigener Anbieter“ funktioniert jeder Dienst mit OpenAI-kompatibler Schnittstelle (zum Beispiel Gemini, Mistral oder OpenRouter): Adresse, Modell und Schlüssel eintragen.</p>'+
-    '<form class="field-grid" data-form="vision">'+providerSelect(s.providers,v.provider)+field('Modell (leer = Standard)','model',v.model,'placeholder="'+esc(s.providers[v.provider]?.model??'')+'"')+
+    '<form class="field-grid" data-form="vision">'+providerSelect(s.providers,v.provider)+field('Modell (leer = Standard)','model',v.model,'list="model-list" autocomplete="off" placeholder="'+esc(s.providers[v.provider]?.model??'')+'"')+'<datalist id="model-list">'+(state.models??[]).map(name=>'<option value="'+esc(name)+'"></option>').join('')+'</datalist>'+
     keyField('anthropic','Claude')+keyField('openai','ChatGPT')+keyField('xai','Grok')+
     field('Eigener Anbieter: Adresse','baseUrl',v.baseUrl,'placeholder="https://api.beispiel.de/v1"')+keyField('custom','Eigener Anbieter')+
-    '<div class="row wide"><button class="btn primary">Speichern</button></div></form></section>'+
+    '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Modelle laden','models')+'</div><p class="small wide">„Modelle laden“ fragt beim gewählten Anbieter nach den verfügbaren Modellen und bietet sie im Feld „Modell“ zur Auswahl an. Es genügt der gespeicherte Schlüssel; ein neu eingetippter wird dafür verwendet.</p></form></section>'+
     '</div>';
 }
 function render() {
@@ -521,6 +521,16 @@ app.addEventListener('click',event=>{
     const {action,id,mode,url,name,kind,reply,index,project}=button.dataset,p=currentPacket();
     if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;await loadTab();}
     if(action==='reload')await loadTab();
+    if(action==='models'){
+      const form=button.closest('form'), provider=form.elements.provider.value;
+      notify('Modelle werden abgefragt …');
+      const result=await api('/api/settings/models','POST',{provider,baseUrl:form.elements.baseUrl.value,key:form.elements[provider].value});
+      const typed=Object.fromEntries(new FormData(form));
+      state.models=result.models;render();
+      const again=app.querySelector('[data-form="vision"]');
+      for(const [name,value] of Object.entries(typed))if(again.elements[name])again.elements[name].value=value;
+      notify(result.models.length+' Modelle gefunden. Im Feld „Modell“ anklicken oder tippen, um eines auszuwählen.');
+    }
     if(action==='mail-test'){notify('Verbindung wird geprüft …');const r=await api('/api/settings/test','POST');const say=(n,x)=>x===undefined?'':n+': '+(x==='ok'?'Anmeldung erfolgreich':x.replace(/\.$/,''))+'. ';notify((say('SMTP',r.smtp)+say('IMAP',r.imap)).trim()||'Keine Server eingetragen.',[r.smtp,r.imap].some(x=>x!==undefined&&x!=='ok'));}
     if(action==='dunning'){const done=await api('/api/packets/'+id+'/dunning','POST',{stage:button.dataset.stage});await loadTab(false);notify((done.timeline?.at(-1)?.event||'Gesendet')+'.');}
     if(action==='previous'||action==='next'||action==='default-week'){

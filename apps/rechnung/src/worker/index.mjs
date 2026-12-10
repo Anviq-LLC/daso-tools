@@ -12,7 +12,7 @@ import {checkSmtp} from '../mail/smtp.mjs';
 import {openImap} from '../mail/imap.mjs';
 import {readReplies,sendAndFile} from '../mail/mailbox.mjs';
 import {open as unseal,seal} from '../mail/secret.mjs';
-import {PROVIDERS,readDocument} from '../mail/vision.mjs';
+import {PROVIDERS,listModels,readDocument} from '../mail/vision.mjs';
 
 const byteLimit=24_000_000;
 // Pay and cost figures the PDF export never prints; Büro staff must not receive them.
@@ -595,6 +595,13 @@ async function api(request,env,actor) {
   if (p==='/api/open-items'&&method==='GET') return json(await openItems(env));
   if (p==='/api/settings'&&method==='GET') return json(await settingsView(env));
   if (p==='/api/settings/test'&&method==='POST') return json(await testMailbox(env));
+  if (p==='/api/settings/models'&&method==='POST') {
+    const input=await body(), vision=await cfg(env,'vision');
+    requireThat(input.provider in PROVIDERS,'Bitte einen Anbieter auswählen.');
+    const typed=String(input.key??'').trim(), stored=vision.keys?.[input.provider];
+    const key=typed||(stored?await unseal(env,stored).catch(error=>{throw serviceError(error);}):'');
+    return json({models:await listModels({provider:input.provider,key,baseUrl:t(input.baseUrl,300)}).catch(error=>{throw serviceError(error);})});
+  }
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
     requireThat(['mail','dunning','dunningText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');

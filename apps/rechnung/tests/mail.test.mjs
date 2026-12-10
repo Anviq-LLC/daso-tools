@@ -23,3 +23,17 @@ test('Resend gets sender name, reply-to and attachments', async () => {
     await assert.rejects(deliver({ RESEND_API_KEY: 'k' }, { sender: 'x@gmail.com' }, { key: 'k2', to: ['a@x.de'], subject: 'S', text: 'T', attachments: [] }), /dasoluft\.com/);
   } finally { globalThis.fetch = old; }
 });
+
+test('model list is fetched from the provider address with the key', async () => {
+  const {listModels}=await import('../src/mail/vision.mjs');
+  const calls=[];
+  const fetcher=async(url,options)=>{calls.push([url,options.headers]);return Response.json(url.includes('anthropic')?{data:[{id:'claude-b'},{id:'claude-a'}]}:{data:[{id:'anthropic/claude-sonnet'},{id:'openai/gpt-4o'},{id:'openai/gpt-4o'}]});};
+  assert.deepEqual(await listModels({provider:'custom',key:'k',baseUrl:'https://router.requesty.ai/v1/',fetcher}),['anthropic/claude-sonnet','openai/gpt-4o']);
+  assert.equal(calls[0][0],'https://router.requesty.ai/v1/models');
+  assert.equal(calls[0][1].Authorization,'Bearer k');
+  assert.deepEqual(await listModels({provider:'anthropic',key:'k',fetcher}),['claude-a','claude-b']);
+  assert.equal(calls[1][1]['x-api-key'],'k');
+  await assert.rejects(listModels({provider:'custom',key:'k',baseUrl:'http://x',fetcher}),/HTTPS/);
+  await assert.rejects(listModels({provider:'openai',key:'',fetcher}),/Schlüssel/);
+  await assert.rejects(listModels({provider:'openai',key:'k',fetcher:async()=>Response.json({error:{message:'bad key'}},{status:401})}),/bad key/);
+});
