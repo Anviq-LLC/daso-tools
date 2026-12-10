@@ -20,10 +20,12 @@ export async function render(env, email, now = new Date()) {
   const role = resolveRole({ email, planUser, employee, gfEmails: env.PORTAL_GF_EMAILS }) || 'monteur';
   const name = employee?.name || planUser?.name || email;
   const tiles = granted.tiles;
+  // The role label chosen in the Mitarbeiter tool (for example Entwickler) wins over the derived one.
+  const roleLabel = (await env.MA_DB?.prepare('SELECT label FROM person_roles WHERE email = ?').bind(email).first().catch(() => null))?.label || '';
   const from = isoDay(now);
   if (role === 'planer') {
     const [plan, requests, noEmail, nu, aufmass] = await Promise.all([planOverview(env, from), pendingRequests(env).catch(() => null), employeesWithoutEmail(env), nuOverview(env), aufmassOverview(env, from)]);
-    return html(planerPage({ name, from, tiles, plan, requests, noEmail, nu, aufmass }));
+    return html(planerPage({ name, roleLabel, from, tiles, plan, requests, noEmail, nu, aufmass }));
   }
   const employeeId = employee?.id || planUser?.resource_id || null;
   const gf = role === 'gf';
@@ -34,7 +36,7 @@ export async function render(env, email, now = new Date()) {
     role === 'buero' || gf ? pendingRequests(env) : undefined,
     role === 'buero' || gf ? employeesWithoutEmail(env) : undefined,
   ]);
-  return html(startPage({ name, role, from, rows, leave, punch, pending, noEmail, tiles, urls: toolUrls(env) }));
+  return html(startPage({ name, role, roleLabel, from, rows, leave, punch, pending, noEmail, tiles, urls: toolUrls(env) }));
 }
 
 export default {

@@ -7,14 +7,12 @@ type S = { approval: 'saved' | 'customer'; targets: { from: string; dailyCents: 
 export function Settings({ me, month }: { me: Me; month: string }) {
   const gf = me.role === 'gf';
   const [s, setS] = useState<S | null>(null);
-  const [aliases, setAliases] = useState<any[]>([]);
   const [audit, setAudit] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
   const [keys, setKeys] = useState<{ url: string; spec: string; keys: any[] } | null>(null);
   const [fresh, setFresh] = useState('');
   const load = () => {
     api<S>('/api/settings').then(setS).catch((e) => setMsg(e.message));
-    api('/api/aliases').then(setAliases).catch(() => {});
     if (gf) { api('/api/audit').then(setAudit).catch(() => {}); api('/api/api-keys').then(setKeys).catch(() => {}); }
   };
   useEffect(load, []);
@@ -33,14 +31,6 @@ export function Settings({ me, month }: { me: Me; month: string }) {
   const newKey = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try { const r = await api<{ key: string }>('/api/api-keys', { method: 'POST', json: { name: f.name } }); setFresh(r.key); (e.target as HTMLFormElement).reset(); load(); } catch (x) { setMsg((x as Error).message); }
-  };
-  const addAlias = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-    try { await api('/api/aliases', { method: 'POST', json: f }); (e.target as HTMLFormElement).reset(); load(); } catch (x) { setMsg((x as Error).message); }
-  };
-  const removeAlias = async (alias: string) => {
-    if (!confirm(`Zuordnung „${alias}“ wirklich entfernen?`)) return;
-    try { await api(`/api/aliases?alias=${encodeURIComponent(alias)}`, { method: 'DELETE' }); load(); } catch (x) { setMsg((x as Error).message); }
   };
   return (
     <>
@@ -61,13 +51,6 @@ export function Settings({ me, month }: { me: Me; month: string }) {
           {gf ? <button className="btn primary">Speichern</button> : <small className="muted">Nur die Geschäftsführung ändert Regeln.</small>}
         </form>
         <small className="muted">Tagessoll aktuell {money(t.dailyCents)} bei {t.referenceDays} Referenztagen; eine neue „gilt ab“-Zeile ersetzt den Wert ab diesem Datum, ältere Monate bleiben unverändert. Feiertage: Rheinland-Pfalz (automatisch). Samstagsbonus nur einmal ansetzen: entweder hier modelliert oder später aus dem LohnTool.</small>
-      </section>
-
-      <section className="card">
-        <h2>Sub-Firmen zusammenführen</h2>
-        <table><thead><tr><th>Schreibweise</th><th>zählt als</th>{gf && <th></th>}</tr></thead><tbody>{aliases.map((a) => <tr key={a.alias}><td>{a.alias}</td><td>{a.canonical}</td>{gf && <td><button className="btn" onClick={() => removeAlias(a.alias)}>Entfernen</button></td>}</tr>)}</tbody></table>
-        {gf && <form className="row" onSubmit={addAlias} style={{ marginTop: 8 }}><label>Schreibweise<input name="alias" required /></label><label>Nachunternehmer<input name="canonical" required /></label><button className="btn primary">Hinzufügen</button></form>}
-        <small className="muted">Im Aufmaß-Tool ist der Nachunternehmer Freitext. Zuordnungen gelten sofort für alle Monate, ein Aktualisieren ist nicht nötig. Auch Namen und Schreibweisen aus dem Nachunternehmer-Tool werden automatisch erkannt.</small>
       </section>
 
       {gf && <>

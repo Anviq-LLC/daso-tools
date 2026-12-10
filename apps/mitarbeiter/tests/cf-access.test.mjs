@@ -66,3 +66,17 @@ test('rejects bad addresses and block policies without calling Cloudflare to wri
   await assert.rejects(changeEmail(block.fetcher, 't', change({})), /Zulassen/);
   assert.equal(calls.filter((c) => c.method === 'PUT').length + block.calls.filter((c) => c.method === 'PUT').length, 0);
 });
+
+import { syncSignIn } from '../src/cf-access.js';
+test('sign-in sync adds outside addresses once per shared policy and skips domain-covered ones', async () => {
+  const policy = { ...base(), reusable: true, app_count: 2, include: [{ email: { email: 'a@dasoluft.com' } }, { email_domain: { domain: 'dasoluft.com' } }] };
+  const { fetcher, calls } = cloudflare(policy);
+  assert.equal(await syncSignIn(fetcher, 't', 'acc', 'new@dasoluft.com', true, 'a@dasoluft.com', []), '');
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0, 'covered by the domain rule');
+  assert.equal(await syncSignIn(fetcher, 't', 'acc', 'ext@gmail.com', true, 'a@dasoluft.com', []), '');
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 1);
+  assert.equal(await syncSignIn(fetcher, 't', 'acc', 'ext@gmail.com', false, 'a@dasoluft.com', []), '');
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 2);
+  assert.equal(await syncSignIn(fetcher, 't', 'acc', 'nobody@gmail.com', false, 'a@dasoluft.com', []), '', 'nothing to remove');
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 2);
+});

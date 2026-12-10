@@ -4,7 +4,7 @@ const state = { me: null, tab: '', month: new Date().toISOString().slice(0, 7) }
 async function api(path, body) {
   const res = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));
-  $('msg').textContent = res.ok ? '' : out.error || 'Fehler';
+  $('msg').textContent = res.ok ? out.cloudflare || '' : out.error || 'Fehler';
   return res.ok ? out : null;
 }
 
@@ -144,8 +144,7 @@ async function viewTimes() {
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
 const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert', app_role: 'Rolle gesetzt', cloudflare_email: 'Cloudflare-Anmeldeliste' };
 
-async function cloudflareCard() {
-  const d = await api('cloudflare');
+function cloudflareCard(d) {
   if (!d) return null;
   const token = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Cloudflare API-Token' });
   if (!d.configured) return card(null, h('div', { class: 'cardhead' }, h('h2', {}, 'Anmeldeliste bei Cloudflare')),
@@ -161,14 +160,15 @@ async function cloudflareCard() {
         p.otherRules ? h('div', { class: 'muted small' }, `Dazu ${p.otherRules} weitere Regel(n), hier nicht änderbar.`) : null),
       h('td', {}, editable ? h('div', { class: 'actions' }, mail, btn('Hinzufügen', () => mail.value && change(mail.value, true))) : null));
   }));
-  return card(null, h('div', { class: 'cardhead' }, h('h2', {}, 'Anmeldeliste bei Cloudflare'), btn('Token entfernen', async () => { if (confirm('Cloudflare-Token entfernen?') && await api('cloudflare/token', {})) render(); })),
+  return card(null, h('div', { class: 'cardhead' }, h('h2', {}, 'Anmeldeliste bei Cloudflare'), d.viaSecret ? h('small', { class: 'muted' }, 'Token als Secret hinterlegt') : btn('Token entfernen', async () => { if (confirm('Cloudflare-Token entfernen?') && await api('cloudflare/token', {})) render(); })),
     h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Wer hier oder über die Firmendomain zugelassen ist, kommt bis zur Anmeldung der Tools. Welche App jemand öffnen darf, steht oben bei den Zugängen.'),
     table(['App', 'Richtlinie', 'Zugelassene Adressen', ''], rows, 'Keine Richtlinien gefunden.'));
 }
 
 async function viewAccess() {
-  const [grants, data, log, cloud] = await Promise.all([api('access'), api('employees'), api('employees/audit'), cloudflareCard()]);
+  const [grants, data, log, cf] = await Promise.all([api('access'), api('employees'), api('employees/audit'), api('cloudflare')]);
   if (!grants || !data) return [];
+  const cloud = cloudflareCard(cf);
   const apps = Object.entries(grants.apps);
   const mineOf = (email) => grants.grants[(email || '').toLowerCase()] || {};
   const known = new Set(data.employees.map((e) => (e.email || '').toLowerCase()));
@@ -195,7 +195,7 @@ async function viewAccess() {
     const mine = mineOf(e.email);
     const cells = apps.map(([key, def]) => {
       const on = h('input', { type: 'checkbox', checked: key in mine, 'aria-label': def.label });
-      const sel = def.roles.length ? h('select', { 'aria-label': 'Rolle in ' + def.label, style: 'margin-left:auto' }, def.roles.map((r) => h('option', { value: r, selected: r === mine[key] }, r))) : null;
+      const sel = def.roles.length ? h('select', { class: 'pick', 'aria-label': 'Rolle in ' + def.label, style: 'margin-left:auto' }, def.roles.map((r) => h('option', { value: r, selected: r === mine[key] }, r))) : null;
       if (sel && !on.checked) sel.disabled = true;
       const save = async () => { const ok = await api('access', { id: e.id, email: e.email, app: key, enabled: on.checked, role: sel ? sel.value : '' }); if (ok) render(); else { on.checked = !on.checked; if (sel) sel.disabled = !on.checked; } };
       on.onchange = save;
@@ -206,10 +206,17 @@ async function viewAccess() {
   };
 
 
+  // Whether a login address gets past the Cloudflare sign-in: listed by address, covered by a domain rule, or not at all.
+  const signIn = (email) => {
+    if (!cf?.configured || !email) return h('span', { class: 'muted' }, '-');
+    const m = email.toLowerCase(), pol = cf.apps.flatMap((a) => a.policies).filter((p) => p.decision === 'allow');
+    if (pol.some((p) => p.emails.includes(m))) return h('span', { class: 'pill green' }, 'Eingetragen');
+    if (pol.some((p) => p.domains.includes(m.split('@')[1]))) return h('span', { class: 'pill green' }, 'Über Domain');
+    return h('span', { class: 'pill amber' }, 'Nicht freigegeben');
+  };
   const roleCell = (e, matched) => {
-    if (e.loginOnly) return h('span', { class: 'pill' }, matched === 'individuell' ? 'Individuell' : grants.roles[matched] || 'Individuell');
     if (e.archived_at) return h('span', { class: 'muted' }, 'Kein Zugang');
-    const sel = h('select', { 'aria-label': 'Rolle von ' + e.name, disabled: !e.email },
+    const sel = h('select', { class: 'pick', 'aria-label': 'Rolle von ' + (e.loginOnly ? e.email : e.name), disabled: !e.email },
       h('option', { value: '' }, 'Kein Zugang'),
       Object.entries(grants.roles).map(([k, v]) => h('option', { value: k, selected: k === matched }, v)),
       matched === 'individuell' ? h('option', { value: 'individuell', selected: true, disabled: true }, 'Individuell') : null);
@@ -217,7 +224,7 @@ async function viewAccess() {
       if (sel.value === 'individuell') return;
       const label = sel.value ? grants.roles[sel.value] : 'Kein Zugang';
       if (!confirm(`${e.name} auf „${label}“ setzen? Alle App-Zugänge werden danach durch diese Rolle bestimmt.`)) { render(); return; }
-      if (await api('access/role', { id: e.id, role: sel.value })) render(); else render();
+      if (await api('access/role', { id: e.id, email: e.email, role: sel.value })) render(); else render();
     };
     return sel;
   };
@@ -229,6 +236,7 @@ async function viewAccess() {
       h('td', {}, h('b', { style: 'font-weight:500;display:block' }, e.loginOnly ? 'Ohne Mitarbeiterdatensatz' : e.name), h('small', { class: 'muted' }, e.email || 'E-Mail fehlt')),
       h('td', {}, e.role || ''),
       h('td', {}, roleCell(e, matched)),
+      h('td', {}, signIn(e.email)),
       h('td', {}, e.id ? h('span', { class: 'pill ' + (archived ? 'amber' : 'green') }, archived ? 'Archiviert' : 'Aktiv') : h('span', { class: 'pill' }, 'Nur Zugang')),
       h('td', {}, h('div', { class: 'actions', style: 'justify-content:flex-end' },
         e.email && !archived ? btn(open ? 'Schließen' : 'Anpassen', () => { state.openAccess = open ? null : e.email.toLowerCase(); render(); }) : null,
@@ -241,8 +249,8 @@ async function viewAccess() {
   const changeText = (a) => a.action === 'cloudflare_email' ? (a.new_value || a.old_value) : a.action === 'app_role' ? a.old_value + ' → ' + a.new_value : a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
   const more = (label, ...nodes) => h('details', { class: 'card' }, h('summary', { style: 'padding:16px 21px;cursor:pointer;font-weight:600' }, label), ...nodes);
   return [
-    card(null, h('div', { class: 'cardhead' }, h('p', { class: 'muted', style: 'margin:0' }, 'Jede Person hat eine Rolle, die festlegt, welche Apps sie öffnen darf. Unter „Anpassen“ lassen sich einzelne Apps abweichend setzen. Archivieren entzieht den Zugang überall.')),
-      table(['Person', 'Funktion', 'Rolle', 'Status', ''], rows, 'Noch keine Personen.')),
+    card(null, h('div', { class: 'cardhead' }, h('p', { class: 'muted', style: 'margin:0' }, 'Jede Person hat eine Rolle, die festlegt, welche Apps sie öffnen darf. Die Cloudflare-Anmeldung wird dabei automatisch mitgepflegt. Unter „Anpassen“ lassen sich einzelne Apps abweichend setzen. Archivieren entzieht den Zugang überall.')),
+      table(['Person', 'Funktion', 'Rolle', 'Anmeldung', 'Status', ''], rows, 'Noch keine Personen.')),
     form,
     more('Import und Führend-Schalter', card(null, h('div', { class: 'cardhead' },
       h('div', {}, h('strong', {}, data.master ? 'Dieses Tool ist führend.' : 'Dieses Tool ist noch nicht führend.'),
@@ -250,7 +258,7 @@ async function viewAccess() {
       h('div', { class: 'actions' }, btn('Aus der Einteilung übernehmen', async () => { if (await api('import', {})) render(); }), btn(data.master ? 'Wieder ausschalten' : 'Als führend einschalten', async () => { if (await api('master', { on: !data.master })) render(); })))), card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
       h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Eine Zeile pro Person: Name; Funktion; E-Mail. Bekannte Namen und E-Mail-Adressen werden übersprungen.'), bulk,
         h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true))))),
-    cloud ? more('Anmeldeliste bei Cloudflare', cloud) : null,
+    cloud ? more('Cloudflare-Richtlinien im Detail', cloud) : null,
     more(`Verlauf der Zugänge (${log?.entries.length ?? 0})`,
       table(['Zeitpunkt', 'Von', 'Aktion', 'Person', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, changeText(a)))), 'Noch keine Änderungen.')),
   ];
@@ -271,6 +279,6 @@ async function render() {
 
 state.me = await api('me');
 if (state.me) {
-  $('user').replaceChildren(state.me.email, h('small', {}, state.me.admin ? 'Planer' : 'Mitarbeiter'));
+  $('user').replaceChildren(state.me.email, h('small', {}, state.me.roleLabel || (state.me.admin ? 'Planer' : 'Mitarbeiter')));
   render();
 }

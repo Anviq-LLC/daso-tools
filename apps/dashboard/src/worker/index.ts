@@ -184,20 +184,6 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     await log(env, who, 'wage', String(b.resourceId));
     return reply({ ok: true });
   }
-  if (p === '/api/aliases') {
-    if (method === 'GET') return reply((await env.DB.prepare('SELECT alias, canonical FROM sub_alias ORDER BY canonical').all()).results);
-    need(can.rules(who));
-    if (method === 'DELETE') {
-      const alias = text(q.get('alias'), 120).toLowerCase().replace(/\s+/g, ' ');
-      await env.DB.prepare('DELETE FROM sub_alias WHERE alias = ?').bind(alias).run();
-      await log(env, who, 'alias-delete', alias);
-      return reply({ ok: true });
-    }
-    const b = await body();
-    await env.DB.prepare('INSERT INTO sub_alias (alias, canonical) VALUES (?,?) ON CONFLICT(alias) DO UPDATE SET canonical = excluded.canonical').bind(text(b.alias, 120).toLowerCase().replace(/\s+/g, ' '), await contractor(env, text(b.canonical, 120))).run();
-    await log(env, who, 'alias', `${b.alias} -> ${b.canonical}`);
-    return reply({ ok: true });
-  }
   // ---- keys for the read-only data API (shown once, only the hash is stored)
   if (p === '/api/api-keys') {
     need(can.rules(who));

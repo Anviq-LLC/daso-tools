@@ -2,7 +2,7 @@ import { accessEmail } from './auth.js';
 import { cleanEmployee, importRows, listRows, deleteBlockers } from './employees.js';
 import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js';
 import { APPS, ROLES, cleanGrant, groupGrants, matchRole } from './app-access.js';
-import { changeEmail, listAccess } from './cf-access.js';
+import { changeEmail, listAccess, syncSignIn } from './cf-access.js';
 import { open as unseal, seal } from './secret.js';
 import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
@@ -27,6 +27,23 @@ async function whoIs(env, email) {
   const row = grant ? await env.DB.prepare('SELECT id, name, role FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first() : null;
   return { admin: listed || grant?.role === 'admin', email, me: row ? { ...row, office: isOfficeRole(row.role) } : null };
 }
+
+// The Cloudflare token comes from the Worker secret CF_ACCESS_TOKEN, or from one stored encrypted through the page.
+async function signInToken(env) {
+  if (env.CF_ACCESS_TOKEN) return env.CF_ACCESS_TOKEN;
+  const stored = (await env.DB.prepare("SELECT value FROM settings WHERE key = 'cf-access-token'").first())?.value;
+  return stored ? await unseal(env, stored).catch(() => '') : '';
+}
+const ownerEmails = (env) => String(env.MA_ALLOWED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+// add: the person gets (or keeps) a role; otherwise the explicit sign-in entry is removed. A failure never blocks the change itself.
+async function syncCloudflare(env, who, email, add) {
+  if (!email) return '';
+  try {
+    const token = await signInToken(env);
+    return token ? await syncSignIn(fetch, token, env.CF_ACCOUNT_ID || '', email, add, who.email, ownerEmails(env)) : '';
+  } catch (e) { return 'Cloudflare-Anmeldeliste nicht angepasst: ' + (e instanceof Error ? e.message : 'Fehler'); }
+}
+const withNote = async (env, note) => json({ ...(await view(env)), cloudflare: note || '' });
 
 const isMaster = async (env) => (await env.DB.prepare("SELECT value FROM settings WHERE key = 'master'").first())?.value === '1';
 // Access roles come from the Einteilung users table; only admins ever reach this view.
@@ -57,7 +74,7 @@ async function handle(env, who, request, path, url) {
   const office = !!who.me?.office;
   const staff = who.admin || office;
 
-  if (get && path === '/api/me') return json({ admin: who.admin, email: who.email, me: who.me, master: await isMaster(env), open: office ? await openPunch(env, who.me.id) : null });
+  if (get && path === '/api/me') return json({ admin: who.admin, email: who.email, roleLabel: (await env.DB.prepare('SELECT label FROM person_roles WHERE email = ?').bind(who.email).first().catch(() => null))?.label || '', me: who.me, master: await isMaster(env), open: office ? await openPunch(env, who.me.id) : null });
 
   if (get && path === '/api/punches') {
     const month = url.searchParams.get('month') || '';
@@ -229,10 +246,18 @@ async function handle(env, who, request, path, url) {
   if (get && path === '/api/access') {
     const rows = (await env.DB.prepare('SELECT email, app, role FROM app_access').all()).results;
     const grants = groupGrants(rows);
-    return json({ apps: APPS, grants, matched: Object.fromEntries(Object.entries(grants).map(([m, g]) => [m, matchRole(g)])), roles: Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, v.label])) });
+    const chosen = Object.fromEntries((await env.DB.prepare('SELECT email, role FROM person_roles').all()).results.map((r) => [r.email, r.role]));
+    // The chosen role counts while it still fits the grants exactly; roles with identical grants (Entwickler, Geschäftsführung) stay apart this way.
+    const matched = Object.fromEntries(Object.entries(grants).map(([m, g]) => [m, chosen[m] && matchRole(g, chosen[m]) === chosen[m] ? chosen[m] : matchRole(g)]));
+    return json({ apps: APPS, grants, matched, roles: Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, v.label])) });
   }
   if (path === '/api/access/role') {
-    const emp = await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id || '')).first();
+    let emp = body.id ? await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id)).first() : null;
+    // A login without an employee record (such as the owner) is addressed by its e-mail.
+    if (!emp && body.email) {
+      const mail = String(body.email).toLowerCase();
+      if (await env.DB.prepare('SELECT 1 AS ok FROM app_access WHERE email = ? LIMIT 1').bind(mail).first()) emp = { id: '', name: mail, email: mail, archived_at: null };
+    }
     if (!emp) return fail('Mitarbeiter nicht gefunden.', 404);
     if (!emp.email) return fail('Ohne E-Mail-Adresse kann kein Zugang vergeben werden.', 400);
     const preset = body.role ? ROLES[body.role] : { label: 'Kein Zugang', grants: {} };
@@ -245,12 +270,13 @@ async function handle(env, who, request, path, url) {
     const before = (await env.DB.prepare('SELECT app, role FROM app_access WHERE email = ?').bind(email).all()).results;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM app_access WHERE email = ?').bind(email),
+      body.role ? env.DB.prepare('INSERT INTO person_roles (email, role, label) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, label = excluded.label').bind(email, body.role, preset.label) : env.DB.prepare('DELETE FROM person_roles WHERE email = ?').bind(email),
       ...Object.entries(preset.grants).map(([app, role]) => env.DB.prepare('INSERT INTO app_access (email, app, role, granted_by, granted_at) VALUES (?, ?, ?, ?, ?)').bind(email, app, role, who.email, now)),
     ]);
     if (preset.grants.einteilung && env.PLAN) await env.PLAN.prepare('UPDATE users SET access_role = ? WHERE lower(email) = ?').bind(preset.grants.einteilung, email).run();
     await env.DB.prepare('INSERT INTO audit_log (id, at, actor, action, employee_id, employee_name, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(crypto.randomUUID(), now, who.email, 'app_role', emp.id, emp.name, before.length + ' Apps', preset.label).run();
-    return json(await view(env));
+    return withNote(env, await syncCloudflare(env, who, email, Object.keys(preset.grants).length > 0));
   }
   if (path === '/api/access') {
     let emp = body.id ? await env.DB.prepare('SELECT id, name, email, archived_at FROM employees WHERE id = ?').bind(String(body.id)).first() : null;
@@ -282,12 +308,11 @@ async function handle(env, who, request, path, url) {
   }
   if (path.startsWith('/api/cloudflare')) {
     const account = env.CF_ACCOUNT_ID || '';
-    const stored = (await env.DB.prepare("SELECT value FROM settings WHERE key = 'cf-access-token'").first())?.value;
-    const token = stored ? await unseal(env, stored).catch(() => '') : '';
-    const owners = String(env.MA_ALLOWED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const token = await signInToken(env);
+    const owners = ownerEmails(env);
     if (get && path === '/api/cloudflare') {
       if (!token) return json({ configured: false });
-      return json({ configured: true, you: who.email, protectedEmails: owners, apps: await listAccess(fetch, token, account) });
+      return json({ configured: true, viaSecret: !!env.CF_ACCESS_TOKEN, you: who.email, protectedEmails: owners, apps: await listAccess(fetch, token, account) });
     }
     if (path === '/api/cloudflare/token' && body.token !== undefined) {
       const next = String(body.token || '').trim();
@@ -309,9 +334,10 @@ async function handle(env, who, request, path, url) {
     }
   }
   if (path === '/api/employees/archive') {
+    const who2 = body.archived ? await env.DB.prepare('SELECT lower(email) AS email FROM employees WHERE id = ?').bind(String(body.id || '')).first() : null;
     if (body.archived) await env.DB.prepare('DELETE FROM app_access WHERE email = (SELECT lower(email) FROM employees WHERE id = ?)').bind(String(body.id || '')).run();
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
-    return json(await view(env));
+    return withNote(env, who2 ? await syncCloudflare(env, who, who2.email, false) : ''); 
   }
   if (path === '/api/employees/delete') {
     const id = String(body.id || '');

@@ -51,19 +51,3 @@ test('without the rename resolving, the unknown firm is listed once for all mont
   assert.match(r.notes[0].text, /Marcin - Lukasz"/);
   assert.deepEqual(r.ingestWarnings, []);
 });
-
-test('aliases can be added and deleted, and both apply at once', async () => {
-  const { env, fact } = setup(false);
-  fact('2026-03', '2026-03-10', OLD, 'r1', 50_000);
-  const call = async (path: string, method = 'GET', json?: unknown) => {
-    const res = await worker.fetch(new Request('https://x' + path, { method, headers: json ? { 'content-type': 'application/json' } : {}, body: json ? JSON.stringify(json) : undefined }), env as never);
-    return { status: res.status, body: (await res.json()) as any };
-  };
-  assert.equal((await monthReport(env, gf, '2026-03')).notes.length, 1);
-  assert.equal((await call('/api/aliases', 'POST', { alias: OLD, canonical: NEW })).status, 200);
-  assert.equal((await monthReport(env, gf, '2026-03')).notes.length, 0);
-  assert.equal((await call('/api/aliases', 'POST', { alias: 'X', canonical: 'Gibt es nicht' })).status, 400);
-  assert.equal((await call(`/api/aliases?alias=${encodeURIComponent(OLD.toUpperCase())}`, 'DELETE')).status, 200);
-  assert.deepEqual((await call('/api/aliases')).body, []);
-  assert.equal((await monthReport(env, gf, '2026-03')).notes.length, 1);
-});

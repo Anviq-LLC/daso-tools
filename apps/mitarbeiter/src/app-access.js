@@ -29,8 +29,10 @@ export const ROLES = {
   buchhaltung: { label: 'Buchhaltung', grants: { portal: '', mitarbeiter: 'mitarbeiter', einteilung: 'buchhaltung', aufmass: '', nachunternehmer: 'voll', rechnung: '', lohn: 'buchhaltung', dashboard: 'buchhaltung' } },
   planer: { label: 'Planer', grants: { portal: '', mitarbeiter: 'admin', einteilung: 'planer', aufmass: '', nachunternehmer: 'voll', rechnung: '', datenqualitaet: '' } },
   gf: { label: 'Geschäftsführung', grants: { portal: '', mitarbeiter: 'admin', einteilung: 'planer', aufmass: '', nachunternehmer: 'voll', rechnung: '', datenqualitaet: '', lohn: 'gf', dashboard: 'gf' } },
+  entwickler: { label: 'Entwickler', grants: { portal: '', mitarbeiter: 'admin', einteilung: 'planer', aufmass: '', nachunternehmer: 'voll', rechnung: '', datenqualitaet: '', lohn: 'gf', dashboard: 'gf' } },
 };
 
 const same = (a, b) => { const ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every((k) => k in b && a[k] === b[k]); };
 // The role whose grants equal the person's exactly: '' for no access, 'individuell' when none matches.
-export const matchRole = (grants) => (!Object.keys(grants || {}).length ? '' : Object.keys(ROLES).find((k) => same(ROLES[k].grants, grants)) || 'individuell');
+// preferred: a role to try first, so that two roles with identical grants can be told apart.
+export const matchRole = (grants, preferred) => (!Object.keys(grants || {}).length ? '' : [preferred, ...Object.keys(ROLES)].find((k) => ROLES[k] && same(ROLES[k].grants, grants)) || 'individuell');

@@ -26,7 +26,7 @@ export async function listAccess(fetcher, token, account) {
       id: app.id, name: app.name,
       domains: [...new Set([app.domain, ...(app.self_hosted_domains ?? []), ...(app.destinations ?? []).map((d) => d.uri)].filter(Boolean))],
       policies: policies.map((p) => ({
-        id: p.id, name: p.name, decision: p.decision,
+        id: p.id, name: p.name, decision: p.decision, domains: p.include.map((r) => String(r?.email_domain?.domain ?? '').toLowerCase()).filter(Boolean),
         emails: p.include.map(emailOf).filter(Boolean), otherRules: p.include.filter((r) => !emailOf(r)).length,
         shared: !!p.reusable, apps: Number(p.app_count) || 1,
       })),
@@ -59,4 +59,25 @@ export async function changeEmail(fetcher, token, c) {
     await call(fetcher, token, writePath, { method: 'PUT', body: JSON.stringify({ ...rest, include }) });
   }
   return { id: policy.id, name: policy.name, decision: policy.decision, emails: include.map(emailOf).filter(Boolean), otherRules: include.filter((r) => !emailOf(r)).length, shared: !!policy.reusable, apps: Number(policy.app_count) || 1 };
+}
+
+// Keeps the sign-in lists in step with a person: adds the address where no domain rule already lets it in, or removes the explicit entry.
+// Returns a short German note when something could not be done, otherwise ''.
+export async function syncSignIn(fetcher, token, account, email, add, actor, protectedEmails) {
+  const mail = String(email || '').trim().toLowerCase();
+  if (!validEmail(mail)) return '';
+  const done = new Set(), problems = [];
+  try {
+    for (const app of await listAccess(fetcher, token, account)) {
+      for (const p of app.policies) {
+        if (p.decision !== 'allow' || done.has(p.id)) continue;
+        done.add(p.id);
+        const listed = p.emails.includes(mail), covered = p.domains.includes(mail.split('@')[1]);
+        if (add ? listed || covered : !listed) continue;
+        try { await changeEmail(fetcher, token, { account, appId: app.id, policyId: p.id, email: mail, add, actor, protectedEmails }); }
+        catch (e) { problems.push(e.message); }
+      }
+    }
+  } catch (e) { problems.push(e.message); }
+  return problems.length ? 'Cloudflare-Anmeldeliste nicht angepasst: ' + problems[0] : '';
 }

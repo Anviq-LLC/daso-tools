@@ -21,7 +21,7 @@ main{max-width:760px;margin:0 auto;padding:18px 16px 40px}h1{font-size:24px;marg
 .center{text-align:center;padding:60px 8px}.center h1{margin-bottom:12px}
 </style></head><body>${body}</body></html>`;
 
-const top = (name, role) => `<header><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><b>${esc(name || '')}</b>${esc(role ? ROLE_LABEL[role] : '')}</div><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></header>`;
+const top = (name, role, label) => `<header><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><b>${esc(name || '')}</b>${esc(label || (role ? ROLE_LABEL[role] : ''))}</div><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></header>`;
 const tiles = (list) => `<h2>Werkzeuge</h2><nav class="tiles">${list.map((t) => `<a class="tile" href="${esc(t.url)}"><strong>${esc(t.name)}</strong><span>${esc(t.text)}</span></a>`).join('')}</nav>`;
 
 export const noAccess = (email) => page('Kein Zugriff', `${top('', null)}<main class="center"><h1>Kein Zugriff</h1><p>Für ${email ? '<b>' + esc(email) + '</b>' : 'diese Anmeldung'} ist noch kein Zugang eingerichtet.</p><p class="sub">Bitte melde dich im Büro, damit deine E-Mail-Adresse freigeschaltet wird.</p></main>`);
@@ -42,7 +42,7 @@ export function planerPage(c) {
     sumCard(u.nachunternehmer, 'Nachunternehmer', c.nu ? [stat(c.nu.firms, 'aktive Firmen'), stat(c.nu.teams, 'Teams')] : []),
     sumCard(u.aufmass, 'Aufmaß', c.aufmass ? [stat(c.aufmass.drafts, 'Berichte im Entwurf'), stat(c.aufmass.created, 'heute erstellt')] : []),
   ];
-  return page('Daso Portal', `${top(c.name, 'planer')}<main><h1>Hallo ${esc(c.name.split(' ')[0] || '')}</h1><p class="sub">${esc(fmtDay(c.from))} · Planer · Überblick und alle Werkzeuge</p><h2>Überblick</h2><div class="sums">${cards.join('')}</div>${tiles(c.tiles)}</main>`);
+  return page('Daso Portal', `${top(c.name, 'planer', c.roleLabel)}<main><h1>Hallo ${esc(c.name.split(' ')[0] || '')}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(c.roleLabel || 'Planer')} · Überblick und alle Werkzeuge</p><h2>Überblick</h2><div class="sums">${cards.join('')}</div>${tiles(c.tiles)}</main>`);
 }
 
 function einteilungBlock(rows, url) {
@@ -70,5 +70,5 @@ const pendingBlock = (n, noEmail, url) => n === undefined ? '' : `<h2>Zu erledig
 // c: { name, role, from, rows, leave, punch, pending, tiles }. Blocks that are null/undefined are left out.
 export function startPage(c) {
   const first = c.name.split(' ')[0] || '';
-  return page('Daso Portal', `${top(c.name, c.role)}<main><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(ROLE_LABEL[c.role])}</p>${tiles(c.tiles)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch)}${leaveBlock(c.leave, c.urls?.mitarbeiter)}</main>`);
+  return page('Daso Portal', `${top(c.name, c.role, c.roleLabel)}<main><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(c.roleLabel || ROLE_LABEL[c.role])}</p>${tiles(c.tiles)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch)}${leaveBlock(c.leave, c.urls?.mitarbeiter)}</main>`);
 }

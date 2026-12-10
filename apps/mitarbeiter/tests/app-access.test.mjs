@@ -23,3 +23,9 @@ test('a person is matched to a role only on an exact fit', () => {
   assert.equal(matchRole(ROLES.monteur.grants), 'monteur');
   assert.equal(matchRole({ ...ROLES.monteur.grants, aufmass: '' }), 'individuell');
 });
+
+test('roles with identical grants are told apart by the chosen role', () => {
+  assert.deepEqual(ROLES.entwickler.grants, ROLES.gf.grants);
+  assert.equal(matchRole(ROLES.entwickler.grants, 'entwickler'), 'entwickler');
+  assert.equal(matchRole(ROLES.entwickler.grants), 'gf');
+});
