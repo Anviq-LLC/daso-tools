@@ -46,9 +46,9 @@ async function setup() {
   const PLAN = d1("CREATE TABLE users (id text primary key, email text not null, name text, access_role text); INSERT INTO users VALUES ('1','Ober@x.invalid','Ober','obermonteur'),('2','monteur@x.invalid','Monteur','monteur')");
   assert.equal((await saveState(DB, JSON.stringify(seedState), 'initial', 'seed')).status, 200);
   const env = {
-    DB, PLAN, ASSETS: { fetch: async () => new Response('asset') },
+    DB, PLAN, MA_DB: d1("CREATE TABLE app_access (email text, app text, role text); INSERT INTO app_access VALUES ('ober@x.invalid','nachunternehmer','bewertung'),('boss@x.invalid','nachunternehmer','voll')"), ASSETS: { fetch: async () => new Response('asset') },
     BUCKET: { get() { throw Error('files must not be touched'); }, put() { throw Error('files must not be touched'); }, delete() { throw Error('files must not be touched'); } },
-    CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, CF_ACCESS_JWKS: JSON.stringify({ keys: [jwk] }), NU_ALLOWED_EMAILS: 'boss@x.invalid',
+    CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, CF_ACCESS_JWKS: JSON.stringify({ keys: [jwk] }),
   };
   const call = async (who, method, path, body, headers = {}) => worker.fetch(new Request('https://nu.test' + path, {
     method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),

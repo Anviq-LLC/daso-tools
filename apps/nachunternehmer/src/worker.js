@@ -35,7 +35,8 @@ const same = (a, b) => a.length === b.length && [...a].every((c, i) => c === b[i
 
 // Obermonteure get the ratings page only. Only code and styles are served to them, never the data snapshots.
 const ASSET = /.(mjs|js|css|html|png|svg|ico|woff2?|gz|wasm)$/;
-const isObermonteur = async (plan, email) => !!plan && !!(await plan.prepare("SELECT 1 AS ok FROM users WHERE lower(email) = ? AND access_role = 'obermonteur'").bind(email).first());
+// Granted per person in the Mitarbeiter tool: voll (everything) or bewertung (ratings page only).
+const grantedRole = async (env, email) => (await env.MA_DB?.prepare("SELECT role FROM app_access WHERE email = ? AND app = 'nachunternehmer'").bind(email).first().catch(() => null))?.role || '';
 
 async function saveRating(request, env, email) {
   const text = await request.text();
@@ -113,23 +114,17 @@ async function saveRoster(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
-// Planer, Buchhaltung and Geschäftsführung see everything; Obermonteure get the ratings page only.
-export async function officeAccess(env, email) {
-  const plan = await env.PLAN?.prepare('SELECT access_role FROM users WHERE lower(email) = ?').bind(email).first().catch(() => null);
-  if (['planer', 'buchhaltung'].includes(plan?.access_role)) return true;
-  const staff = await env.MA_DB?.prepare('SELECT role FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first().catch(() => null);
-  return /buchhalt|geschäftsführ|geschaeftsfuehr/i.test(staff?.role || '');
-}
+export const officeAccess = async (env, email) => (await grantedRole(env, email)) === 'voll';
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    const allowed = String(env.NU_ALLOWED_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
     const login = await accessEmail(request, env);
     let email = '', role = '';
     if (login) {
-      if (allowed.includes(login) || await officeAccess(env, login)) { email = login; role = 'full'; }
-      else if (await isObermonteur(env.PLAN, login)) { email = login; role = 'ratings'; }
+      const granted = await grantedRole(env, login);
+      if (granted === 'voll') { email = login; role = 'full'; }
+      else if (granted === 'bewertung') { email = login; role = 'ratings'; }
     } else if (env.DEV_IDENTITY === '1') { email = 'dev@localhost'; role = env.DEV_ROLE === 'ratings' ? 'ratings' : 'full'; }
     if (!path.startsWith('/api/')) {
       if (!email) return new Response('Bitte anmelden.', { status: 401 });
