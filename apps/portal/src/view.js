@@ -15,8 +15,9 @@ const page = (title, body) => `<!doctype html><html lang="de"><head><meta charse
 .sum{display:block;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-lg);padding:14px 16px;text-decoration:none;color:var(--ink)}.sum:active,.sum:hover{border-color:var(--accent)}.sum>b{display:block;margin-bottom:6px}.sum .line{display:flex;gap:6px;align-items:baseline;padding:4px 0;border-top:1px solid var(--line)}.sum .line>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.sum .stat{display:block;color:var(--muted)}.sum .stat em{font-style:normal;font-weight:700;font-size:20px;color:var(--ink)}
 .center{text-align:center;padding:60px 8px}.center h1{margin-bottom:12px}
 .job h3{margin:0 0 2px;font-size:20px}.job .addr{color:var(--muted);margin:0 0 12px}.job dl{margin:12px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}.job dt{color:var(--muted)}.job dd{margin:0}.job a{color:var(--accent);font-weight:600;text-decoration:none}
+.embed{padding:0;overflow:hidden}.embed>*{display:block;width:100%;height:210px;border:0}
 .todo{border-left:4px solid #f5a845}.todo .row{align-items:center}
-</style></head><body>${body}</body></html>`;
+</style></head><body>${body}${body.includes('<iframe') ? `<script>addEventListener('message',function(e){var d=e.data;if(!d||d.daso!=='height'||!/^https:\\/\\/[\\w-]+\\.dasoluft\\.com$/.test(e.origin))return;var f=document.querySelectorAll('iframe');for(var i=0;i<f.length;i++)if(f[i].contentWindow===e.source)f[i].style.height=Math.max(120,+d.height||0)+'px'})</script>` : ''}</body></html>`;
 
 const top = (name, role, label) => `<header class="dh"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div class="who"><b>${esc(name || '')}</b>${esc(label || (role ? ROLE_LABEL[role] : ''))}</div><a class="out" href="/cdn-cgi/access/logout">Abmelden</a></header>`;
 const tiles = (list) => `<h2>Werkzeuge</h2><nav class="tiles">${list.map((t) => `<a class="tile" href="${esc(t.url)}"><strong>${esc(t.name)}</strong><span>${esc(t.text)}</span></a>`).join('')}</nav>`;
@@ -60,7 +61,10 @@ function leaveBlock(leave, url) {
   return `<h2>Urlaub und Abwesenheit</h2>${link(url, `<div class="card">${rows.join('') || '<div class="empty">Keine offenen Anträge oder Abwesenheiten.</div>'}</div>`)}`;
 }
 
-const punchBlock = (p, url) => p === undefined ? '' : `<h2>Anwesenheit</h2><div class="card"><div class="row"><b>${p ? 'Eingestempelt seit ' + esc(new Date(p.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' })) + ' Uhr' : 'Nicht eingestempelt'}</b><span class="pill ${p ? 'ok' : ''}">${p ? 'Aktiv' : 'Aus'}</span></div></div>`;
+const frame = (title, url, height = 210) => `<div class="card embed"><iframe title="${esc(title)}" src="${esc(url)}" allow="geolocation" loading="lazy" style="height:${height}px"></iframe></div>`;
+// Büro clock and leave run inside the Mitarbeiter app itself, so entries land there.
+const punchBlock = (p, url) => p === undefined || !url ? '' : `<h2>Anwesenheit</h2>${frame('Stempeluhr', url + '/?embed=stempeluhr', 260)}`;
+const officeLeaveBlock = (url) => `<h2>Urlaub</h2>${frame('Urlaub', url + '/?embed=urlaub', 420)}`;
 
 const pendingBlock = (n, noEmail, url) => n === undefined ? '' : `<h2>Zu erledigen</h2>${link(url, `<div class="card"><div class="row"><b>Offene Urlaubsanträge</b><span class="pill ${n ? '' : 'ok'}">${n}</span></div>${noEmail == null ? '' : `<div class="row"><b>Mitarbeiter ohne E-Mail-Adresse</b><span class="pill ${noEmail ? '' : 'ok'}">${noEmail}</span></div>`}</div>`)}`;
 
@@ -89,12 +93,12 @@ function todoBlock(items) {
 
 const quickBlock = (links) => links.length ? `<h2>Schnellzugriff</h2><div class="btns">${links.map((l) => `<a class="btn" href="${esc(l.url)}">${esc(l.text)}</a>`).join('')}</div>` : '';
 
-const fieldPunchBlock = (p, url) => p === undefined ? '' : `<h2>Stempeluhr</h2>${link(url, `<div class="card"><div class="row"><b>${p ? 'Eingestempelt seit ' + esc(clock(p.started)) + ' Uhr' : 'Nicht eingestempelt'}</b><span class="pill ${p ? 'ok' : ''}">${p ? 'Läuft' : 'Aus'}</span></div></div>`)}`;
+const fieldPunchBlock = (p, url) => p === undefined || !url ? '' : `<h2>Stempeluhr</h2><div class="card embed"><iframe title="Stempeluhr" src="${esc(url)}/embed/stempeluhr" allow="geolocation" loading="lazy"></iframe></div>`;
 
 // c: { name, role, from, rows, leave, punch, pending, tiles }. Blocks that are null/undefined are left out.
 export function startPage(c) {
   const first = c.name.split(' ')[0] || '';
   const field = c.job !== undefined;
   const quick = [c.urls?.einteilung && field ? { url: c.urls.einteilung, text: 'Stempeluhr und Spesen' } : null, c.urls?.mitarbeiter && c.leave ? { url: c.urls.mitarbeiter, text: 'Urlaub beantragen' } : null].filter(Boolean);
-  return page('Daso Portal', `${top(c.name, c.role, c.roleLabel)}<main class="dmain"><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(c.roleLabel || ROLE_LABEL[c.role])}</p>${todoBlock(c.todo)}${jobBlock(c.job, c.urls?.einteilung)}${field ? fieldPunchBlock(c.fieldPunch, c.urls?.einteilung) : ''}${quickBlock(quick)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch)}${leaveBlock(c.leave, c.urls?.mitarbeiter)}${tiles(c.tiles)}</main>`);
+  return page('Daso Portal', `${top(c.name, c.role, c.roleLabel)}<main class="dmain"><h1>Hallo ${esc(first)}</h1><p class="sub">${esc(fmtDay(c.from))} · ${esc(c.roleLabel || ROLE_LABEL[c.role])}</p>${todoBlock(c.todo)}${jobBlock(c.job, c.urls?.einteilung)}${field ? fieldPunchBlock(c.fieldPunch, c.urls?.einteilung) : ''}${quickBlock(quick)}${pendingBlock(c.pending, c.noEmail, c.urls?.mitarbeiter)}${c.rows ? einteilungBlock(c.rows, c.urls?.einteilung) : ''}${punchBlock(c.punch, c.urls?.mitarbeiter)}${c.punch !== undefined && c.urls?.mitarbeiter ? officeLeaveBlock(c.urls.mitarbeiter) : leaveBlock(c.leave, c.urls?.mitarbeiter)}${tiles(c.tiles)}</main>`);
 }

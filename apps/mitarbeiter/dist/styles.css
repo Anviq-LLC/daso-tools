@@ -28,3 +28,5 @@
 .logout{color:var(--accent);font-size:12px;font-weight:500;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;padding:0 8px}.logout:hover{text-decoration:underline}
 
 select.pick{appearance:none;-webkit-appearance:none;border:1px solid #e0e3ed;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23777c90' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center;border-radius:6px;padding:9px 30px 9px 11px;font-size:12px;color:var(--ink);min-width:150px;cursor:pointer}select.pick:hover:not(:disabled){border-color:#cfc6f3}select.pick:disabled{opacity:.5;cursor:default}
+
+body.embed .apptop,body.embed .heading,body.embed footer{display:none}body.embed .main{padding:8px;min-height:0}

@@ -121,7 +121,7 @@ test('Obermonteur gets the Nachunternehmer tile', async () => {
 
 test('Büro sees punch status, pending requests and Rechnungen, archived staff has no access', async () => {
   const { html } = await page(env(), 'berta@dasoluft.com');
-  assert.match(html, /Eingestempelt seit/);
+  assert.match(html, /<iframe title="Stempeluhr" src="[^"]*mitarbeiter[^"]*embed=stempeluhr"/);
   assert.match(html, /Offene Urlaubsanträge<\/b><span class="pill ">2</);
   assert.match(html, /daso-rechnungstool/);
   assert.match(html, /ohne E-Mail-Adresse<\/b><span class="pill ">2</);
@@ -213,5 +213,5 @@ test('Monteur sieht Baustelle, Team, Ansprechpartner und was noch offen ist', as
   assert.match(html, /tel:01711234/);
   assert.match(html, /Lageplan\.pdf/);
   assert.match(html, /Kein Stempeln am/, 'Einsatztag ohne Stempeln wird gemeldet');
-  assert.match(html, /Eingestempelt seit/);
+  assert.match(html, /<iframe title="Stempeluhr" src="[^"]+\/embed\/stempeluhr"/);
 });

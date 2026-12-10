@@ -393,7 +393,14 @@ export default {
     const who = await whoIs(env, email);
     if (env.DEV_IDENTITY === '1' && email === 'dev@localhost') who.admin = true;
     if (!who.admin && !who.me) return new Response('Kein Zugriff.', { status: 403 });
-    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!path.startsWith('/api/')) {
+      const res = new Response((await env.ASSETS.fetch(request)).body, await env.ASSETS.fetch(request));
+      // The portal may frame the embedded views (?embed=...); nothing else is framed.
+      const embedded = url.searchParams.has('embed');
+      res.headers.set('Content-Security-Policy', `frame-ancestors ${embedded ? 'https://app.dasoluft.com' : "'none'"}`);
+      if (!embedded) res.headers.set('X-Frame-Options', 'DENY');
+      return res;
+    }
     if (crossSite(request)) return fail('Anfrage von einer fremden Seite abgelehnt.', 403);
     try { return await handle(env, who, request, path, url); }
     catch (e) { return fail(e instanceof Error ? e.message : 'Fehler.', e?.status || 400); }

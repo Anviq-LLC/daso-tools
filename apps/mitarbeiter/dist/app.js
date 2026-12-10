@@ -266,7 +266,17 @@ async function viewAccess() {
 
 const VIEWS = { today: ['Heute', viewToday, (s) => s.me?.office], calendar: ['Kalender', viewCalendar, () => true], vacation: ['Urlaub', viewVacation, () => true], times: ['Zeiten', viewTimes, (s) => s.admin], access: ['Zugänge', viewAccess, (s) => s.admin] };
 
+// Embedded in the portal: only the requested view, without the app frame.
+const embed = new URLSearchParams(location.search).get('embed');
+if (embed) document.body.classList.add('embed');
+const embedViews = { stempeluhr: 'today', urlaub: 'vacation' };
+async function renderEmbed() {
+  const view = VIEWS[embedViews[embed]];
+  $('view').replaceChildren(...(view && view[2](state.me) ? await view[1]() : [h('p', { class: 'muted' }, 'Hier nicht verfügbar.')]));
+}
+
 async function render() {
+  if (embed) return renderEmbed();
   const available = Object.entries(VIEWS).filter(([, v]) => v[2]({ ...state.me, me: state.me?.me }));
   if (!available.some(([k]) => k === state.tab)) state.tab = available[0]?.[0] || '';
   $('tabs').replaceChildren(...available.map(([k, v]) => h('button', { class: 'navbtn' + (k === state.tab ? ' active' : ''), type: 'button', onclick: () => { state.tab = k; render(); } }, v[0])));
@@ -278,7 +288,10 @@ async function render() {
 }
 
 state.me = await api('me');
-if (state.me) {
+if (state.me && embed) {
+  new ResizeObserver(() => parent.postMessage({ daso: 'height', embed, height: document.documentElement.scrollHeight }, 'https://app.dasoluft.com')).observe(document.body);
+  renderEmbed();
+} else if (state.me) {
   $('user').replaceChildren(state.me.email, h('small', {}, state.me.roleLabel || (state.me.admin ? 'Planer' : 'Mitarbeiter')));
   render();
 }
