@@ -144,40 +144,51 @@ async function viewTimes() {
 const ACCESS = { planer: 'Planer', obermonteur: 'Obermonteur', monteur: 'Monteur', buchhaltung: 'Buchhaltung' };
 const AUDIT_TEXT = { access_role: 'Zugriffsrolle geändert', access_created: 'Zugang angelegt', app_access: 'App-Zugang geändert' };
 
-// Tool access (Planer, Obermonteur, ...) is separate from the job text. Only admins reach this view, the server checks again.
-function accessCell(e, data) {
-  if (!data.accessAvailable) return h('span', { class: 'muted' }, 'Nicht verfügbar');
-  if (!e.email) return h('span', { class: 'muted' }, 'E-Mail fehlt');
-  if (e.archived_at) return h('span', { class: 'muted' }, e.access ? ACCESS[e.access] || e.access : 'Kein Zugang');
-  if (e.accessConflict) return h('span', { class: 'muted' }, 'E-Mail in der Einteilung vergeben');
-  const sel = h('select', { 'aria-label': 'Zugriffsrolle von ' + e.name },
-    e.access ? null : h('option', { value: '' }, 'Kein Zugang'),
-    Object.entries(ACCESS).map(([k, v]) => h('option', { value: k, selected: k === e.access }, v)));
-  const save = btn('Speichern', async () => {
-    if (!sel.value) return;
-    if (!confirm(`Zugriffsrolle von ${e.name} auf ${ACCESS[sel.value]} setzen?`)) return;
-    if (await api('employees/access', { id: e.id, accessRole: sel.value })) render();
-  });
-  // Only a hint: the job text never changes the access role by itself.
-  const hint = /obermonteur/i.test(e.role) && !['obermonteur', 'planer'].includes(e.access) ? h('small', { class: 'muted' }, 'Funktion Obermonteur, Zugriffsrolle weicht ab.') : null;
-  return h('div', { class: 'actions' }, sel, save, hint);
-}
+async function viewAccess() {
+  const [grants, data, log] = await Promise.all([api('access'), api('employees'), api('employees/audit')]);
+  if (!grants || !data) return [];
+  const apps = Object.entries(grants.apps);
+  const mineOf = (email) => grants.grants[(email || '').toLowerCase()] || {};
+  const known = new Set(data.employees.map((e) => (e.email || '').toLowerCase()));
+  // Logins without an employee record (shared mailboxes, the owner) stay visible and editable.
+  const people = [...data.employees, ...Object.keys(grants.grants).filter((m) => !known.has(m)).map((m) => ({ id: '', name: 'Ohne Mitarbeiterdatensatz', role: '', email: m }))];
+  const label = (key, role) => grants.apps[key].label + (role ? ` (${role})` : '');
 
-async function viewStaff() {
-  const data = await api('employees');
-  if (!data) return [];
-  const log = await api('employees/audit');
-  const f = { id: h('input', { type: 'hidden' }), name: h('input', { maxlength: 100, placeholder: 'Vor- und Nachname', required: true }), role: h('input', { maxlength: 60, placeholder: 'z. B. Monteur oder Büro', list: 'roles' }), email: h('input', { type: 'email', placeholder: 'Login-E-Mail (nur für Büro)' }) };
+  const f = { id: h('input', { type: 'hidden' }), name: h('input', { maxlength: 100, placeholder: 'Vor- und Nachname', required: true }), role: h('input', { maxlength: 60, placeholder: 'z. B. Monteur oder Büro', list: 'roles' }), email: h('input', { type: 'email', placeholder: 'Login-E-Mail' }) };
   const bulk = h('textarea', { rows: 6, style: 'width:100%', placeholder: 'Max Mustermann; Monteur; max@example.com' });
-  const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Mitarbeiter hinzufügen');
-  const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Mitarbeiter hinzufügen'; };
-  const rows = data.employees.map((e) => h('tr', {},
-    h('td', {}, e.name), h('td', {}, e.role), h('td', {}, e.email || 'E-Mail fehlt'), h('td', {}, accessCell(e, data)),
-    h('td', {}, h('span', { class: 'pill ' + (e.archived_at ? 'amber' : 'green') }, e.archived_at ? 'Archiviert' : 'Aktiv')),
-    h('td', {}, h('div', { class: 'actions' },
-      btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Mitarbeiter bearbeiten'; f.name.focus(); }),
-      btn(e.archived_at ? 'Wiederherstellen' : 'Archivieren', async () => { if (await api('employees/archive', { id: e.id, archived: !e.archived_at })) render(); }),
-      e.archived_at ? btn('Endgültig löschen', async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); }) : null))));
+  const title = h('h2', { style: 'margin:0;font-size:15px' }, 'Person hinzufügen');
+  const reset = () => { for (const i of Object.values(f)) i.value = ''; title.textContent = 'Person hinzufügen'; };
+
+  const panel = (e) => {
+    const mine = mineOf(e.email);
+    const cells = apps.map(([key, def]) => {
+      const on = h('input', { type: 'checkbox', checked: key in mine, 'aria-label': def.label });
+      const sel = def.roles.length ? h('select', { 'aria-label': 'Rolle in ' + def.label, style: 'margin-left:auto' }, def.roles.map((r) => h('option', { value: r, selected: r === mine[key] }, r))) : null;
+      if (sel && !on.checked) sel.disabled = true;
+      const save = async () => { const ok = await api('access', { id: e.id, email: e.email, app: key, enabled: on.checked, role: sel ? sel.value : '' }); if (ok) render(); else { on.checked = !on.checked; if (sel) sel.disabled = !on.checked; } };
+      on.onchange = save;
+      if (sel) sel.onchange = () => { if (on.checked) save(); };
+      return h('label', { class: 'checkrow', style: 'align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px 12px' }, on, h('span', {}, def.label), sel);
+    });
+    return h('tr', {}, h('td', { colspan: 6, style: 'background:#fcfbff;white-space:normal' }, h('div', { class: 'formgrid', style: 'grid-template-columns:repeat(3,minmax(0,1fr))' }, cells)));
+  };
+
+  const rows = people.flatMap((e) => {
+    const mine = mineOf(e.email), archived = !!e.archived_at, open = state.openAccess === (e.email || '').toLowerCase();
+    const pills = Object.entries(mine).map(([k, r]) => h('span', { class: 'pill', style: 'margin:0 5px 4px 0;display:inline-block' }, label(k, r)));
+    const row = h('tr', { style: archived ? 'opacity:.6' : '' },
+      h('td', {}, e.name), h('td', {}, e.role || ''), h('td', {}, e.email || 'E-Mail fehlt'),
+      h('td', {}, e.id ? h('span', { class: 'pill ' + (archived ? 'amber' : 'green') }, archived ? 'Archiviert' : 'Aktiv') : h('span', { class: 'pill' }, 'Nur Zugang')),
+      h('td', { style: 'white-space:normal' }, pills.length ? pills : h('span', { class: 'muted' }, 'Kein Zugang')),
+      h('td', {}, h('div', { class: 'actions' },
+        e.email && !archived ? btn(open ? 'Schließen' : 'Zugänge', () => { state.openAccess = open ? null : e.email.toLowerCase(); render(); }) : null,
+        e.id ? btn('Bearbeiten', () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; title.textContent = 'Person bearbeiten'; f.name.focus(); }) : null,
+        e.id ? btn(archived ? 'Wiederherstellen' : 'Archivieren', async () => { if (archived || confirm(`${e.name} archivieren? Der Zugang zu allen Apps wird entzogen.`)) if (await api('employees/archive', { id: e.id, archived: !archived })) render(); }) : null,
+        e.id && archived ? btn('Endgültig löschen', async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); }) : null,
+        !e.id ? btn('Zugang entziehen', async () => { if (!confirm(`Alle Zugänge von ${e.email} entziehen?`)) return; for (const k of Object.keys(mine)) if (!(await api('access', { id: '', email: e.email, app: k, enabled: false, role: '' }))) break; render(); }) : null)));
+    return open && !archived ? [row, panel(e)] : [row];
+  });
+  const changeText = (a) => a.action === 'app_access' ? (a.new_value ? 'Zugang: ' + a.new_value : 'Zugang entzogen: ' + a.old_value) : (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value);
   return [
     card(null, h('div', { class: 'cardhead' },
       h('div', {}, h('strong', {}, data.master ? 'Dieses Tool ist führend.' : 'Dieses Tool ist noch nicht führend.'),
@@ -185,43 +196,25 @@ async function viewStaff() {
       h('div', { class: 'actions' }, btn('Aus der Einteilung übernehmen', async () => { if (await api('import', {})) render(); }), btn(data.master ? 'Wieder ausschalten' : 'Als führend einschalten', async () => { if (await api('master', { on: !data.master })) render(); })))),
     card(null, h('div', { class: 'cardhead' }, title),
       h('div', { class: 'formgrid', style: 'padding:18px 21px;align-items:end' }, f.id, field('Name', f.name), field('Funktion', f.role), field('E-Mail', f.email),
-        h('div', { class: 'actions' }, btn('Speichern', async () => { if (await api('employees', { id: f.id.value, name: f.name.value, role: f.role.value, email: f.email.value })) { render(); } }, true), btn('Abbrechen', reset))),
+        h('div', { class: 'actions' }, btn('Speichern', async () => {
+          const creating = !f.id.value, mail = f.email.value.trim().toLowerCase();
+          const out = await api('employees', { id: f.id.value, name: f.name.value, role: f.role.value, email: f.email.value });
+          if (!out) return;
+          if (creating && mail) state.openAccess = mail;
+          render();
+        }, true), btn('Abbrechen', reset))),
       h('datalist', { id: 'roles' }, ['Monteur', 'Obermonteur', 'Büro'].map((r) => h('option', {}, r)))),
     card(null, h('div', { class: 'cardhead' }, h('h2', { style: 'margin:0;font-size:15px' }, 'Liste importieren')),
       h('div', { style: 'padding:18px 21px' }, h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Eine Zeile pro Person: Name; Funktion; E-Mail. Bekannte Namen und E-Mail-Adressen werden übersprungen.'), bulk,
         h('div', { class: 'actions', style: 'margin-top:10px' }, btn('Importieren', async () => { const r = await api('employees/bulk', { text: bulk.value }); if (r) { $('msg').textContent = `${r.added} neu, ${r.skipped} übersprungen.` + (r.errors.length ? ' ' + r.errors.slice(0, 3).join(' ') : ''); render(); } }, true)))),
-    card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Die Funktion beschreibt die Tätigkeit. Die Zugriffsrolle bestimmt, was jemand in Portal, Einteilung, Aufmaß und Nachunternehmer öffnen darf. Sie wird nur hier vergeben.'),
-      table(['Name', 'Funktion', 'E-Mail', 'Zugriffsrolle', 'Status', ''], rows, 'Noch keine Mitarbeiter. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
-    card(null, h('details', { style: 'padding:14px 21px' }, h('summary', {}, `Verlauf der Zugriffsrollen (${log?.entries.length ?? 0})`),
-      table(['Zeitpunkt', 'Von', 'Aktion', 'Mitarbeiter', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, (ACCESS[a.old_value] || 'Kein Zugang') + ' → ' + (ACCESS[a.new_value] || a.new_value)))), 'Noch keine Änderungen.'))),
+    card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Die Funktion beschreibt die Tätigkeit. Unter „Zugänge“ steht, welche Apps jemand öffnen darf. Archivieren entzieht den Zugang zu allen Apps, Löschen entfernt die Person ganz.'),
+      table(['Name', 'Funktion', 'E-Mail', 'Status', 'Zugänge', ''], rows, 'Noch keine Personen. Mit „Aus der Einteilung übernehmen“ die vorhandenen laden.')),
+    card(null, h('details', { style: 'padding:14px 21px' }, h('summary', {}, `Verlauf der Zugänge (${log?.entries.length ?? 0})`),
+      table(['Zeitpunkt', 'Von', 'Aktion', 'Person', 'Änderung'], (log?.entries || []).map((a) => h('tr', {}, h('td', {}, fmtTime(a.at)), h('td', {}, a.actor), h('td', {}, AUDIT_TEXT[a.action] || a.action), h('td', {}, a.employee_name), h('td', {}, changeText(a)))), 'Noch keine Änderungen.'))),
   ];
 }
 
-async function viewAccess() {
-  const [grants, data] = await Promise.all([api('access'), api('employees')]);
-  if (!grants || !data) return [];
-  const apps = Object.entries(grants.apps);
-  const known = new Set(data.employees.map((e) => (e.email || '').toLowerCase()));
-  // Logins without an employee record (shared mailboxes, the owner) stay visible and editable.
-  const extra = Object.keys(grants.grants).filter((m) => !known.has(m)).map((m) => ({ id: '', name: 'Ohne Mitarbeiterdatensatz', email: m }));
-  const rows = [...data.employees.filter((e) => !e.archived_at), ...extra].map((e) => {
-    const mine = grants.grants[(e.email || '').toLowerCase()] || {};
-    const cells = apps.map(([key, def]) => {
-      if (!e.email) return h('td', {}, h('span', { class: 'muted' }, '–'));
-      const on = h('input', { type: 'checkbox', checked: key in mine, 'aria-label': def.label + ' für ' + e.name });
-      const sel = def.roles.length ? h('select', { 'aria-label': 'Rolle in ' + def.label }, def.roles.map((r) => h('option', { value: r, selected: r === mine[key] }, r))) : null;
-      const save = async () => { if (!(await api('access', { id: e.id, email: e.email, app: key, enabled: on.checked, role: sel ? sel.value : '' }))) on.checked = !on.checked; };
-      on.onchange = save;
-      if (sel) sel.onchange = () => { if (on.checked) save(); };
-      return h('td', {}, h('div', { class: 'actions' }, on, sel));
-    });
-    return h('tr', {}, h('td', {}, e.name), h('td', {}, e.email || 'E-Mail fehlt'), ...cells);
-  });
-  return [card(null, h('p', { class: 'muted', style: 'margin:0;padding:14px 21px 0' }, 'Hier wird pro Person festgelegt, welche Apps sie öffnen dürfen. Archivieren oder Löschen entzieht den Zugang überall.'),
-    table(['Name', 'E-Mail', ...apps.map(([, d]) => d.label)], rows, 'Noch keine Mitarbeiter.'))];
-}
-
-const VIEWS = { today: ['Heute', viewToday, (s) => s.me?.office], calendar: ['Kalender', viewCalendar, () => true], vacation: ['Urlaub', viewVacation, () => true], times: ['Zeiten', viewTimes, (s) => s.admin], staff: ['Stammdaten', viewStaff, (s) => s.admin], access: ['Zugänge', viewAccess, (s) => s.admin] };
+const VIEWS = { today: ['Heute', viewToday, (s) => s.me?.office], calendar: ['Kalender', viewCalendar, () => true], vacation: ['Urlaub', viewVacation, () => true], times: ['Zeiten', viewTimes, (s) => s.admin], access: ['Zugänge', viewAccess, (s) => s.admin] };
 
 async function render() {
   const available = Object.entries(VIEWS).filter(([, v]) => v[2]({ ...state.me, me: state.me?.me }));
