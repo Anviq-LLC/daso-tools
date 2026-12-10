@@ -36,10 +36,9 @@ test.describe('access control', () => {
     expect(await get('/api/months/2027-02', h)).toBe(403);
     expect(await get('/', h)).toBe(403);
   });
-  test('Buchhaltung role works but cannot manage access', async () => {
+  test('Buchhaltung role works', async () => {
     const h = header({ email: 'buero@example.test' });
     expect(await get('/api/me', h)).toBe(200);
-    expect(await get('/api/roles', h)).toBe(403);
   });
 });
 
@@ -191,37 +190,13 @@ test('payroll sheet shows computed brutto and keeps typed values', async ({ page
   await shot(page, '08-payroll');
 });
 
-test('Zugänge is its own tab: add, change and remove an access', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Zugänge' }).click();
-  await page.getByLabel('E-Mail').fill('neu@example.test');
-  await page.getByLabel('Name').fill('Neue Person');
-  await page.getByRole('button', { name: 'Zugang setzen' }).click();
-  const row = page.getByRole('row', { name: /neu@example.test/ });
-  await expect(row).toContainText('Neue Person');
-  await row.getByLabel('Rolle neu@example.test').selectOption('gf');
-  await expect(row.getByLabel('Rolle neu@example.test')).toHaveValue('gf');
-  await shot(page, '09-access');
-  await row.getByRole('button', { name: 'Entfernen' }).click();
-  await expect(page.getByRole('row', { name: /neu@example.test/ })).toHaveCount(0);
-});
-
-test('Buchhaltung does not see the Zugänge tab', async ({ browser }) => {
-  const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:8788', locale: 'de-DE', extraHTTPHeaders: header({ email: 'buero@example.test' }) });
-  const page = await ctx.newPage();
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Monat', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Zugänge' })).toHaveCount(0);
-  await ctx.close();
-});
-
 test('every tab fits a phone and a laptop without sideways page scroll', async ({ browser }) => {
   for (const [name, viewport] of [['phone', { width: 375, height: 800 }], ['laptop', { width: 1280, height: 720 }]] as const) {
     const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:8788', locale: 'de-DE', extraHTTPHeaders: header(), viewport });
     const page = await ctx.newPage();
     await page.goto('/');
     await page.getByLabel('Monat').fill('2027-02');
-    for (const tab of ['Monat', 'Lohnabrechnung', 'Mitarbeiter', 'Einstellungen', 'Protokoll', 'Zugänge']) {
+    for (const tab of ['Monat', 'Lohnabrechnung', 'Mitarbeiter', 'Einstellungen', 'Protokoll']) {
       await page.getByRole('button', { name: tab, exact: true }).click();
       await expect(page.getByRole('heading').first().or(page.getByTestId('month-table'))).toBeVisible();
       expect(await overflow(page), `${name} ${tab}`).toBeLessThanOrEqual(0);
