@@ -14,8 +14,6 @@
     "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44",
     // Optional: comma separated emails that always count as Geschäftsführung.
     "PORTAL_GF_EMAILS": "",
-    // Same list as in the Nachunternehmer tool.
-    "NU_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,pankratz@dasoluft.com",
     // Optional: JSON that overrides single tool links, e.g. {"lohn":"https://lohn.dasoluft.com","datenqualitaet":"https://daso-datenqualitaet.dasoluft.workers.dev"}.
     "PORTAL_URLS": "{\"einteilung\":\"https://montageplanung.dasoluft.com\",\"aufmass\":\"https://aufmass.dasoluft.com\",\"nachunternehmer\":\"https://nachunternehmer.dasoluft.com\",\"mitarbeiter\":\"https://mitarbeiter.dasoluft.com\",\"lohn\":\"https://lohn.dasoluft.com\",\"rechnung\":\"https://rechnung.dasoluft.com\",\"dashboard\":\"https://dashboard.dasoluft.com\",\"datenqualitaet\":\"https://datenqualitaet.dasoluft.com\"}"
   },

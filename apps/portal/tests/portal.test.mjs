@@ -37,6 +37,8 @@ const MA = () => d1(`
     ('e6','Gerd Geschäftsführer','Geschäftsführer','gf@dasoluft.com',NULL),
     ('e7','Alt Archiv','Büro','alt@dasoluft.com','2026-01-01'),
     ('e8','Ohne Mail','Helfer',NULL,NULL),('e9','Leer Mail','Helfer','  ',NULL);
+  CREATE TABLE app_access (email TEXT, app TEXT);
+  INSERT INTO app_access VALUES ('monti@dasoluft.com','portal'),('monti@dasoluft.com','einteilung'),('ober@dasoluft.com','portal'),('ober@dasoluft.com','einteilung'),('ober@dasoluft.com','aufmass'),('ober@dasoluft.com','nachunternehmer'),('plan@dasoluft.com','portal'),('plan@dasoluft.com','einteilung'),('plan@dasoluft.com','aufmass'),('plan@dasoluft.com','nachunternehmer'),('plan@dasoluft.com','mitarbeiter'),('plan@dasoluft.com','lohn'),('plan@dasoluft.com','rechnung'),('plan@dasoluft.com','dashboard'),('plan@dasoluft.com','datenqualitaet'),('berta@dasoluft.com','portal'),('berta@dasoluft.com','mitarbeiter'),('berta@dasoluft.com','einteilung'),('berta@dasoluft.com','rechnung'),('gf@dasoluft.com','portal'),('gf@dasoluft.com','dashboard'),('gf@dasoluft.com','einteilung'),('gf@dasoluft.com','aufmass'),('gf@dasoluft.com','nachunternehmer'),('gf@dasoluft.com','mitarbeiter'),('gf@dasoluft.com','lohn'),('gf@dasoluft.com','rechnung');
   INSERT INTO punches VALUES ('x','e5','2026-12-02T06:30:00Z',NULL);
   INSERT INTO absences VALUES ('r2','2026-12-10','sick',''),('r2','2026-12-11','other','Seminar');
   INSERT INTO vacation_requests VALUES ('v1','r2','2026-12-22','2026-12-24','pending'),('v2','r2','2026-01-05','2026-01-06','approved'),('v3','e5','2026-12-28','2026-12-30','pending');
@@ -109,19 +111,19 @@ test('Obermonteur gets the Nachunternehmer tile', async () => {
   assert.doesNotMatch(html, /daso-lohntool/);
 });
 
-test('Büro sees punch status, pending requests and Lohn, archived staff has no access', async () => {
+test('Büro sees punch status, pending requests and Rechnungen, archived staff has no access', async () => {
   const { html } = await page(env(), 'berta@dasoluft.com');
   assert.match(html, /Eingestempelt seit/);
   assert.match(html, /Offene Urlaubsanträge<\/b><span class="pill ">2</);
-  assert.match(html, /daso-lohntool/);
+  assert.match(html, /daso-rechnungstool/);
   assert.match(html, /ohne E-Mail-Adresse<\/b><span class="pill ">2</);
   assert.match(html, /class="cardlink" href="https:\/\/daso-mitarbeiter/);
   assert.equal((await page(env(), 'alt@dasoluft.com')).status, 403);
 });
 
-test('office tiles follow what each tool really admits', async () => {
+test('tiles are exactly the apps granted to the person', async () => {
   const LOHN_DB = d1("CREATE TABLE roles (email TEXT, role TEXT)");
-  const { html } = await page(env({ LOHN_DB, NU_ALLOWED_EMAILS: 'daso@dasoluft.com' }), 'berta@dasoluft.com');
+  const { html } = await page(env({ LOHN_DB }), 'berta@dasoluft.com');
   assert.match(html, /daso-mitarbeiter/);
   assert.doesNotMatch(html, /daso-lohntool|daso-aufmasstool|daso-nachunternehmer/);
 });

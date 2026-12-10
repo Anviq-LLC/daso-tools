@@ -1,29 +1,25 @@
 import { accessEmail } from './auth.js';
-import { resolveRole, tilesFor, toolUrls } from './roles.js';
+import { resolveRole, TOOLS, toolUrls } from './roles.js';
 import { lookup, einteilung, ownLeave, openPunch, pendingRequests, isoDay, planOverview, employeesWithoutEmail, nuOverview, aufmassOverview } from './data.js';
 import { startPage, planerPage, noAccess } from './view.js';
 
 const html = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 
-// Mirrors who each tool lets in, so nobody is offered a tile that answers "Kein Zugriff".
-async function admitted(env, email, planUser, role, employee, tiles) {
-  const nu = env.NU_ALLOWED_EMAILS && String(env.NU_ALLOWED_EMAILS).toLowerCase().split(',').map((s) => s.trim());
-  const lohn = env.LOHN_DB ? !!(await env.LOHN_DB.prepare('SELECT 1 AS ok FROM roles WHERE email = ?').bind(email).first().catch(() => null)) : true;
-  const allowed = {
-    aufmass: ['obermonteur', 'buchhaltung'].includes(planUser?.access_role),
-    nachunternehmer: !nu || planUser?.access_role === 'obermonteur' || nu.includes(email) || role === 'gf' || planUser?.access_role === 'buchhaltung' || /buchhalt/i.test(employee?.role || ''),
-    lohn,
-  };
-  return tiles.filter((t) => allowed[t.key] !== false);
+// Tiles come from the per-person grants kept in the Mitarbeiter tool (Zugänge).
+async function grantedTiles(env, email) {
+  const rows = env.MA_DB ? (await env.MA_DB.prepare('SELECT app FROM app_access WHERE email = ?').bind(email).all().catch(() => ({ results: [] }))).results : [];
+  const apps = new Set(rows.map((r) => r.app));
+  const urls = toolUrls(env);
+  return { portal: apps.has('portal'), tiles: Object.keys(TOOLS).filter((k) => apps.has(k)).map((k) => ({ key: k, ...TOOLS[k], url: urls[k] })) };
 }
 
 export async function render(env, email, now = new Date()) {
   const { planUser, employee } = await lookup(env, email);
-  const role = resolveRole({ email, planUser, employee, gfEmails: env.PORTAL_GF_EMAILS });
-  if (!role) return html(noAccess(email), 403);
+  const granted = await grantedTiles(env, email);
+  if (!granted.portal) return html(noAccess(email), 403);
+  const role = resolveRole({ email, planUser, employee, gfEmails: env.PORTAL_GF_EMAILS }) || 'monteur';
   const name = employee?.name || planUser?.name || email;
-  const all = tilesFor(role, env);
-  const tiles = role === 'planer' ? all : await admitted(env, email, planUser, role, employee, all);
+  const tiles = granted.tiles;
   const from = isoDay(now);
   if (role === 'planer') {
     const [plan, requests, noEmail, nu, aufmass] = await Promise.all([planOverview(env, from), pendingRequests(env).catch(() => null), employeesWithoutEmail(env), nuOverview(env), aufmassOverview(env, from)]);
