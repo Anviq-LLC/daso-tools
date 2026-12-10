@@ -10,7 +10,6 @@
   "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     "CF_ACCESS_TEAM_DOMAIN": "dasoluft.cloudflareaccess.com",
-    "DQ_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,pankratz@dasoluft.com",
     // Audience tag of the Access application for THIS worker (placeholder until the application exists).
     "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44",
     // Base URLs of the other tools for the deep links. Empty: the finding names the tool without a link.

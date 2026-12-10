@@ -46,10 +46,9 @@ export function withLinks(findings, env) {
   });
 }
 
-// Admin: a Planer in the Einteilung or an email in DQ_ALLOWED_EMAILS.
+// Access is granted per person in the Mitarbeiter tool (Zugänge).
 export async function isAdmin(env, email) {
-  if (String(env.DQ_ALLOWED_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean).includes(email)) return true;
-  return !!(await env.PLAN?.prepare("SELECT 1 AS ok FROM users WHERE lower(email) = ? AND access_role = 'planer'").bind(email).first().catch(() => null));
+  return !!(await env.MA.prepare("SELECT 1 AS ok FROM app_access WHERE email = ? AND app = 'datenqualitaet'").bind(email).first().catch(() => null));
 }
 
 export default {

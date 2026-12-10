@@ -9,7 +9,9 @@ function fakeDb(tables = {}, log = []) {
     prepare(sql) {
       log.push(sql);
       const rows = () => { const t = Object.keys(tables).find((k) => new RegExp(`FROM ${k}\\b`).test(sql)); return t ? tables[t] : []; };
-      return { bind() { return this; }, all: async () => ({ results: rows() }), first: async () => rows()[0] ?? null };
+      let args = [];
+      const pick = () => (sql.includes('app_access') ? (tables.app_access || []).filter((r) => r.email === args[0]) : rows());
+      return { bind(...a) { args = a; return this; }, all: async () => ({ results: pick() }), first: async () => pick()[0] ?? null };
     },
   };
 }
@@ -17,9 +19,8 @@ const make = (over = {}) => {
   const log = [];
   const env = {
     ...accessBindings,
-    DQ_ALLOWED_EMAILS: 'admin@x.de',
     LINK_AUFMASS: 'https://aufmass.example.com/',
-    MA: fakeDb({ employees: [] }, log),
+    MA: fakeDb({ employees: [], app_access: [{ email: 'admin@x.de' }] }, log),
     NU: fakeDb({ nu_firms: [], nu_workers: [] }, log),
     PLAN: fakeDb({ resources: [], projects: [], users: [] }, log),
     AUFMASS: fakeDb({ records: [{ id: 'a1', data: JSON.stringify({ name: 'Ohne Plan' }) }] }, log),
@@ -37,7 +38,7 @@ test('ohne Login 401, fremde E-Mail 403', async () => {
   assert.equal(res.status, 403);
 });
 
-test('Allowlist-Admin sieht Befunde mit Link, nur SELECT wird ausgefuehrt', async () => {
+test('Person mit Zugang sieht Befunde mit Link, nur SELECT wird ausgefuehrt', async () => {
   const { env, log } = make();
   const res = await worker.fetch(new Request('https://x/api/findings', { headers: await as('admin@x.de') }), env);
   assert.equal(res.status, 200);
@@ -48,10 +49,10 @@ test('Allowlist-Admin sieht Befunde mit Link, nur SELECT wird ausgefuehrt', asyn
   assert.ok(log.length >= 8 && log.every((q) => /^\s*SELECT\b/i.test(q)), log.join('\n'));
 });
 
-test('Planer der Einteilung ist Admin', async () => {
+test('Planer ohne Eintrag in den Zugängen hat keinen Zugang', async () => {
   const { env } = make({ PLAN: fakeDb({ users: [{ ok: 1 }], resources: [], projects: [] }) });
   const res = await worker.fetch(new Request('https://x/api/findings', { headers: await as('planer@x.de') }), env);
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 403);
 });
 
 test('schreibende Methoden werden abgelehnt', async () => {
