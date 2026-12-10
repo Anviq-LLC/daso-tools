@@ -66,8 +66,8 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     INSERT INTO projects VALUES ('plan1','P1','','','bauleitung@example.test, zweite@example.test','rechnung@example.test; zweite@example.test','person-1');
     INSERT INTO resources VALUES ('person-1','Lukasz Gbel');
     INSERT INTO users VALUES ('ober@example.test','person-1','obermonteur'),('konto@example.test',NULL,'buchhaltung');`);
-  const staff=open(`CREATE TABLE employees (email TEXT, role TEXT, archived_at TEXT);
-    INSERT INTO employees VALUES ('buero@example.test','Büro',NULL),('alt@example.test','Büro','2026-01-01'),('monti@example.test','Monteur',NULL);`);
+  const staff=open(`CREATE TABLE app_access (email TEXT, app TEXT, role TEXT);
+    INSERT INTO app_access VALUES ('buero@example.test','rechnung',''),('monti@example.test','portal','');`);
   const objects=new Map(),env={DEV_IDENTITY:'1',DEV_EMAIL:'buero@example.test',MAIL_BRIDGE_URL:'https://mail.example.test',MAIL_BRIDGE_TOKEN:'test-only',
     DB:d1(db),AUFMASS:d1(aufmass),PLAN:d1(plan),MA_DB:d1(staff),AUF_BUCKET:{async get(key){return key==='a/f1'?{body:'bild'}:null;}},BUCKET:{
     async put(key,value){objects.set(key,await new Response(value).arrayBuffer());},async get(key){return objects.has(key)?{body:objects.get(key),arrayBuffer:async()=>objects.get(key)}:null;},
@@ -98,7 +98,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     assert.equal((await get(overview)).reports.find(item=>item.id==='r2').mark,null);
     await mark('billed');
     assert.equal((await get(overview)).reports.find(item=>item.id==='r2').mark,'billed');
-    for(const [email,status] of [['konto@example.test',200],['monti@example.test',403],['alt@example.test',403],['ober@example.test',403]]) {
+    for(const [email,status] of [['buero@example.test',200],['monti@example.test',403],['alt@example.test',403],['ober@example.test',403]]) {
       env.DEV_EMAIL=email;
       assert.equal((await req(overview)).status,status,email);
     }

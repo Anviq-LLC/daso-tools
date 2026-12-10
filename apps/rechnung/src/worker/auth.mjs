@@ -1,4 +1,3 @@
-import {isOfficeRole} from '../../../portal/src/roles.js';
 import {readOnly} from '../../../lohn/src/worker/auth.ts';
 
 // Identity comes only from a Cloudflare Access JWT that is verified here.
@@ -36,11 +35,7 @@ export async function accessEmail(request,env) {
   }
 }
 
-// Buchhaltung, Büro and Geschäftsführung, as maintained in the Einteilung and the Mitarbeiter tool.
+// Granted per person in the Mitarbeiter tool (Zugänge).
 export async function allowed(env,email) {
-  if(String(env.RECHNUNG_ALLOWED_EMAILS??'').toLowerCase().split(',').map(s=>s.trim()).includes(email)) return true;
-  const accounting=await readOnly(env.PLAN).prepare("SELECT 1 AS ok FROM users WHERE lower(email)=? AND access_role='buchhaltung'").bind(email).first();
-  if(accounting) return true;
-  const employee=await readOnly(env.MA_DB).prepare('SELECT role FROM employees WHERE lower(email)=? AND archived_at IS NULL').bind(email).first();
-  return isOfficeRole(employee?.role);
+  return !!await readOnly(env.MA_DB).prepare("SELECT 1 AS ok FROM app_access WHERE email=? AND app='rechnung'").bind(email).first();
 }

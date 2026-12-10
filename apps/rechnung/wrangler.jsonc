@@ -12,9 +12,7 @@
   "build": { "command": "pnpm run build && node scripts/migrate.mjs" },
   "vars": {
     "CF_ACCESS_TEAM_DOMAIN": "dasoluft.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44",
-    // Büro and Buchhaltung are also admitted by their role in the Einteilung and Mitarbeiter data.
-    "RECHNUNG_ALLOWED_EMAILS": "enriquevoss@gmail.com,daso@dasoluft.com,buchhaltung@dasoluft.com"
+    "CF_ACCESS_AUD": "dfad2cfa91680d5746bc80f323f87142193f238f30520ce520f1a9c785764c44"
   },
   "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [
