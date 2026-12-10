@@ -3,7 +3,7 @@ import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
 import './style.css';
-import {assemble,cumulativePdf} from '../calc/documents.mjs';
+import {assemble,cumulativePdf,pageCount,sheetLabel,signedSheetPdf,splitPdf} from '../calc/documents.mjs';
 import {defaultMeasurementWeek,euro,imapMailbox,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {entryLabels,invoiceAccount} from '../calc/invoice-account.mjs';
 import {makePacket} from '../../../aufmass/lib/pdf.ts';
@@ -12,14 +12,17 @@ import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmas
 const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
-  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
+  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
 const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['open','Offene Posten'],['settings','Einstellungen']];
+const replyLimit=14_000_000;
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=v=>v?new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin'}).format(new Date(v.length===10?v+'T12:00:00Z':v)):'';
 const mb=v=>(v/1e6).toLocaleString('de-DE',{maximumFractionDigits:2})+' MB';
 const rangeLabel=p=>weekLabel(p.fromWeek)+(p.fromWeek===p.toWeek?'':' bis '+weekLabel(p.toWeek));
+const periodLabel=p=>p.fromDate&&p.toDate?date(p.fromDate)+' bis '+date(p.toDate):rangeLabel(p);
+const spanOf=list=>[list.map(r=>r.date).sort()[0]??'',list.map(r=>r.endDate).sort().at(-1)??''];
 const pathFor=(p,path='')=>'/api/packets/'+p.id+(path?'/'+path:'');
 const closingPath=id=>'/api/projects/'+encodeURIComponent(id)+'/closing';
 const reportPath=(r,project=r.projectId)=>'/api/reports/'+encodeURIComponent(r.id)+'/pdf?project='+encodeURIComponent(project);
@@ -68,11 +71,15 @@ function reportActions(r,p) {
   if(r.mark) return files+(r.mark==='sent'?btn('Als abgerechnet markieren','mark-one','mini',reportAttr+' data-mode="billed"'):'')+
     btn('Markierung zurücknehmen','mark-one','mini ghost',reportAttr+' data-mode="open"');
   if(r.batchId) return files+btn('Im Versand öffnen','open-summary','mini','data-id="'+esc(r.batchId)+'"');
-  return files;
+  const kindOfSigned=r.signed&&/\.pdf$/i.test(r.signed.name)?'pdf':'image';
+  return files+(r.signed?
+    btn('Unterschriebenes ansehen','preview','mini','data-url="/api/signed-reports/'+encodeURIComponent(r.id)+'" data-name="'+esc(r.signed.name)+'" data-kind="'+kindOfSigned+'"')+
+    btn('Original wieder verwenden','signed-remove','mini ghost',reportAttr):
+    '<label class="btn mini file-button">Unterschriebenes hochladen<input type="file" accept=".pdf,.jpg,.jpeg,.png" data-signed="'+esc(r.id)+'" data-project="'+esc(p.id)+'"></label>');
 }
 function projectCard({p,reports}) {
   const open=reports.filter(canSelect), pick=open.filter(r=>state.selected.has(r.id)), total=reports.reduce((n,r)=>n+r.cents,0);
-  const projectAttr='data-id="'+esc(p.id)+'"';
+  const projectAttr='data-id="'+esc(p.id)+'"', span=spanOf(pick);
   return '<section class="panel project"><div class="project-head"><div><h2>'+esc(p.name)+'</h2><p class="small">'+esc([p.number,p.customer].filter(Boolean).join(' · '))+'</p></div><div class="row">'+
     pill(open.length+' offen',open.length?'purple':'')+'<strong>'+esc(euro(total))+'</strong>'+
     btn('Offene auswählen','pick-all','mini',projectAttr+(open.length>pick.length?'':' disabled'))+
@@ -81,13 +88,15 @@ function projectCard({p,reports}) {
       '<input type="checkbox" aria-label="'+esc([typeLabel[r.kind]||'Aufmaß',date(r.date),r.team,r.area].filter(Boolean).join(' · '))+'" data-pick="'+esc(r.id)+'" data-project="'+esc(p.id)+'" '+(state.selected.has(r.id)?'checked ':'')+(canSelect(r)?'':'disabled')+'>'+
       '<span class="file-icon">PDF</span><span class="report-info"><strong class="report-title">'+esc(typeLabel[r.kind]||'Aufmaß')+'</strong><span class="small">'+esc((r.date===r.endDate?date(r.date):date(r.date)+' bis '+date(r.endDate))+(r.team?' · '+r.team:''))+'</span></span><span class="money">'+esc(euro(r.cents))+'</span></span>'+
       '<span class="small">'+esc(r.area||r.lineCount+' Positionen')+'</span><span class="tag-list">'+
-      (r.mark?pill(names[r.mark],'ok'):r.batchId?pill(names[r.batchState]||'Zusammengefasst','ok'):'')+
+      (r.mark?pill(names[r.mark],'ok'):r.batchId?pill(names[r.batchState]||'Zusammengefasst','ok'):r.signed?pill('Vorab vom Kunden unterschrieben','signed'):'')+
       (r.endDate<state.data.range.from?pill((canSelect(r)?'Offen aus ':'')+weekLabel(r.week),canSelect(r)?'warn':''):'')+'</span></label>'+
       '<div class="row">'+reportActions(r,p)+'</div></article>').join('')+'</div>'+
     '<div class="project-foot row"><span class="small">'+pick.length+' ausgewählt · '+esc(euro(pick.reduce((n,r)=>n+r.cents,0)))+'</span>'+
     (pick.length?btn('Als versendet markieren','mark-selected','mini',projectAttr+' data-mode="sent"')+
       btn('Als abgerechnet markieren','mark-selected','mini',projectAttr+' data-mode="billed"'):'')+
-    '<label>Split je PDF in MB<input type="number" min="1" max="24" step="1" placeholder="Optional" data-limit="'+esc(p.id)+'" value="'+esc(state.limits[p.id]??'')+'"></label>'+
+    '<label>Zeitraum von<input type="date" data-period="from" data-project="'+esc(p.id)+'" value="'+esc(state.periods[p.id]?.from||span[0])+'"></label>'+
+    '<label>Zeitraum bis<input type="date" data-period="to" data-project="'+esc(p.id)+'" value="'+esc(state.periods[p.id]?.to||span[1])+'"></label>'+
+    '<label>Split je PDF in MB<input type="number" min="1" max="24" step="1" placeholder="Automatisch" data-limit="'+esc(p.id)+'" value="'+esc(state.limits[p.id]??'')+'"></label>'+
     btn('Zusammengefasstes Aufmaß erstellen','prepare','primary prepare',projectAttr+(pick.length&&!state.busy?'':' disabled'))+'</div></section>';
 }
 function measurementPage() {
@@ -149,12 +158,13 @@ function dispatchDetail(p) {
   const undo=p.status==='sent'&&p.manualDispatch&&!p.replies?.length?btn('Versandmarkierung zurücknehmen','status','','data-mode="undo-historical"'):'';
   const mailback=signed?'<section class="section"><h3>Kundenrücklauf</h3>'+replyRows+
     '<details class="details"><summary>Rücklauf manuell einlesen</summary><form data-form="reply" class="stack"><label>PDF oder Fotos<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+
+    '<p class="small">Große PDFs über '+mb(replyLimit)+' teilt das Tool beim Hochladen selbst in mehrere Dateien auf. Eine Obergrenze für den gesamten Rücklauf gibt es nicht.</p>'+
     fieldText('Vermerk','note','','rows="2"')+'<div><button class="btn">Rücklauf speichern</button></div></form></details>'+
     (['sent','received'].includes(p.status)?'<div class="row">'+btn('Ohne Korrektur bestätigt','status','primary','data-mode="approved"')+btn('Mit Korrektur zurück','status','','data-mode="corrected"')+'</div>':
      p.status==='approved'?'<div class="row">'+btn('Korrektur bearbeiten','status','','data-mode="reopen-correction"')+'</div>':'')+'</section>':'';
   const review=p.status==='corrected'?'<section class="section"><h3>Freigabe beim Obermonteur</h3>'+
     (p.reviewForwardedAt?'<p class="small">'+esc('Anfrage versendet am '+date(p.reviewForwardedAt))+'</p>':'<form class="field-grid" data-form="forward">'+field('An Obermonteur','foremanEmail',p.project.foremanEmail,'required')+field('CC','cc','','placeholder="Optional"')+'<div><button class="btn">Freigabe anfragen</button></div></form>')+'</section>':'';
-  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(rangeLabel(p)+' · '+p.project.name)+'</h2>'+pill(names[p.status]||p.status,p.status==='approved'||p.status==='billed'?'ok':'purple')+'</div><p class="small">'+esc('Zusammengefasstes Aufmaß · '+p.reportIds.length+' Aufmaß(e) · '+p.ref)+'</p><strong>'+esc(euro(sum(p.lines)))+'</strong></div>'+
+  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(rangeLabel(p)+' · '+p.project.name)+'</h2>'+pill(names[p.status]||p.status,p.status==='approved'||p.status==='billed'?'ok':'purple')+'</div><p class="small">'+esc('Zusammengefasstes Aufmaß · '+periodLabel(p)+' · '+p.reportIds.length+' Aufmaß(e)'+(p.signedSheets?.length?' · '+p.signedSheets.length+' vorab unterschrieben':'')+' · '+p.ref)+'</p><strong>'+esc(euro(sum(p.lines)))+'</strong></div>'+
     '<div class="documents space">'+docs+'</div>'+actions+undo+mailback+review+ocrSuggestions(p)+(p.status==='corrected'?correctionEditor(p):'')+
     '<div class="section">'+log+(['approved','billed'].includes(p.status)?'<div>'+btn('Zur Rechnungsvorbereitung','to-invoices','primary')+'</div>':'')+'</div></section>';
 }
@@ -399,31 +409,91 @@ function showTotals(){
   const total=document.querySelector('[data-correction-total]');
   if(total)total.textContent=Number.isFinite(sum(lines))?euro(sum(lines)):'–';
 }
+const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
 async function prepare(projectId) {
   if(state.busy)return;
   const ids=[...state.selected];
-  const input={projectId,reportIds:ids,fromWeek:state.week,toWeek:state.week};
   const limit=Number(state.limits[projectId]||0);
   if(limit && (!Number.isInteger(limit)||limit<1||limit>24)) throw new Error('Bitte ein Split-Limit von 1 bis 24 MB auswählen.');
+  const period=state.periods[projectId]??{};
+  if(period.from&&period.to&&period.from>period.to) throw new Error('Der Zeitraum „von“ liegt nach „bis“.');
+  const input={projectId,reportIds:ids,fromWeek:state.week,toWeek:state.week,...(period.from?{fromDate:period.from}:{}),...(period.to?{toDate:period.to}:{})};
   state.busy=true;render();
   try {
     notify('Kumulierung wird berechnet …');
+    // The server adds the Mehraufwand reports of every chosen Aufmaß, so one summary always holds everything.
     const packet=await api('/api/selection','POST',input);
     notify('Aufmaße mit Anlagen werden erstellt …');
     const {project,reports,files,company}=await aufmass(projectId);
-    const original=await makePacket(project,reportSelectionBundle(reports.filter(r=>ids.includes(r.id)),reports),files,company);
+    const shown=new Map(packet.reports.map(r=>[r.id,r])), signed=new Map(packet.signedSheets.map(item=>[item.reportId,item]));
+    const bundle=reportSelectionBundle(reports.filter(r=>packet.reportIds.includes(r.id)).sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt.localeCompare(b.createdAt)),reports);
+    const originals=[], sheets=[];
+    for(const [i,report] of bundle.entries()){
+      notify('Aufmaß '+(i+1)+' von '+bundle.length+' wird erstellt …');
+      await delay();
+      const label=sheetLabel(shown.get(report.id)??report), sheet=signed.get(report.id);
+      let data;
+      if(sheet){
+        const response=await fetch('/api/signed-reports/'+encodeURIComponent(report.id),{cache:'no-store'});
+        if(!response.ok) throw new Error('Das vorab unterschriebene Aufmaß „'+sheet.name+'“ konnte nicht geladen werden.');
+        data=await signedSheetPdf(new Uint8Array(await response.arrayBuffer()),sheet.type,label);
+      } else data=await makePacket(project,[report],files,company);
+      originals.push(data);
+      sheets.push({label,pages:await pageCount(data),signed:!!sheet});
+    }
     notify('PDFs werden zusammengeführt …');
-    const parts=await assemble(await cumulativePdf(packet),[original],limit*1e6);
-    if(parts.some(p=>p.length>24_000_000))throw new Error('Das zusammengefasste Aufmaß enthält eine PDF über 24 MB. Bitte ein Split-Limit einstellen.');
+    await delay();
+    // Without a limit set the summary is cut into parts of at most 20 MB so every mail stays deliverable.
+    const parts=await assemble(await cumulativePdf(packet,sheets),originals,(limit||20)*1e6);
+    if(parts.some(p=>p.length>24_000_000))throw new Error('Das zusammengefasste Aufmaß enthält eine PDF über 24 MB. Bitte ein kleineres Split-Limit einstellen.');
     const form=new FormData();
-    form.append('selection',JSON.stringify(input));
+    form.append('selection',JSON.stringify({...input,reportIds:packet.reportIds}));
     parts.forEach((data,i)=>form.append('parts',new Blob([data],{type:'application/pdf'}),measurementFilename(packet,i,parts.length)));
     notify('Zusammengefasstes Aufmaß wird gespeichert …');
     const saved=await api('/api/packets','POST',form);
-    state.focus=saved.id;state.tab='dispatch';state.selected.clear();
+    state.focus=saved.id;state.tab='dispatch';state.selected.clear();state.periods={};
     notify('Aufmaß zusammengefasst. Versanddaten können jetzt geprüft werden.');
     await loadTab(false);
   } finally {state.busy=false;render();}
+}
+// A return can be much larger than the upload limit: big PDFs are cut into parts here and sent in several steps as one reply.
+async function uploadReply(p,form) {
+  const note=String(new FormData(form).get('note')||''), chosen=[...form.elements.files.files], files=[];
+  for(const file of chosen){
+    if(file.size<=replyLimit){files.push(file);continue;}
+    if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf') throw new Error('„'+file.name+'“ hat '+mb(file.size)+'. Fotos dürfen höchstens '+mb(replyLimit)+' groß sein. Bitte das Foto verkleinern.');
+    notify('„'+file.name+'“ ('+mb(file.size)+') wird in kleinere Dateien aufgeteilt …');
+    await delay();
+    const parts=await splitPdf(new Uint8Array(await file.arrayBuffer()),replyLimit-500_000);
+    const base=file.name.replace(/\.pdf$/i,'');
+    parts.forEach((data,i)=>files.push(new File([data],base+' - Teil '+(i+1)+' von '+parts.length+'.pdf',{type:'application/pdf'})));
+  }
+  const groups=[];
+  for(const file of files){
+    const last=groups.at(-1);
+    if(last&&last.length<10&&last.reduce((n,f)=>n+f.size,0)+file.size<=30_000_000)last.push(file);else groups.push([file]);
+  }
+  let packet=p, replyId='';
+  for(const [i,group] of groups.entries()){
+    notify('Rücklauf wird hochgeladen … ('+(i+1)+' von '+groups.length+')');
+    const payload=new FormData();
+    group.forEach(file=>payload.append('files',file,file.name));
+    if(replyId)payload.append('into',replyId);else payload.append('note',note);
+    packet=await api(pathFor(p,'replies'),'POST',payload);
+    replyId||=packet.replies.at(-1).id;
+  }
+  applyPacket(packet);
+  notify('Rücklauf erfasst'+(files.length>chosen.length?' und in '+files.length+' Dateien aufgeteilt':'')+'.');
+}
+async function uploadSigned(input) {
+  const file=input.files[0];
+  if(!file)return;
+  const payload=new FormData();
+  payload.append('projectId',input.dataset.project);payload.append('reportId',input.dataset.signed);payload.append('file',file,file.name);
+  notify('Unterschriebenes Aufmaß wird hochgeladen …');
+  await api('/api/signed-reports','POST',payload);
+  await loadTab(false);
+  notify('Gespeichert. Im zusammengefassten Aufmaß ersetzt die unterschriebene Datei das Original und wird rot gekennzeichnet.');
 }
 async function status(p,action,extra={}) {
   const result=await api(pathFor(p,'status'),'POST',{action,...extra});
@@ -461,13 +531,17 @@ app.addEventListener('click',event=>{
     if(action==='preview')await openPreview(url,name,kind);
     if(action==='report-download')await downloadReport(url);
     if(action==='pick-all'){
+      state.periods={};
       const group=filtered().find(({p})=>p.id===id);
       state.selected=new Set(group?.reports.filter(canSelect).map(r=>r.id));
       render();
     }
-    if(action==='clear-picks'){state.selected.clear();render();}
+    if(action==='clear-picks'){state.selected.clear();state.periods={};render();}
     if(action==='mark-selected')await markReports(id,[...state.selected],mode);
     if(action==='mark-one')await markReports(project,[id],mode);
+    if(action==='signed-remove'&&confirm('Die unterschriebene Datei entfernen und wieder das Original verwenden?')){
+      await api('/api/signed-reports/'+encodeURIComponent(id),'DELETE');await loadTab(false);notify('Unterschriebene Datei entfernt.');
+    }
     if(action==='open-summary'){state.focus=id;state.tab='dispatch';await loadTab();}
     if(action==='prepare')await prepare(id);
     if(action==='status'){
@@ -519,10 +593,16 @@ app.addEventListener('change',event=>{
       const selectedProject=state.data.reports.find(r=>state.selected.has(r.id))?.projectId;
       if(selectedProject&&selectedProject!==el.dataset.project)state.selected.clear();
       state.selected.add(el.dataset.pick);
-    }else state.selected.delete(el.dataset.pick);
+      for(const child of state.data.reports)if(child.parentId===el.dataset.pick&&canSelect(child))state.selected.add(child.id);
+    }else{
+      state.selected.delete(el.dataset.pick);
+      for(const child of state.data.reports)if(child.parentId===el.dataset.pick)state.selected.delete(child.id);
+    }
+    state.periods={};
     render();
     app.querySelector('[data-pick="'+CSS.escape(el.dataset.pick)+'"]')?.focus({preventScroll:true});
   }
+  if(el.matches('[data-signed]')){void run(()=>uploadSigned(el));return;}
   if(el.name==='handled'||el.name==='filter'){
     if(el.name==='handled')state.showHandled=el.checked;else state.project=el.value;
     state.selected.clear();render();
@@ -531,6 +611,7 @@ app.addEventListener('change',event=>{
 app.addEventListener('input',event=>{
   const el=event.target;
   if(el.dataset.limit)state.limits[el.dataset.limit]=el.value;
+  if(el.dataset.period)state.periods[el.dataset.project]={...state.periods[el.dataset.project],[el.dataset.period]:el.value};
   if(el.matches('[data-field]'))showTotals();
   if(el.name==='q'){
     const position=el.selectionStart;
@@ -551,7 +632,7 @@ app.addEventListener('submit',event=>{
       try {applyPacket(await api(pathFor(p,'send'),'POST',data));notify('Zusammengefasstes Aufmaß versendet.');}
       catch(error){await loadTab(false);throw error;}
     }
-    if(tab==='reply'){const payload=new FormData(form);applyPacket(await api(pathFor(p,'replies'),'POST',payload));notify('Rücklauf erfasst.');}
+    if(tab==='reply')await uploadReply(p,form);
     if(tab==='forward')await status(p,'forward',data);
     if(tab==='correction')await status(p,event.submitter.value,{note:data.note,lines:collectCorrections()});
     if(tab==='billed')await status(p,'billed',data);

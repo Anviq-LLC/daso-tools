@@ -72,15 +72,122 @@ async function tablePdf(title, project, subtitle, columns, rows, summary, footer
   return pdf.save({useObjectStreams:true});
 }
 
-export function cumulativePdf(packet) {
-  const {project,prior,lines,fromWeek,toWeek}=packet;
-  const added = sum(lines), before = sum(prior);
-  const rows=compareLines(prior,lines).map(r=>[r.number,r.description,r.unit,quantity(r.prior),quantity(r.added),
-    quantity(r.prior+r.added),euroText(r.priorValue),euroText(r.addedValue),euroText(r.priorValue+r.addedValue)]);
-  return tablePdf('Kumuliertes Aufmaß',project,[weekLabel(fromWeek),fromWeek!==toWeek?weekLabel(toWeek):'',project.customer].filter(Boolean).join('  ·  '),
-    [['Artikel',66],['Bezeichnung',219],['ME',36],['Bisher',62],['Neu',62],['Gesamt',68],['Bisher EUR',85],['Neu EUR',86],['Gesamt EUR',88]],rows,
-    [['Bisher abgerechnet',euroText(before)],['Neu in dieser Zusammenfassung',euroText(added)],['Kumuliert gesamt',euroText(before+added)]],
-    'Kundenwerte · Im Aufmaß- und Rechnungstool erfasster Abrechnungsstand · '+packet.reports.length+' Aufmaß(e)');
+const red = rgb(.78,.08,.08);
+const kindLabel = {measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
+const periodText = packet => packet.fromDate&&packet.toDate
+  ? dateLabel(packet.fromDate)+' bis '+dateLabel(packet.toDate)
+  : weekLabel(packet.fromWeek)+(packet.fromWeek!==packet.toWeek?' bis '+weekLabel(packet.toWeek):'');
+export function sheetLabel(report) {
+  const days = report.date===(report.endDate||report.date) ? dateLabel(report.date) : dateLabel(report.date)+' bis '+dateLabel(report.endDate);
+  return [kindLabel[report.kind]||'Aufmaß',days,report.team,report.area].filter(Boolean).join(' · ');
+}
+export const signedNote = 'Bereits vorab vom Kunden geprüft und unterschrieben';
+
+// Page with one line per Aufmaß for the customer's initials, followed by the signature block for the whole summary.
+async function confirmationPdf(packet, sheets, firstPage) {
+  const pdf = await PDFDocument.create();
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  let page, y;
+  const draw = (value,x,yy,{size=9,font=regular,color=ink}={}) => page.drawText(clean(value),{x,y:yy,size,font,color});
+  const fit = (value,width,size=9) => {
+    let text = clean(value);
+    while (text.length>1 && regular.widthOfTextAtSize(text,size)>width) text = text.slice(0,-2);
+    return text===clean(value) ? text : text.trimEnd()+'...';
+  };
+  const head = () => {
+    page = pdf.addPage([842,595]);
+    page.drawRectangle({x:32,y:548,width:25,height:3,color:purple});
+    draw('Daso Lüftungsbau',65,545,{font:bold,size:10});
+    draw('Bestätigung der Aufmaße',32,508,{size:23,font:bold,color:purple});
+    draw(packet.project.name+(packet.project.number ? '   ·   '+packet.project.number : ''),32,486,{size:12,font:bold});
+    draw('Zeitraum '+periodText(packet),32,468);
+    y = 438;
+  };
+  const columns = [['Nr.',32],['Aufmaß',60],['Seite',500],['Paraphe Kunde',590]];
+  const tableHead = () => {
+    page.drawRectangle({x:32,y:y-8,width:778,height:24,color:pale});
+    for (const [label,x] of columns) draw(label,x+4,y,{font:bold,size:8.5});
+    y -= 30;
+  };
+  head(); tableHead();
+  for (const [index,sheet] of sheets.entries()) {
+    if (y < 80) { head(); tableHead(); }
+    const pages = sheet.pages ? (sheet.pages>1 ? (firstPage+sheet.start)+'-'+(firstPage+sheet.start+sheet.pages-1) : String(firstPage+sheet.start)) : '';
+    draw(String(index+1),36,y);
+    draw(fit(sheet.label,430),64,y);
+    draw(pages,504,y);
+    page.drawRectangle({x:590,y:y-10,width:200,height:26,borderColor:ink,borderWidth:.7});
+    if (sheet.signed) draw('Vorab unterschrieben',596,y-1,{size:8,color:red,font:bold});
+    y -= 32;
+  }
+  if (y < 190) { head(); }
+  if (sheets.some(sheet=>sheet.signed)) {
+    draw('Rot gekennzeichnet: Der Kunde hat diese Aufmaße bereits vorab geprüft und unterschrieben. Dafür ist hier keine Paraphe nötig.',32,y+4,{size:8.5,color:red,font:bold});
+    y -= 14;
+  }
+  y -= 16;
+  draw('Der Auftraggeber bestätigt mit seiner Unterschrift die in diesem zusammengefassten Aufmaß aufgeführten Mengen.',32,y,{size:9.5,font:bold});
+  y -= 34;
+  const field = (label,x,width) => {
+    page.drawLine({start:{x,y},end:{x:x+width,y},thickness:.7,color:ink});
+    draw(label,x,y-12,{size:8});
+  };
+  field('Name des Kunden',32,230); field('Funktion',280,190); field('Datum',490,90);
+  y -= 70;
+  field('Unterschrift',32,430);
+  const pages = pdf.getPageCount();
+  pdf.getPages().forEach((p,i)=>{
+    page = p;
+    draw('Aufmaß- und Rechnungstool · Mengenbestätigung',32,26,{size:8});
+    draw('Seite '+(i+1)+' / '+pages,730,26,{size:8});
+  });
+  return {bytes:await pdf.save({useObjectStreams:true}),pages};
+}
+
+// Customer copy: quantities only, no prices. `sheets` lists the Aufmaß pages that follow ({label,pages,signed}).
+export async function cumulativePdf(packet, sheets=null) {
+  const {project,prior,lines}=packet;
+  const rows=compareLines(prior,lines).map(r=>[r.number,r.description,r.unit,quantity(r.prior),quantity(r.added),quantity(r.prior+r.added)]);
+  const listed=(sheets??packet.reports.map(report=>({label:sheetLabel(report),pages:0,signed:false}))).reduce((all,sheet)=>[...all,{...sheet,start:all.length?all.at(-1).start+all.at(-1).pages:0}],[]);
+  const positions=await tablePdf('Kumuliertes Aufmaß',project,[periodText(packet),project.customer].filter(Boolean).join('  ·  '),
+    [['Artikel',80],['Bezeichnung',330],['ME',50],['Bisher',100],['Neu',100],['Gesamt',118]],rows,
+    [['Zeitraum',periodText(packet)],['Aufmaße in dieser Zusammenfassung',String(listed.length)],['Positionen',String(rows.length)]],
+    'Mengenübersicht · Bisheriger Abrechnungsstand und neue Mengen · '+listed.length+' Aufmaß(e)');
+  const count=(await PDFDocument.load(positions)).getPageCount();
+  const probe=await confirmationPdf(packet,listed,0);
+  const confirmation=await confirmationPdf(packet,listed,count+probe.pages+1);
+  const [result]=await assemble(positions,[confirmation.bytes]);
+  return result;
+}
+
+// A sheet the customer already signed on site, with a red note on every page so it is recognisable in the summary.
+export async function signedSheetPdf(bytes, type, label='') {
+  const out = await PDFDocument.create();
+  const bold = await out.embedFont(StandardFonts.HelveticaBold);
+  const note = page => {
+    const {width,height} = page.getSize();
+    page.drawRectangle({x:0,y:height-20,width,height:20,color:rgb(1,.9,.9)});
+    page.drawText(clean(signedNote+(label?' · '+label:'')).slice(0,150),{x:12,y:height-14,size:9,font:bold,color:red});
+  };
+  if (type==='application/pdf') {
+    const source = await PDFDocument.load(bytes);
+    for (const page of await out.copyPages(source,source.getPageIndices())) { out.addPage(page); note(page); }
+  } else {
+    const image = type==='image/png' ? await out.embedPng(bytes) : await out.embedJpg(bytes);
+    const landscape = image.width>image.height, size = landscape ? [842,595] : [595,842];
+    const page = out.addPage(size), fit = image.scaleToFit(size[0]-40,size[1]-60);
+    page.drawImage(image,{x:(size[0]-fit.width)/2,y:(size[1]-24-fit.height)/2,width:fit.width,height:fit.height});
+    note(page);
+  }
+  return out.save({useObjectStreams:true});
+}
+
+export const pageCount = async bytes => (await PDFDocument.load(bytes)).getPageCount();
+
+// Cuts a PDF into parts of at most `limit` bytes, split between pages.
+export async function splitPdf(bytes, limit) {
+  return assemble(bytes,[],limit);
 }
 
 export function invoicePdf(packet) {

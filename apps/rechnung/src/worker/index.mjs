@@ -1,8 +1,8 @@
 import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx} from '../calc/documents.mjs';
-import {bundleIssue} from '../../../aufmass/lib/linked-extras.ts';
+import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
-import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel} from '../calc/model.mjs';
+import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningRules,dunningTexts,fillText,stageLabels} from '../calc/dunning.mjs';
@@ -41,13 +41,28 @@ function optionalAmount(value) {
 }
 const safeId=id=>typeof id==='string' && id.length>0 && id.length<150 && /^[\w.:~-]+$/.test(id);
 const shortId=id=>id.replace(/-/g,'').slice(0,12).toUpperCase();
-const validUpload=f=>f instanceof File && f.size>0 && f.size<=byteLimit && (/\.(pdf|jpe?g|png|webp)$/i.test(f.name)||['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type));
+const typeOk=f=>/\.(pdf|jpe?g|png|webp)$/i.test(f.name)||['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type);
+const validUpload=f=>f instanceof File && f.size>0 && f.size<=byteLimit && typeOk(f);
 const fileType=f=>{
   const ext=f.name.toLowerCase().split('.').pop();
   return ({pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'})[ext]
     ?? (['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type)?f.type:'application/octet-stream');
 };
 const validPdf=f=>validUpload(f) && (/\.pdf$/i.test(f.name)||f.type==='application/pdf');
+const megabytes=bytes=>(Math.ceil(bytes/1e5)/10).toLocaleString('de-DE',{minimumFractionDigits:1});
+// Names the file that does not fit, so a large scan is not reported as a generic upload error.
+function checkUploads(files,{max=12,total=40_000_000,images=true}={}) {
+  requireThat(files.length>0&&files.every(f=>f instanceof File),'Bitte mindestens eine Datei auswählen.');
+  requireThat(files.length<=max,'Bitte höchstens '+max+' Dateien auf einmal senden.');
+  for(const f of files) {
+    requireThat(f.size>0,'„'+f.name+'“ ist leer.');
+    const pdf=/\.pdf$/i.test(f.name)||f.type==='application/pdf';
+    requireThat(typeOk(f),'„'+f.name+'“ ist kein PDF, JPG, PNG oder WEBP.');
+    requireThat(images||pdf||/\.(jpe?g|png)$/i.test(f.name),'„'+f.name+'“ ist kein PDF, JPG oder PNG.');
+    requireThat(f.size<=byteLimit,'„'+f.name+'“ hat '+megabytes(f.size)+' MB. Je Datei sind '+megabytes(byteLimit)+' MB möglich. Große PDFs teilt das Tool beim Hochladen selbst auf.');
+  }
+  requireThat(files.reduce((n,f)=>n+f.size,0)<=total,'Die Dateien sind zusammen größer als '+megabytes(total)+' MB. Bitte in mehreren Schritten hochladen.');
+}
 
 function validateAddresses(value,required=false) {
   const list=addressList(Array.isArray(value)?value.join(';'):value);
@@ -64,12 +79,12 @@ function documentResponse(body,name,type='application/pdf',download=false) {
 const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
 const subjectName=packet=>measurementSubject(packet);
 function publicPacket(packet) {
-  const {delivery,parts,replies,...rest}=packet;
+  const {delivery,parts,replies,signedSheets,...rest}=packet;
   if(packet.status==='draft'){
     rest.subject=subjectName(packet);
     rest.message=customerEmailBody(packet);
   }
-  return {...rest,parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
+  return {...rest,signedSheets:(signedSheets??[]).map(({reportId,name})=>({reportId,name})),parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
     replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:(attachments??[]).map(({name,type,size},i)=>({name,type,size,index:i}))}))};
 }
 function updateBatch(env,packet,state=packet.status) {
@@ -91,16 +106,35 @@ function selectionIds(input) {
   return new Set(input.reportIds);
 }
 const sqlNames=ids=>ids.map(()=>'?').join(',');
+// The period shown on the summary. By default it spans the chosen Aufmaße; the office may widen it but not shrink it.
+function selectionPeriod(input,reports) {
+  const first=reports.map(r=>r.date).sort()[0], last=reports.map(r=>r.endDate||r.date).sort().at(-1);
+  const from=optionalDate(input.fromDate,'Zeitraum von')||first, to=optionalDate(input.toDate,'Zeitraum bis')||last;
+  requireThat(from<=first&&to>=last,'Der Zeitraum muss alle ausgewählten Aufmaße umfassen.');
+  requireThat((Date.parse(to)-Date.parse(from))/864e5<=366,'Bitte einen Zeitraum von höchstens einem Jahr wählen.');
+  return {fromDate:from,toDate:to};
+}
+// Reports are picked up to the end of `toWeek`; older open ones may be carried over, so the start has no limit.
+function selectionRange(input) {
+  try {
+    const from=weekStart(input.fromWeek), range=rangeFor(input.toWeek,input.toWeek);
+    if(from>range.from) throw new Error('Die Kalenderwoche „von“ liegt nach „bis“.');
+    return range;
+  } catch(e){throw new UserError(e.message);}
+}
 async function makeSelection(env,input) {
-  const range=requestRange(input), selected=selectionIds(input);
+  const range=selectionRange(input), picked=selectionIds(input);
   const {projects,reportRows}=await sourceContext(env,range);
   const project=projects.find(p=>p.id===input.projectId);
-  const reports=reportRows.filter(r=>r.projectId===input.projectId&&selected.has(r.id));
-  requireThat(project && reports.length===selected.size,'Aufmaße oder Projekt wurden inzwischen geändert.',409);
-  const ids=reports.map(r=>r.id);
+  const chosen=reportRows.filter(r=>r.projectId===input.projectId&&picked.has(r.id));
+  requireThat(project && chosen.length===picked.size,'Aufmaße oder Projekt wurden inzwischen geändert.',409);
+  // A Aufmaß always travels with its Mehraufwand reports, so everything ends up in one summary.
   const everything=await reportsFor(env,project.id);
-  const issue=bundleIssue(everything.filter(r=>selected.has(r.id)),everything);
+  const reports=reportSelectionBundle(chosen,everything);
+  const selected=new Set(reports.map(r=>r.id));
+  const issue=bundleIssue(reports,everything);
   requireThat(!issue,issue,409);
+  const ids=reports.map(r=>r.id);
   const [used, marked, billedRows, billedMarks]=await Promise.all([
     all(env,'SELECT report_id FROM batch_reports WHERE report_id IN ('+sqlNames(ids)+')',...ids),
     all(env,'SELECT report_id FROM report_marks WHERE report_id IN ('+sqlNames(ids)+')',...ids),
@@ -108,10 +142,14 @@ async function makeSelection(env,input) {
     all(env,"SELECT lines FROM report_marks WHERE project_id=? AND state='billed'",project.id)
   ]);
   requireThat(!used.length&&!marked.length,'Mindestens ein Aufmaß ist schon zusammengefasst, versendet oder abgerechnet.',409);
+  requireThat(selected.size<=100,'Bitte höchstens 100 Aufmaße in einer Zusammenfassung verwenden.');
   const lines=aggregate(reports.flatMap(clientLines));
   requireThat(lines.length,'In den ausgewählten Aufmaßen fehlen abrechenbare Positionen.');
   const prior=aggregate([...billedRows.map(parse).flatMap(b=>b.lines),...billedMarks.flatMap(b=>JSON.parse(b.lines))]);
-  return {project,fromWeek:input.fromWeek,toWeek:input.toWeek,reportIds:ids,reports:reports.map(displayReport),lines,prior,historyCount:billedRows.length+billedMarks.length};
+  const period=selectionPeriod(input,reports);
+  const signed=(await signedFor(env,project.id)).filter(item=>selected.has(item.reportId));
+  return {project,fromWeek:weekOf(period.fromDate),toWeek:weekOf(period.toDate),...period,reportIds:ids,reports:reports.map(displayReport),lines,prior,historyCount:billedRows.length+billedMarks.length,
+    signedSheets:signed.map(({reportId,name,type,size,key})=>({reportId,name,type,size,key}))};
 }
 async function markReports(env,input,actor) {
   const ids=[...selectionIds(input)];
@@ -136,6 +174,22 @@ async function markReports(env,input,actor) {
 async function putFile(env,key,file) {
   await env.BUCKET.put(key,file.stream(),{httpMetadata:{contentType:fileType(file)}});
   return {key,name:file.name,size:file.size,type:fileType(file)};
+}
+// Sheets the customer already signed on site. They replace the generated pages of that Aufmaß in the summary.
+const signedFor=async(env,projectId)=>(await all(env,"SELECT data FROM configuration WHERE key LIKE 'signed:%'")).map(row=>JSON.parse(row.data)).filter(item=>!projectId||item.projectId===projectId);
+async function saveSigned(env,request,actor) {
+  const form=await request.formData(), projectId=t(form.get('projectId'),150), reportId=t(form.get('reportId'),150), file=form.get('file');
+  requireThat(safeId(projectId)&&safeId(reportId),'Aufmaß nicht gefunden.',404);
+  checkUploads([file],{images:false});
+  const report=(await reportsFor(env,projectId)).find(r=>r.id===reportId&&r.state!=='draft');
+  requireThat(report,'Aufmaß nicht gefunden.',404);
+  const [used,marked]=await Promise.all([
+    all(env,'SELECT 1 FROM batch_reports WHERE report_id=?',reportId),all(env,'SELECT 1 FROM report_marks WHERE report_id=?',reportId)]);
+  requireThat(!used.length&&!marked.length,'Dieses Aufmaß ist schon zusammengefasst, versendet oder abgerechnet.',409);
+  const previous=await cfg(env,'signed:'+reportId), stored=await putFile(env,'unterschrieben/'+reportId+'/'+crypto.randomUUID(),file);
+  await setCfg(env,'signed:'+reportId,{...stored,projectId,reportId,actor,at:stamp()});
+  if(previous.key) await env.BUCKET.delete(previous.key).catch(()=>{});
+  return json({reportId,name:stored.name,size:stored.size},201);
 }
 async function saveNewPacket(env,request,actor) {
   const form=await request.formData(), input=JSON.parse(String(form.get('selection')||'{}'));
@@ -559,8 +613,9 @@ async function api(request,env,actor) {
       all(env,'SELECT report_id,state FROM report_marks')
     ]);
     const taken=new Map(busy.map(row=>[row.report_id,row])), marked=new Map(marks.map(row=>[row.report_id,row.state]));
+    const signed=new Map((await signedFor(env)).map(item=>[item.reportId,{name:item.name,size:item.size,type:item.type}]));
     const reports=reportRows.map(report=>({...displayReport(report),batchId:taken.get(report.id)?.batch_id??null,
-      batchState:taken.get(report.id)?.state??null,mark:marked.get(report.id)??null}));
+      batchState:taken.get(report.id)?.state??null,mark:marked.get(report.id)??null,signed:signed.get(report.id)??null}));
     return json({projects,reports,range});
   }
   if (p==='/api/report-marks'&&method==='POST') return markReports(env,await body(),actor);
@@ -569,6 +624,21 @@ async function api(request,env,actor) {
   if (p==='/api/invoice-recipients'&&method==='GET') return json(Object.fromEntries((await projectsFor(env)).projects.map(item=>[item.id,addressList(item.invoiceTo).join(', ')])));
   if (p==='/api/packets'&&method==='GET') return json((await all(env,'SELECT * FROM batches ORDER BY created_at DESC LIMIT 500')).map(parse).map(publicPacket));
   if (p==='/api/packets'&&method==='POST') return saveNewPacket(env,request,actor);
+  if (p==='/api/signed-reports'&&method==='POST') return saveSigned(env,request,actor);
+  const signedMatch=p.match(/^\/api\/signed-reports\/([^/]+)$/);
+  if (signedMatch) {
+    const reportId=decodeURIComponent(signedMatch[1]);
+    requireThat(safeId(reportId),'Datei nicht gefunden.',404);
+    const item=await cfg(env,'signed:'+reportId);
+    if (method==='GET') return fileObject(env,item.key&&item,download);
+    if (method==='DELETE') {
+      const used=await all(env,'SELECT 1 FROM batch_reports WHERE report_id=?',reportId);
+      requireThat(!used.length,'Das Aufmaß ist schon in einer Zusammenfassung enthalten.',409);
+      if(item.key) await env.BUCKET.delete(item.key).catch(()=>{});
+      await env.DB.prepare('DELETE FROM configuration WHERE key=?').bind('signed:'+reportId).run();
+      return json({ok:true});
+    }
+  }
   if (p==='/api/inbox'&&method==='POST') return json(await syncMailbox(env,actor));
 
   const closing=p.match(/^\/api\/projects\/([^/]+)\/closing(\.pdf)?$/);
@@ -623,11 +693,19 @@ async function api(request,env,actor) {
     }
     if(method==='POST'&&action==='replies'){
       requireThat(['sent','received','corrected','approved','billed'].includes(packet.status),'Bitte zuerst den Versand dokumentieren.',409);
-      const form=await request.formData(), uploads=form.getAll('files'), notes=t(form.get('note'),12000);
-      requireThat(uploads.length>0&&uploads.length<=12&&uploads.every(validUpload)&&uploads.reduce((n,f)=>n+f.size,0)<=40_000_000,'Bitte PDF, JPG, PNG oder WEBP auswählen. Maximal 24 MB je Datei und 40 MB pro Upload.');
+      const form=await request.formData(), uploads=form.getAll('files'), notes=t(form.get('note'),12000), into=t(form.get('into'),150);
+      checkUploads(uploads);
       const files=[];
       try {
         for (const file of uploads) files.push(await putFile(env,'ruecklauf/'+packet.id+'/'+crypto.randomUUID(),file));
+        if (into) {
+          // Large returns are cut into parts in the browser and sent in several requests; the parts belong to one reply.
+          const target=(packet.replies??[]).find(reply=>reply.id===into&&reply.name==='Manueller Upload');
+          requireThat(target&&target.attachments.length+files.length<=80,'Der Rücklauf konnte nicht ergänzt werden.',409);
+          const stored={...packet,replies:packet.replies.map(reply=>reply===target?{...reply,attachments:[...reply.attachments,...files]}:reply)};
+          event(stored,'Rücklauf ergänzt',actor,files.length+' Datei(en)');
+          return json(publicPacket(await updateBatch(env,stored)),201);
+        }
         return json(publicPacket(await putReply(env,packet,{name:'Manueller Upload',text:notes,attachments:files},actor)),201);
       } catch(error) {await Promise.allSettled(files.map(file=>env.BUCKET.delete(file.key)));throw error;}
     }
