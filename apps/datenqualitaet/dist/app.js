@@ -67,7 +67,7 @@ function control(a, name) {
 
 function record(r) {
   return el('li', {},
-    el('div', { class: 'who' }, el('strong', {}, r.name), r.detail ? el('span', { class: 'muted' }, r.detail) : []),
+    el('div', { class: 'who' }, el('strong', {}, r.name), r.detail ? el('span', { class: 'muted' }, r.detail) : [], r.link ? el('a', { href: r.link.url, target: '_blank', rel: 'noopener' }, `${r.link.label} →`) : []),
     el('div', { class: 'actions' }, (r.actions || []).map((a) => control(a, r.name))),
     el('p', { class: 'error', role: 'alert' }));
 }
@@ -80,7 +80,7 @@ function item(f) {
     el('p', { class: 'muted' }, 'Folge: ' + f.impact),
     el('p', { class: 'fix' }, 'So lösen: ' + f.fix),
     el('ul', {}, f.records.map(record)),
-    link);
+    f.records.some((r) => r.link) ? [] : link);
 }
 
 async function load() {
