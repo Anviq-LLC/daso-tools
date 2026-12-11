@@ -73,6 +73,7 @@ test('merged firms share one card and keep their invoices and paid marks', () =>
   const g = (firm, cost) => ({ project: 'P', firm, rows: [{ id: firm }], minutes: 60, costCents: cost, revenueCents: null, printable: true });
   const [one, ...rest] = joinGroups([g('Aquavent', 100), g('Marcin', 200)], () => 'm', () => 'Marcin von Lukasz');
   assert.equal(rest.length, 0);
+  assert.equal(joinGroups([g('Alter Name', 1)], () => 'm', () => 'Marcin von Lukasz')[0].firm, 'Marcin von Lukasz');
   assert.deepEqual([one.firm, one.costCents, one.rows.length], ['Marcin von Lukasz', 300, 2]);
   const s = mergeCompanies({ companies: [{ id: 'a', name: 'A' }, { id: 'm', name: 'M' }], invoiceReviews: { 'x|a': { key: 'x|a', companyId: 'a' } } }, 'a', 'm');
   assert.deepEqual([s.invoiceReviews['x|m'].companyId, s.invoiceReviews['x|m'].key], ['m', 'x|m']);

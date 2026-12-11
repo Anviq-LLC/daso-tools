@@ -1,15 +1,15 @@
 // Card colour: blue = überwiesen, green = Rechnung eingelesen, yellow = Stundenzettel erstellt.
 export const weekStatus = ({ sheet, review, transfer }) => transfer || review?.paid ? 'paid' : review?.reviewed ? 'invoiced' : sheet ? 'sheet' : '';
 
-// Firm names that belong to the same company share one card.
+// Firm names that belong to the same company share one card, shown under the company's name.
 export function joinGroups(groups, idOf, nameOf) {
   const out = new Map();
   for (const g of groups) {
     const id = idOf(g), key = JSON.stringify([g.project, id || g.firm]), prev = out.get(key);
-    if (!prev) { out.set(key, g); continue; }
+    if (!prev) { out.set(key, id ? { ...g, firm: nameOf(id) || g.firm } : g); continue; }
     const rows = [...prev.rows, ...g.rows];
     const sum = (f) => (prev[f] === null || g[f] === null ? null : prev[f] + g[f]);
-    out.set(key, { ...prev, firm: nameOf(id), rows, minutes: sum('minutes'), costCents: sum('costCents'), revenueCents: sum('revenueCents'), printable: prev.printable && g.printable });
+    out.set(key, { ...prev, rows, minutes: sum('minutes'), costCents: sum('costCents'), revenueCents: sum('revenueCents'), printable: prev.printable && g.printable });
   }
   return [...out.values()];
 }
