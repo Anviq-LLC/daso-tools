@@ -191,6 +191,11 @@ async function viewAccess() {
       }, true), btn('Abbrechen', () => { for (const i of Object.values(f)) i.value = ''; form.open = false; state.showForm = false; }))),
     h('datalist', { id: 'roles' }, ['Monteur', 'Obermonteur', 'Büro'].map((r) => h('option', {}, r))));
 
+  const edit = (e) => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; form.open = true; state.showForm = true; f.name.focus(); };
+  const linked = state.person && data.employees.find((e) => e.id === state.person);
+  // After render, so the field is on the page and can take the focus.
+  if (linked) { state.person = ''; setTimeout(() => edit(linked)); }
+
   const panel = (e) => {
     const mine = mineOf(e.email);
     const cells = apps.map(([key, def]) => {
@@ -240,7 +245,7 @@ async function viewAccess() {
       h('td', {}, e.id ? h('span', { class: 'pill ' + (archived ? 'amber' : 'green') }, archived ? 'Archiviert' : 'Aktiv') : h('span', { class: 'pill' }, 'Nur Zugang')),
       h('td', {}, h('div', { class: 'actions', style: 'justify-content:flex-end' },
         e.email && !archived ? btn(open ? 'Schließen' : 'Anpassen', () => { state.openAccess = open ? null : e.email.toLowerCase(); render(); }) : null,
-        e.id ? h('button', { class: 'btn quiet', type: 'button', onclick: () => { f.id.value = e.id; f.name.value = e.name; f.role.value = e.role; f.email.value = e.email || ''; form.open = true; state.showForm = true; f.name.focus(); } }, 'Bearbeiten') : null,
+        e.id ? h('button', { class: 'btn quiet', type: 'button', onclick: () => edit(e) }, 'Bearbeiten') : null,
         e.id ? h('button', { class: 'btn quiet', type: 'button', onclick: async () => { if (archived || confirm(`${e.name} archivieren? Der Zugang zu allen Apps wird entzogen.`)) if (await api('employees/archive', { id: e.id, archived: !archived })) render(); } }, archived ? 'Wiederherstellen' : 'Archivieren') : null,
         e.id && archived ? h('button', { class: 'btn quiet danger', type: 'button', onclick: async () => { if (confirm(`${e.name} endgültig löschen? Das kann nicht rückgängig gemacht werden.`) && await api('employees/delete', { id: e.id })) render(); } }, 'Löschen') : null,
         e.loginOnly ? h('button', { class: 'btn quiet danger', type: 'button', onclick: async () => { if (!confirm(`Alle Zugänge von ${e.email} entziehen?`)) return; for (const k of Object.keys(mine)) if (!(await api('access', { id: '', email: e.email, app: k, enabled: false, role: '' }))) break; render(); } }, 'Entziehen') : null)));
@@ -293,5 +298,7 @@ if (state.me && embed) {
   renderEmbed();
 } else if (state.me) {
   $('user').replaceChildren(state.me.email, h('small', {}, state.me.roleLabel || (state.me.admin ? 'Planer' : 'Mitarbeiter')));
+  state.person = new URLSearchParams(location.search).get('mitarbeiter') || '';
+  if (state.person) state.tab = 'access';
   render();
 }

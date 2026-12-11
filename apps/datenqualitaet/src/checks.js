@@ -45,6 +45,21 @@ const closest = (name, list) => {
 };
 const select = (placeholder, list, of, value = '') => ({ type: 'select', placeholder, value, options: list.map((r) => ({ value: r.id, label: of(r) })).sort((a, b) => a.label.localeCompare(b.label, 'de')) });
 
+// Where a record lives, so the page can link straight to it.
+const person = (id) => ({ tool: 'mitarbeiter', query: { mitarbeiter: id } });
+const firm = (id) => ({ tool: 'nachunternehmer', query: { firma: id } });
+const resource = (id) => ({ tool: 'einteilung', query: { ressource: id } });
+const planProject = (id) => ({ tool: 'einteilung', query: { projekt: id } });
+const sheet = (id) => ({ tool: 'aufmass', query: { projekt: id } });
+
+const COUNTED = [['report', 'Aufmaße'], ['position', 'Positionen'], ['file', 'Dateien'], ['deletedreport', 'gelöschte Aufmaße']];
+const content = (p) => {
+  const known = COUNTED.filter(([k]) => p.content?.[k]).map(([k, text]) => `${p.content[k]} ${text}`);
+  const other = Object.keys(p.content || {}).some((k) => !COUNTED.some(([c]) => c === k));
+  return [...known, ...(other ? ['weitere Daten'] : [])].join(', ');
+};
+const filled = (p) => content(p) || 'leer';
+
 const projectFacts = (p) => facts(p.project_number || p.number, p.address);
 const projectLabel = (p) => facts(label(p), p.project_number || p.number);
 
@@ -52,6 +67,7 @@ const archiveEmployee = (e) => ({ op: 'maArchive', id: e.id, label: 'Archivieren
 const emailInput = (e, text) => ({ op: 'maEmail', id: e.id, label: text, input: { type: 'email', value: e.email || '', placeholder: 'vorname.nachname@dasoluft.com' } });
 const archiveAufmass = (p) => ({ op: 'aufArchive', id: p.id, label: 'Aufmaß archivieren', confirm: `Aufmaß-Projekt "${label(p)}" archivieren?` });
 const unlinkAufmass = (p) => ({ op: 'aufUnlink', id: p.id, label: 'Verknüpfung lösen', confirm: `Verknüpfung von "${label(p)}" mit der Einteilung lösen?` });
+const archiveWorker = (w) => ({ op: 'nuArchiveWorker', id: w.id, label: 'Archivieren', confirm: `"${label(w)}" bei dieser Firma archivieren?` });
 const merge = (op, row, group, of, into) => ({ op, id: row.id, label: 'Zusammenführen', input: select('In welchen Eintrag?', group.filter((o) => o.id !== row.id), of, into), confirm: `"${label(row)}" in den gewählten Eintrag zusammenführen? Alle Planungen werden verschoben, dieser Eintrag wird archiviert.` });
 
 export function runChecks(d) {
@@ -77,8 +93,12 @@ export function runChecks(d) {
       records(orphan, (c) => {
         const guess = closest(c.name, firms);
         return {
+          at: resource(c.id),
           detail: guess ? `Meinst du "${guess.name}"?` : 'Keine ähnlich geschriebene Firma gefunden.',
-          actions: firms.length ? [{ op: 'nuAlias', id: c.id, label: 'Zuordnen', input: select('Firma wählen', firms, label, guess?.id) }] : [],
+          actions: [
+            ...(firms.length ? [{ op: 'nuAlias', id: c.id, label: 'Zuordnen', input: select('Firma wählen', firms, label, guess?.id) }] : []),
+            { op: 'planArchiveResource', id: c.id, label: 'In Einteilung archivieren', confirm: `"${label(c)}" in der Einteilung archivieren?` },
+          ],
         };
       }));
     const known = new Set(contractors.map((c) => key(nuFirmName(firms, c.name) ?? '')));
@@ -86,8 +106,18 @@ export function runChecks(d) {
     if (idle.length) add('niedrig', 'einteilung', 'NU-Firma ohne Einteilung',
       `${idle.length === 1 ? 'Eine aktive Firma aus dem Nachunternehmer-Tool fehlt' : idle.length + ' aktive Firmen aus dem Nachunternehmer-Tool fehlen'} in der Einteilung.`,
       'Diese Firmen können nicht auf Baustellen eingeplant werden.',
-      'In der Einteilung anlegen. Arbeitet ihr nicht mehr mit der Firma, im Nachunternehmer-Tool archivieren.',
-      records(idle, (f) => ({ actions: [{ op: 'planAddContractor', id: f.id, label: 'In Einteilung anlegen' }] })));
+      'Steht die Firma dort unter anderem Namen: auswählen und zuordnen. Sonst neu anlegen. Arbeitet ihr nicht mehr mit der Firma, im Nachunternehmer-Tool archivieren.',
+      records(idle, (f) => {
+        const guess = closest(f.name, orphan);
+        return {
+          at: firm(f.id),
+          detail: guess ? `Meinst du "${guess.name}" aus der Einteilung?` : '',
+          actions: [
+            ...(orphan.length ? [{ op: 'nuAliasFirm', id: f.id, label: 'Zuordnen', input: select('Steht in der Einteilung als', orphan, label, guess?.id) }] : []),
+            { op: 'planAddContractor', id: f.id, label: 'In Einteilung anlegen' },
+          ],
+        };
+      }));
   }
 
   // Employees: missing email, duplicates, email clashes.
@@ -97,18 +127,18 @@ export function runChecks(d) {
     if (noMail.length) add('mittel', 'mitarbeiter', 'Mitarbeiter ohne E-Mail',
       `Bei ${noMail.length === 1 ? 'einem aktiven Mitarbeiter fehlt' : noMail.length + ' aktiven Mitarbeitern fehlt'} die E-Mail-Adresse.`,
       'Ohne E-Mail ist keine Anmeldung in den Apps möglich.',
-      'Firmen-Adresse (@dasoluft.com) eintragen und speichern.',
-      records(noMail, (e) => ({ detail: e.role, actions: [emailInput(e, 'Speichern')] })));
+      'Firmen-Adresse (@dasoluft.com) eintragen und speichern. Wer nicht mehr da ist: archivieren.',
+      records(noMail, (e) => ({ at: person(e.id), detail: e.role, actions: [emailInput(e, 'Speichern'), archiveEmployee(e)] })));
     for (const g of duplicates(emps)) add('hoch', 'mitarbeiter', 'Doppelte Namen',
       `"${g[0].name}" ist ${g.length}-mal als Mitarbeiter angelegt.`,
       'Stunden und Planungen können sich auf beide Einträge verteilen.',
-      'Den überzähligen Eintrag archivieren. Sind es zwei verschiedene Personen, im Mitarbeiter-Tool unterscheidbar benennen.',
-      records(g, (e) => ({ detail: facts(e.role, e.email || 'ohne E-Mail'), actions: [archiveEmployee(e)] })));
+      'Den überzähligen Eintrag archivieren. Sind es zwei verschiedene Personen, eine unterscheidbar umbenennen.',
+      records(g, (e) => ({ at: person(e.id), detail: facts(e.role, e.email || 'ohne E-Mail'), actions: [{ op: 'maRename', id: e.id, label: 'Umbenennen', input: { type: 'text', value: e.name } }, archiveEmployee(e)] })));
     for (const g of duplicates(emps.filter((e) => String(e.email || '').trim()), (e) => key(e.email))) add('hoch', 'mitarbeiter', 'Doppelte E-Mail',
       `Die E-Mail ${g[0].email} ist bei ${g.length} Mitarbeitern eingetragen.`,
       'Bei der Anmeldung ist nicht klar, welche Person gemeint ist.',
       'Bei der falschen Person die richtige Adresse eintragen.',
-      records(g, (e) => ({ detail: e.role, actions: [emailInput(e, 'E-Mail ändern')] })));
+      records(g, (e) => ({ at: person(e.id), detail: e.role, actions: [emailInput(e, 'E-Mail ändern')] })));
     if (plan) {
       const byMail = new Map(plan.users.filter((u) => u.email).map((u) => [key(u.email), u]));
       const clash = emps.filter((e) => e.email && byMail.has(key(e.email)) && byMail.get(key(e.email)).name && key(byMail.get(key(e.email)).name) !== key(e.name));
@@ -118,7 +148,7 @@ export function runChecks(d) {
         'Richtigen Namen für das Mitarbeiter-Tool eintragen. Stimmt der dortige Name schon, den Login in der Einteilung korrigieren.',
         records(clash, (e) => {
           const other = byMail.get(key(e.email)).name;
-          return { detail: `Mitarbeiter-Tool: "${e.name}" · Einteilung: "${other}" · ${e.email}`, actions: [{ op: 'maRename', id: e.id, label: 'Namen im Mitarbeiter-Tool ändern', input: { type: 'text', value: other } }] };
+          return { at: person(e.id), detail: `Mitarbeiter-Tool: "${e.name}" · Einteilung: "${other}" · ${e.email}`, actions: [{ op: 'maRename', id: e.id, label: 'Namen im Mitarbeiter-Tool ändern', input: { type: 'text', value: other } }] };
         }));
     }
   }
@@ -129,16 +159,16 @@ export function runChecks(d) {
       'Die Planung dieser Person verteilt sich auf mehrere Zeilen.',
       'Den überzähligen Eintrag archivieren.',
       records(g, (e) => {
-        if (maIds.has(e.id)) return { detail: facts(e.role, 'auch im Mitarbeiter-Tool'), actions: [archiveEmployee(ma.employees.find((m) => m.id === e.id))] };
+        if (maIds.has(e.id)) return { at: person(e.id), detail: facts(e.role, 'auch im Mitarbeiter-Tool'), actions: [archiveEmployee(ma.employees.find((m) => m.id === e.id))] };
         // With the Mitarbeiter tool in charge, the Einteilung refuses to archive employees.
-        if (!ma || ma.master) return { detail: facts(e.role, 'nur in der Einteilung, dort nicht archivierbar (bitte dem Administrator melden)') };
-        return { detail: facts(e.role, 'nur in der Einteilung'), actions: [{ op: 'planArchiveResource', id: e.id, label: 'Archivieren', confirm: `"${label(e)}" in der Einteilung archivieren?` }] };
+        if (!ma || ma.master) return { at: resource(e.id), detail: facts(e.role, 'nur in der Einteilung, dort nicht archivierbar (bitte dem Administrator melden)') };
+        return { at: resource(e.id), detail: facts(e.role, 'nur in der Einteilung'), actions: [{ op: 'planArchiveResource', id: e.id, label: 'Archivieren', confirm: `"${label(e)}" in der Einteilung archivieren?` }] };
       }));
     for (const g of duplicates(plan.resources.filter((r) => r.kind === 'contractor' && active(r)))) add('hoch', 'einteilung', 'Doppelte Namen',
       `Der Nachunternehmer "${g[0].name}" steht ${g.length}-mal in der Einteilung.`,
       'Die Einsätze der Firma verteilen sich auf mehrere Zeilen.',
       'Die Einträge zu einem zusammenführen.',
-      records(g, (c) => ({ detail: `Eintrag ${g.indexOf(c) + 1}`, actions: [merge('planMergeContractor', c, g, (o) => `Eintrag ${g.indexOf(o) + 1}: ${label(o)}`)] })));
+      records(g, (c) => ({ at: resource(c.id), detail: `Eintrag ${g.indexOf(c) + 1}`, actions: [merge('planMergeContractor', c, g, (o) => `Eintrag ${g.indexOf(o) + 1}: ${label(o)}`)] })));
     for (const g of duplicates(plan.projects.filter(active))) add('mittel', 'einteilung', 'Doppelte Namen',
       `Das Projekt "${g[0].name}" ist ${g.length}-mal in der Einteilung angelegt.`,
       'Planungen und Stunden verteilen sich auf mehrere Projekte.',
@@ -147,13 +177,17 @@ export function runChecks(d) {
         const hasAufmass = (o) => aufmass?.projects.some((a) => a.planId === o.id);
         const describe = (o) => facts(`Eintrag ${g.indexOf(o) + 1}`, projectFacts(o), hasAufmass(o) ? 'mit Aufmaß verknüpft' : '');
         // Merging does not move the Aufmaß link, so a linked entry can only be the one that stays.
-        return { detail: describe(p), actions: aufmass && !hasAufmass(p) ? [merge('planMergeProject', p, g, describe, g.find(hasAufmass)?.id)] : [] };
+        return { at: planProject(p.id), detail: describe(p), actions: aufmass && !hasAufmass(p) ? [merge('planMergeProject', p, g, describe, g.find(hasAufmass)?.id)] : [] };
       }));
     for (const g of duplicates(plan.users.filter((u) => u.email), (u) => key(u.email))) add('hoch', 'einteilung', 'Doppelte E-Mail',
       `Die E-Mail ${g[0].email} hat ${g.length} Logins in der Einteilung.`,
       'Bei der Anmeldung ist nicht klar, welcher Login gilt.',
-      'Den überzähligen Login in der Einteilung löschen.',
-      records(g));
+      'Den überzähligen Login löschen.',
+      records(g, (u) => ({
+        at: u.resource_id ? person(u.resource_id) : undefined,
+        detail: facts(u.access_role, u.resource_id ? 'mit Mitarbeiter verknüpft' : 'ohne Mitarbeiter'),
+        actions: [{ op: 'planDeleteUser', id: u.id, label: 'Login löschen', confirm: `Login "${label(u)}" (${facts(u.access_role, u.email)}) löschen? Das kann nicht rückgängig gemacht werden.` }],
+      })));
   }
 
   // NU master data.
@@ -161,8 +195,11 @@ export function runChecks(d) {
     for (const g of duplicates(nu.firms.filter(active))) add('hoch', 'nachunternehmer', 'Doppelte Namen',
       `Die Firma "${g[0].name}" ist ${g.length}-mal im Nachunternehmer-Tool angelegt.`,
       'Verträge, Stunden und Rechnungen verteilen sich auf mehrere Firmen.',
-      'Im Nachunternehmer-Tool "Firmen zusammenführen" verwenden.',
-      records(g));
+      'Den doppelten Eintrag in den richtigen zusammenführen. Mitarbeiter, Verträge und Stunden wandern mit.',
+      records(g, (f) => {
+        const describe = (o) => facts(`Eintrag ${g.indexOf(o) + 1}`, `${nu.workers.filter((w) => active(w) && w.company_id === o.id).length} Mitarbeiter`);
+        return { at: firm(f.id), detail: describe(f), actions: [{ op: 'nuMergeFirms', id: f.id, label: 'Zusammenführen', input: select('In welchen Eintrag?', g.filter((o) => o.id !== f.id), describe), confirm: `"${label(f)}" (${describe(f)}) in den gewählten Eintrag zusammenführen? Das kann nicht rückgängig gemacht werden.` }] };
+      }));
     const liveFirms = new Map(nu.firms.filter(active).map((f) => [f.id, f.name]));
     const workers = nu.workers.filter((w) => active(w) && liveFirms.has(w.company_id));
     for (const g of duplicates(workers)) {
@@ -170,13 +207,13 @@ export function runChecks(d) {
       if (firms.size > 1) add('mittel', 'nachunternehmer', 'Mitarbeiter in zwei Firmen',
         `"${g[0].name}" ist bei ${firms.size} Firmen gleichzeitig als Mitarbeiter eingetragen.`,
         'Stunden dieser Person können bei der falschen Firma abgerechnet werden.',
-        'Im Nachunternehmer-Tool bei der falschen Firma archivieren.',
-        records([...firms].map((f) => ({ name: liveFirms.get(f) }))));
+        'Bei der falschen Firma archivieren.',
+        records(g.map((w) => ({ ...w, name: liveFirms.get(w.company_id) })), (w) => ({ at: firm(w.company_id), actions: [{ ...archiveWorker(w), confirm: `"${g[0].name}" bei "${w.name}" archivieren?` }] })));
       else add('mittel', 'nachunternehmer', 'Doppelte Namen',
         `"${g[0].name}" ist bei der Firma "${liveFirms.get(g[0].company_id)}" ${g.length}-mal eingetragen.`,
         'Stunden verteilen sich auf mehrere Einträge derselben Person.',
-        'Im Nachunternehmer-Tool den doppelten Eintrag archivieren.',
-        records(g));
+        'Den doppelten Eintrag archivieren.',
+        records(g, (w) => ({ at: firm(w.company_id), detail: `Eintrag ${g.indexOf(w) + 1}`, actions: [archiveWorker(w)] })));
     }
   }
 
@@ -189,12 +226,28 @@ export function runChecks(d) {
     if (noPlan.length) add('hoch', 'aufmass', 'Aufmaß-Projekt ohne Einteilung',
       `${noPlan.length === 1 ? 'Ein Aufmaß-Projekt ist' : noPlan.length + ' Aufmaß-Projekte sind'} mit keinem Projekt der Einteilung verbunden.`,
       'Geplante Stunden und abgerechnete Leistungen lassen sich nicht vergleichen.',
-      'Passendes Einteilungs-Projekt wählen und verknüpfen. Ist die Baustelle erledigt, archivieren.',
+      'Passendes Einteilungs-Projekt wählen und verknüpfen. Ein dort automatisch angelegtes, leeres Aufmaß wird dabei archiviert. Ist die Baustelle erledigt, archivieren.',
       records(noPlan, (p) => {
-        const guess = free.find((f) => f.project_number && f.project_number === p.number) || closest(p.name, free);
+        const holders = (m) => aufmass.projects.filter((a) => a.planId === m.id);
+        const holder = (m) => holders(m)[0];
+        // Only an empty Aufmaß may give up its place; one with data has to be merged in the Aufmaß tool.
+        const replaceable = (m) => !holder(m) || (holders(m).length === 1 && !holder(m).archived_at && !content(holder(m)));
+        const open = (plan?.projects || []).filter(active);
+        const targets = open.filter(replaceable);
+        const match = (list) => list.find((m) => m.project_number && m.project_number === p.number) || closest(p.name, list);
+        const guess = match(targets);
+        const taken = match(open.filter((m) => holder(m) && !replaceable(m)));
         return {
-          detail: facts(p.number, guess ? `Passt vermutlich zu "${guess.name}"` : ''),
-          actions: [...(free.length ? [{ op: 'aufLink', id: p.id, label: 'Verknüpfen', input: select('Einteilungs-Projekt wählen', free, projectLabel, guess?.id) }] : []), archiveAufmass(p)],
+          at: sheet(p.id),
+          detail: facts(p.number, filled(p), taken ? `"${taken.name}" hat schon ein Aufmaß mit Daten (${holder(taken).name}): beide im Aufmaß-Tool zusammenführen` : guess ? `Passt vermutlich zu "${guess.name}"` : ''),
+          actions: [
+            ...(targets.length ? [{
+              op: 'aufLink', id: p.id, label: 'Verknüpfen',
+              input: select('Einteilungs-Projekt wählen', targets, (m) => facts(projectLabel(m), holder(m) ? 'ersetzt leeres Aufmaß' : ''), guess?.id),
+              ...(targets.some(holder) ? { confirm: `"${label(p)}" verknüpfen? Gibt es dort schon ein leeres Aufmaß, wird dieses archiviert.` } : {}),
+            }] : []),
+            archiveAufmass(p),
+          ],
         };
       }));
     for (const g of duplicates(live.filter((p) => p.planId), (p) => p.planId)) {
@@ -202,23 +255,24 @@ export function runChecks(d) {
       add('hoch', 'aufmass', 'Doppelte Verknüpfung',
         `${g.length} Aufmaß-Projekte sind mit demselben Einteilungs-Projekt${target ? ` "${target.name}"` : ''} verbunden.`,
         'Leistungen dieser Baustelle sind auf mehrere Aufmaße verteilt.',
-        'Beim falschen Aufmaß-Projekt die Verknüpfung lösen. Zusammenführen geht im Aufmaß-Tool.',
-        records(g, (p) => ({ detail: p.number, actions: [unlinkAufmass(p)] })));
+        'Beim falschen (meist dem leeren) die Verknüpfung lösen. Enthalten beide Daten, im Aufmaß-Tool zusammenführen.',
+        records(g, (p) => ({ at: sheet(p.id), detail: facts(p.number, filled(p)), actions: [unlinkAufmass(p)] })));
     }
     for (const g of duplicates(live)) add('mittel', 'aufmass', 'Doppelte Namen',
       `Es gibt ${g.length} Aufmaß-Projekte mit dem Namen "${g[0].name}".`,
       'Aufmaße können im falschen Projekt landen.',
-      'Das überzählige archivieren. Enthalten beide Daten, im Aufmaß-Tool zusammenführen.',
-      records(g, (p) => ({ detail: facts(p.number, p.planId ? 'mit Einteilung verknüpft' : 'nicht verknüpft'), actions: [archiveAufmass(p)] })));
+      'Das leere archivieren. Enthalten beide Daten, im Aufmaß-Tool zusammenführen.',
+      records(g, (p) => ({ at: sheet(p.id), detail: facts(p.number, filled(p), p.planId ? 'mit Einteilung verknüpft' : 'nicht verknüpft'), actions: [archiveAufmass(p)] })));
     if (plan) {
       const planIds = new Set(plan.projects.map((p) => p.id));
       const dangling = live.filter((p) => p.planId && !planIds.has(p.planId));
       if (dangling.length) add('hoch', 'aufmass', 'Verknüpfung ins Leere',
         `${dangling.length === 1 ? 'Ein Aufmaß-Projekt ist' : dangling.length + ' Aufmaß-Projekte sind'} mit einem Einteilungs-Projekt verbunden, das gelöscht wurde.`,
         'Das Aufmaß bekommt keine Stammdaten mehr aus der Einteilung.',
-        'Verknüpfung lösen. Danach erscheint das Projekt unter "ohne Einteilung" und kann neu verknüpft werden.',
-        records(dangling, (p) => ({ detail: p.number, actions: [unlinkAufmass(p)] })));
+        'Mit dem richtigen Einteilungs-Projekt neu verknüpfen, oder die alte Verknüpfung lösen.',
+        records(dangling, (p) => ({ at: sheet(p.id), detail: p.number, actions: [...(free.length ? [{ op: 'aufRelink', id: p.id, label: 'Neu verknüpfen', input: select('Einteilungs-Projekt wählen', free, projectLabel, closest(p.name, free)?.id) }] : []), unlinkAufmass(p)] })));
       const removed = new Set(aufmass.removed || []);
+      const unlinked = aufmass.projects.filter((a) => !a.planId);
       if (free.length) add('mittel', 'aufmass', 'Einteilung ohne Aufmaß',
         `Zu ${free.length === 1 ? 'einem Projekt der Einteilung gibt' : free.length + ' Projekten der Einteilung gibt'} es kein Aufmaß-Projekt.`,
         'Für diese Baustellen können keine Leistungen erfasst werden.',
@@ -229,11 +283,14 @@ export function runChecks(d) {
           const deleted = removed.has(p.id);
           const why = deleted ? 'Das Aufmaß-Projekt wurde gelöscht'
             : !twin ? 'Wird beim nächsten Öffnen des Aufmaß-Tools angelegt'
-              : twin.archived_at ? `Das archivierte Aufmaß "${twin.name}" blockiert das Anlegen (im Aufmaß-Tool wiederherstellen und verknüpfen)`
-                : `Im Aufmaß gibt es "${twin.name}" ohne Verknüpfung (oben verknüpfen)`;
+              : twin.archived_at ? `Das archivierte Aufmaß "${twin.name}" blockiert das Anlegen`
+                : `Im Aufmaß gibt es "${twin.name}" ohne Verknüpfung`;
+          const guess = twin || closest(p.name, unlinked);
           return {
+            at: planProject(p.id),
             detail: facts(p.project_number, why),
             actions: [
+              ...(unlinked.length ? [{ op: 'aufAttach', id: p.id, label: 'Verknüpfen', input: select('Vorhandenes Aufmaß wählen', unlinked, (a) => facts(label(a), a.number, filled(a), a.archived_at ? 'archiviert, wird wiederhergestellt' : ''), guess?.id) }] : []),
               ...(deleted ? [{ op: 'aufAllow', id: p.id, label: 'Wieder zulassen' }] : []),
               { op: 'planArchiveProject', id: p.id, label: 'In Einteilung archivieren', confirm: `Projekt "${label(p)}" in der Einteilung archivieren?` },
             ],

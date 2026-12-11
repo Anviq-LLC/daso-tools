@@ -25,16 +25,18 @@ export async function loadData(env) {
       const [resources, projects, users] = await Promise.all([
         ALL(env.PLAN, 'SELECT id, name, kind, role, archived_at FROM resources'),
         ALL(env.PLAN, 'SELECT id, name, project_number, address, archived_at FROM projects'),
-        ALL(env.PLAN, 'SELECT id, email, name FROM users'),
+        ALL(env.PLAN, 'SELECT id, email, name, access_role, resource_id FROM users'),
       ]);
       return { resources, projects, users };
     }),
     get('Aufmaß', async () => {
       const rows = await ALL(env.AUFMASS, "SELECT id, kind, data FROM records WHERE kind IN ('project', 'plandeleted')");
+      const content = {};
+      for (const c of await ALL(env.AUFMASS, "SELECT project_id, kind AS type, COUNT(*) AS n FROM records WHERE kind != 'project' GROUP BY project_id, kind")) (content[c.project_id] ||= {})[c.type] = c.n;
       return {
         projects: rows.filter((r) => r.kind !== 'plandeleted').map((r) => {
           const p = parseObject(r.data);
-          return { id: r.id, name: p.name || '', number: p.number || '', planId: p.planId || '', archived_at: p.archivedAt || '' };
+          return { id: r.id, name: p.name || '', number: p.number || '', planId: p.planId || '', archived_at: p.archivedAt || '', content: content[r.id] };
         }),
         removed: rows.filter((r) => r.kind === 'plandeleted').map((r) => r.id.slice('plandel:'.length)),
       };
@@ -48,10 +50,12 @@ const parseList = (s) => { try { const v = JSON.parse(s); return Array.isArray(v
 const parseObject = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 
 export function withLinks(findings, env) {
-  return findings.map((f) => {
-    const base = String(env[TOOLS[f.tool].env] || '').trim().replace(/\/+$/, '');
-    return { ...f, link: { label: `${TOOLS[f.tool].label} öffnen`, tool: TOOLS[f.tool].label, url: /^https:\/\//.test(base) ? base : '' } };
-  });
+  const baseOf = (tool) => {
+    const base = String(env[TOOLS[tool].env] || '').trim().replace(/\/+$/, '');
+    return /^https:\/\//.test(base) ? base : '';
+  };
+  const withUrl = ({ at, ...r }) => (at && baseOf(at.tool) ? { ...r, link: { label: `In ${TOOLS[at.tool].label} öffnen`, url: `${baseOf(at.tool)}/?${new URLSearchParams(at.query)}` } } : r);
+  return findings.map((f) => ({ ...f, records: f.records.map(withUrl), link: { label: `${TOOLS[f.tool].label} öffnen`, tool: TOOLS[f.tool].label, url: baseOf(f.tool) } }));
 }
 
 // Access is granted per person in the Mitarbeiter tool (Zugänge).

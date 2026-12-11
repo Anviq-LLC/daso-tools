@@ -28,7 +28,8 @@ The worker only reads the databases (a test enforces that). A fix is sent over a
 tool that owns the record, with the signed-in person's identity, so that tool's permissions and audit log apply.
 All tools must accept the same Cloudflare Access application (`CF_ACCESS_AUD`).
 
-Duplicate firms, NU workers and logins, and Dashboard warnings are only linked, not fixed here.
+Records link straight to the entry in its tool. Dashboard warnings are not fixed here, and two Aufmaß projects that
+both hold data are merged in the Aufmaß tool, which shows a preview first.
 
 ## Access
 
@@ -40,4 +41,4 @@ Cloudflare Access JWT (`CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`).
 See the PR description for the Cloudflare steps. The `LINK_*` vars hold the base URLs of the other tools; without
 them a finding only names the tool. Workers Builds: root directory `apps/datenqualitaet`, build watch path
 `apps/datenqualitaet/*`, empty build command, deploy command `npx wrangler deploy`. No migrations.
-Deploy `apps/nachunternehmer` first: assigning a firm name uses its `/api/firm-alias`.
+Deploy `apps/nachunternehmer` first: firm and NU worker fixes use its `/api/firm-alias`.

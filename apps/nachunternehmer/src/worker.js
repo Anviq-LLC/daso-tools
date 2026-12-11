@@ -4,7 +4,7 @@ import { withRatings, ratingsView, setRating } from './ratings.js';
 import { loadExport } from './source.js';
 import { syncMaster } from './master.js';
 import { addToRoster } from './roster.js';
-import { addAlias } from './alias.js';
+import { applyFirmFix } from './alias.js';
 import { applyFlow, payerName } from './flow.js';
 
 const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -115,7 +115,7 @@ async function saveRoster(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
-// Lets another Daso tool record a second spelling of a firm without sending the whole state.
+// Single corrections from Datenqualität, without sending the whole state.
 async function saveAlias(request, env, email) {
   const site = request.headers.get('sec-fetch-site'), origin = request.headers.get('origin');
   if (site ? site !== 'same-origin' && site !== 'none' : origin && origin !== new URL(request.url).origin) return json({ error: 'Anfrage von einer fremden Seite abgelehnt.' }, 403);
@@ -124,7 +124,7 @@ async function saveAlias(request, env, email) {
   for (let i = 0; i < 3; i++) {
     const { state, token } = await loadState(env.DB);
     let next;
-    try { next = addAlias(state, body); } catch (e) { return json({ error: e.message }, 400); }
+    try { next = applyFirmFix(state, body); } catch (e) { return json({ error: e.message }, 400); }
     const data = JSON.stringify(next), r = await saveState(env.DB, data, token, email);
     if (r.status === 200) { await syncMaster(env.DB, data); return json({ ok: true }); }
     if (r.status !== 409) return json({ error: 'Nicht gespeichert.' }, r.status);
