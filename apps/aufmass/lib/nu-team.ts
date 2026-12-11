@@ -41,3 +41,9 @@ export function addNuTeam(teams:ProjectTeam[],dir:NuDirectory,nuTeamId:string,pl
  }
  throw Error('Dieses Team gibt es im Nachunternehmer-Tool nicht.');
 }
+
+// Drops teams that were removed from the project by hand and teams whose firm is archived in the Nachunternehmer tool.
+export function activeTeams(teams:ProjectTeam[],dir:NuDirectory|null,removed:string[]=[]):ProjectTeam[]{
+ const archived=(t:ProjectTeam)=>{if(!dir)return false;const hits=dir.companies.filter(c=>t.nuId?c.id===t.nuId:[c.name,...(c.aliases||[])].some(n=>key(n)===key(t.company)));return hits.length>0&&hits.every(c=>c.archived);};
+ return teams.filter(t=>!removed.includes(t.nuTeamId||t.code)&&!archived(t));
+}

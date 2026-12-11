@@ -85,7 +85,7 @@ async function saveFlow(request, env, email) {
   for (let i = 0; i < 3; i++) {
     const { state, token } = await loadRow(env.DB, 'flow');
     const next = applyFlow(state, body, payer);
-    if (!next) return json({ error: body?.kind === 'transfers' ? 'Nur David Sommerhoff und Sandra Harzbecker dürfen Überweisungen eintragen.' : 'Ungültige Anfrage.' }, body?.kind === 'transfers' ? 403 : 400);
+    if (!next) return json({ error: 'Ungültige Anfrage.' }, 400);
     const r = await saveRow(env.DB, 'flow', JSON.stringify(next), token, email);
     if (r.status === 200) return json({ ok: true, flow: next });
     if (r.status !== 409) return json({ error: 'Nicht gespeichert.' }, r.status);

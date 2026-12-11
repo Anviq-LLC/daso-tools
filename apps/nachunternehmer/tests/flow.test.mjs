@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyFlow, payerName } from '../src/flow.js';
-import { weekStatus, replacesPaidInvoice } from '../dist/week-flow.mjs';
+import { weekStatus, replacesPaidInvoice, joinGroups, mergedEntry } from '../dist/week-flow.mjs';
+import { mergeCompanies } from '../dist/admin.mjs';
 
 const key = 'aufmass-v4|2026-W49|3635 Aachen Exyte|firma';
 const at = new Date('2026-12-09T10:00:00Z');
@@ -20,11 +21,10 @@ test('undo removes the transfer and a sheet keeps its first time', () => {
   assert.equal(applyFlow(first, { kind: 'sheets', key }, '', new Date('2027-01-01')).sheets[key].at, at.toISOString());
 });
 
-test('payer lookup by Mitarbeiter name', async () => {
+test('who marked it paid: Mitarbeiter name, else the login', async () => {
   const db = (name) => ({ prepare: () => ({ bind: () => ({ first: async () => (name ? { name } : null) }) }) });
   assert.equal(await payerName({ MA_DB: db('Sandra Harzbecker') }, 'a@x.de'), 'Sandra Harzbecker');
-  assert.equal(await payerName({ MA_DB: db('Peter Nickel') }, 'a@x.de'), '');
-  assert.equal(await payerName({}, 'a@x.de'), '');
+  assert.equal(await payerName({}, 'a@x.de'), 'a@x.de');
 });
 
 test('status: paid beats invoiced beats sheet, steps are independent', () => {
@@ -46,7 +46,7 @@ test('a different invoice cannot replace a paid one', () => {
 
 import { PDFDocument } from '../dist/vendor/pdf-lib.min.mjs';
 import { teamTable } from '../dist/sheet-teams.mjs';
-import { timesheetPdf } from '../dist/timesheet-export.mjs';
+import { timesheetPdf, rangeTimesheetPdf } from '../dist/timesheet-export.mjs';
 
 const days = ['2026-12-01', '2026-12-02'];
 const rows = [
@@ -67,4 +67,20 @@ test('PDF is landscape and carries team members', async () => {
   const { width, height } = doc.getPage(0).getSize();
   assert.ok(width > height);
   assert.equal(doc.getPageCount(), 1);
+});
+
+test('merged firms share one card and keep their invoices and paid marks', () => {
+  const g = (firm, cost) => ({ project: 'P', firm, rows: [{ id: firm }], minutes: 60, costCents: cost, revenueCents: null, printable: true });
+  const [one, ...rest] = joinGroups([g('Aquavent', 100), g('Marcin', 200)], () => 'm', () => 'Marcin von Lukasz');
+  assert.equal(rest.length, 0);
+  assert.deepEqual([one.firm, one.costCents, one.rows.length], ['Marcin von Lukasz', 300, 2]);
+  const s = mergeCompanies({ companies: [{ id: 'a', name: 'A' }, { id: 'm', name: 'M' }], invoiceReviews: { 'x|a': { key: 'x|a', companyId: 'a' } } }, 'a', 'm');
+  assert.deepEqual([s.invoiceReviews['x|m'].companyId, s.invoiceReviews['x|m'].key], ['m', 'x|m']);
+  assert.ok(mergedEntry({ 'x|a': { at: 'd' } }, 'x|m', s.companies));
+});
+
+test('a period PDF has one page per week and a total page', async () => {
+  const sheet = (week) => ({ firm: 'NU', project: 'P', week, period: 'x', minutes: 1800, costCents: 7500, rows, days, membersOf: () => [] });
+  const doc = await PDFDocument.load(await rangeTimesheetPdf([sheet('2026-W48'), sheet('2026-W49')], 15000));
+  assert.equal(doc.getPageCount(), 3);
 });

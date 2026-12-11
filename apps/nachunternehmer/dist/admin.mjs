@@ -66,6 +66,9 @@ export function mergeCompanies(s, srcId, tgtId, at = new Date().toISOString()) {
       : c.id === srcId ? { ...c, aliases: [], archived: true, archivedAt: at, mergedInto: tgtId } : c),
   };
   for (const k of KEYED) if (s[k]) next[k] = rekey(s[k], srcId, tgtId).out;
+  const moved = (k) => (k && tail(k, srcId) ? k.slice(0, -srcId.length) + tgtId : k);
+  if (next.invoiceReviews) next.invoiceReviews = Object.fromEntries(Object.entries(next.invoiceReviews).map(([k, r]) => [k, r.companyId !== srcId ? r
+    : { ...r, companyId: tgtId, companyName: s.companies.find((c) => c.id === tgtId).name, key: k, ...(r.linkedTo ? { linkedTo: moved(r.linkedTo) } : {}) }]));
   return next;
 }
 

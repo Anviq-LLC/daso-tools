@@ -12,7 +12,7 @@ import {manualPositionDetails,positionNumberKey} from '@/lib/manual-positions';
 import {approvedLVDescriptionChanges} from '@/lib/approved-lv-descriptions';
 import {canonicalCrews,reportCrews,measurementHoursIssues} from '@/lib/report-crews';
 import {readPlan,readNuDirectory,type PlanProject} from '@/lib/plan';
-import {nuTeam,nuTeams,applyNuTeam,addNuTeam} from '@/lib/nu-team';
+import {nuTeam,nuTeams,applyNuTeam,addNuTeam,activeTeams} from '@/lib/nu-team';
 import {env} from 'cloudflare:workers';
 
 function text(v:unknown,max=2000){return String(v??'').trim().slice(0,max);}
@@ -83,9 +83,10 @@ export async function POST(request:Request){try{
   void input;return directory.employees;
  };
  const reportById=(reportId:string)=>{const r=data.reports.find(x=>x.id===reportId);need(r,'Aufmaß nicht gefunden.');return r;};
-  if(action==='saveProject'){need(b.project.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte Stammdaten neu öffnen.');puts.push({kind:'project',value:{...projectValues({...b.project,...(project.planId?{planId:project.planId,name:project.name,number:project.number,orderNumber:project.orderNumber,customer:project.customer,address:project.address,foremanName:project.foremanName}:{}),timeRates:b.project.timeRates??project.timeRates,contactPersons:b.project.contactPersons??project.contactPersons},projectId,now),teams:project.teams||[],employees:project.employees||[],...(project.archivedAt?{archivedAt:project.archivedAt}:{}),...(project.archivedByPlan?{archivedByPlan:true}:{})}});if(b.project.factor!==project.factor){for(const r of data.reports)puts.push({kind:'report',value:r});}}
+  if(action==='saveProject'){need(b.project.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte Stammdaten neu öffnen.');puts.push({kind:'project',value:{...projectValues({...b.project,...(project.planId?{planId:project.planId,name:project.name,number:project.number,orderNumber:project.orderNumber,customer:project.customer,address:project.address,foremanName:project.foremanName}:{}),timeRates:b.project.timeRates??project.timeRates,contactPersons:b.project.contactPersons??project.contactPersons},projectId,now),teams:project.teams||[],employees:project.employees||[],...(project.removedTeams?{removedTeams:project.removedTeams}:{}),...(project.archivedAt?{archivedAt:project.archivedAt}:{}),...(project.archivedByPlan?{archivedByPlan:true}:{})}});if(b.project.factor!==project.factor){for(const r of data.reports)puts.push({kind:'report',value:r});}}
  else if(action==='saveProjectTeams'){need(b.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte aktualisieren.');const teams=projectTeams((b as unknown as {teams:ProjectTeam[]}).teams,project.teams||[],await planContractors());puts.push({kind:'project',value:{...project,teams,updatedAt:now}});detail=teams.map(t=>t.code).join(', ');}
- else if(action==='addNuTeam'){const nuId=String((b as unknown as {nuTeamId?:string}).nuTeamId||''),dir=await readNuDirectory();need(dir,'Das Nachunternehmer-Tool ist nicht verfügbar.');const teams=addNuTeam(project.teams||[],dir!,nuId,project.planId||'');if(teams!==(project.teams||[])){puts.push({kind:'project',value:{...project,teams,updatedAt:now}});detail=teams[teams.length-1].code;}}
+ else if(action==='addNuTeam'){const nuId=String((b as unknown as {nuTeamId?:string}).nuTeamId||''),dir=await readNuDirectory();need(dir,'Das Nachunternehmer-Tool ist nicht verfügbar.');const teams=addNuTeam(project.teams||[],dir!,nuId,project.planId||'');if(teams!==(project.teams||[])){puts.push({kind:'project',value:{...project,teams,removedTeams:(project.removedTeams||[]).filter(x=>x!==nuId),updatedAt:now}});detail=teams[teams.length-1].code;}}
+ else if(action==='removeTeam'){const code=String((b as unknown as {code?:string}).code||''),team=(project.teams||[]).find(t=>t.code===code);need(team,'Team nicht gefunden.');puts.push({kind:'project',value:{...project,teams:(project.teams||[]).filter(t=>t!==team),removedTeams:[...new Set([...(project.removedTeams||[]),team!.nuTeamId||team!.code])],updatedAt:now}});detail=code;}
  else if(action==='saveProjectEmployees'){need(b.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte aktualisieren.');const employees=saveEmployees((b as unknown as {employees:ProjectEmployee[]}).employees);puts.push({kind:'project',value:{...project,employees,updatedAt:now}});detail=`Daso-Liste für alle Projekte · ${employees.map(e=>e.code).join(', ')}`;}
  else if(action==='saveProjectPeople'){need(b.updatedAt===project.updatedAt,'Projekt wurde geändert. Bitte aktualisieren.');const input=b as unknown as {employees:ProjectEmployee[];teams:ProjectTeam[]},employees=saveEmployees(input.employees),teams=projectTeams(input.teams,project.teams||[],await planContractors());puts.push({kind:'project',value:{...project,employees,teams,updatedAt:now}});detail=`${employees.length} Daso-Mitarbeiter für alle Projekte · ${teams.length} Nachunternehmer-Teams in diesem Projekt`;}
  else if(action==='addPosition'){
@@ -226,7 +227,8 @@ async function syncPlanProjects(){
  const manualGone=await db().prepare("SELECT 1 AS n FROM records WHERE id = 'migration:manual-teams-1'").first();
  const nuDir=await readNuDirectory();
  for(const row of rows2.results){
-  const p=JSON.parse(row.data) as Project;if(!p.planId)continue;
+  const p=JSON.parse(row.data) as Project;
+  if(!p.planId){const kept=activeTeams(p.teams||[],nuDir,p.removedTeams);if(kept.length!==(p.teams||[]).length){try{await commit(p.id,'Archivierte Nachunternehmer entfernt','Nachunternehmer',[{kind:'project',value:{...p,teams:kept,updatedAt:new Date().toISOString()} as Project}],[],'');}catch{/* retried on the next load */}}continue;}
   const mine=plan.assigned.filter(a=>a.projectId===p.planId),assignedNames=new Set(mine.map(a=>a.name.trim().toLowerCase())),contractorNames=new Set(plan.contractors.map(c=>c.name.trim().toLowerCase()));
   let teams=(p.teams||[]).map(t=>({...t}));
   // Teams typed in by hand in earlier versions are removed once; saved reports keep their own snapshot.
@@ -280,7 +282,7 @@ async function syncPlanProjects(){
   }
   // Teams added by hand from the Nachunternehmer list follow their team there even when Einteilung does not assign the firm.
   if(nuDir)for(let i=teams.length-1;i>=0;i--){const t=teams[i];if(!t.nuTeamId||!t.nuId||doneFirms.has(t.nuId))continue;const firm=nuDir.companies.find(c=>c.id===t.nuId&&!c.archived),g=firm&&nuTeams(nuDir,firm.name,p.planId!)?.teams.find(x=>x.id===t.nuTeamId);if(!g)teams.splice(i,1);else Object.assign(t,applyNuTeam(t,{companyId:t.nuId,members:g.members},teamMembers(t)));}
-  const next=[...teams,...added];
+  const next=activeTeams([...teams,...added],nuDir,p.removedTeams);
   if(JSON.stringify(next)!==JSON.stringify(p.teams||[])){try{await commit(p.id,'Nachunternehmer aus Montageplanung','Montageplanung',[{kind:'project',value:{...p,teams:next,updatedAt:new Date().toISOString()} as Project}],[],added.map(t=>t.company).join(', '));}catch{/* retried on the next load */}}
  }
  if(!cleaned)await db().prepare("INSERT OR IGNORE INTO records (id,kind,project_id,data,updated_at) VALUES ('migration:plan-teams-1','migration','system','{}',?)").bind(new Date().toISOString()).run();
