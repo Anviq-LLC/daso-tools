@@ -60,6 +60,8 @@ test('ingest writes facts and the month report matches the spec numbers', async 
   const march = year.months.find((m) => m.month === '2026-03')!;
   assert.equal(march.hasRevenueData, true);
   assert.equal(march.revenueThrough, '2026-03-10');
+  assert.equal(march.subCost, null);
+  assert.deepEqual(year.projectsTop.map((p) => p.revenue), [200_000]);
   assert.equal(year.months.find((m) => m.month === '2026-04')!.hasRevenueData, false);
 });
 

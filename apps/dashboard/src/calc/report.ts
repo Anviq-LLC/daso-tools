@@ -216,12 +216,13 @@ export function projectYearRanking(reports:{projects:Pick<MonthReport['projects'
       projects.set(project.id,row);
     }
   }
-  const complete=[...projects.values()].filter(project=>!project.incomplete)
-    .map(({incomplete:_,...project})=>project)
-    .sort((a,b)=>b.before-a.before||a.label.localeCompare(b.label,'de'));
+  const all=[...projects.values()];
+  // revenue is known even when sub costs are missing, a loss is not
   return {
-    projectsTop:complete.filter(project=>project.before>0).slice(0,5),
-    projectsFlop:complete.filter(project=>project.before<0).reverse().slice(0,5),
+    projectsTop:all.filter(project=>project.revenue>0)
+      .sort((a,b)=>b.revenue-a.revenue||a.label.localeCompare(b.label,'de')).slice(0,5),
+    projectsFlop:all.filter(project=>!project.incomplete&&project.before<0)
+      .sort((a,b)=>a.before-b.before||a.label.localeCompare(b.label,'de')).slice(0,5),
   };
 }
 

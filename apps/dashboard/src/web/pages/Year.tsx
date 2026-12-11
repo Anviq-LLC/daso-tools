@@ -20,9 +20,9 @@ function OperatingResult({value,margin,description}:{
 
 function ProjectRankingTable({projects,loss=false}:{projects:YearData['projectsTop'];loss?:boolean}){
   return <div className="scroll"><table>
-    <thead><tr><th scope="col">Rang</th><th scope="col">Projekt</th><th scope="col">{loss?'Verlust':'Gewinn'}</th></tr></thead>
+    <thead><tr><th scope="col">Rang</th><th scope="col">Projekt</th><th scope="col">{loss?'Verlust':'Umsatz'}</th></tr></thead>
     <tbody>{projects.map((project,index)=><tr key={project.id}>
-      <td>{index+1}</td><td>{project.label}</td><td className={loss?'err':undefined}>{money(project.before)}</td>
+      <td>{index+1}</td><td>{project.label}</td><td className={loss?'err':undefined}>{money(loss?project.before:project.revenue)}</td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -49,7 +49,7 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
     const figures=yearRevenue(book,liveRevenue);
     const lastDay=month+'-'+new Date(Date.UTC(year,index+1,0)).getUTCDate();
     const revenueThrough=figures.useBwa?(lastDay>today?today:lastDay):live?.revenueThrough??null;
-    return {month,book,revenueThrough,...figures};
+    return {month,book,revenueThrough,liveRevenue,...figures};
   });
   const hasAccounting=months.some(row=>row.book)||costMonths.some(row=>row.total!==null);
   const running=months.find(row=>row.month===currentMonth);
@@ -57,10 +57,17 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
   const summary=dashboardYear(months,today,runningForecast);
   if(err&&!hasAccounting)return <div className="warn err">{err}</div>;
   if(!y&&!err&&!hasAccounting)return <div className="card">Lade {year}…</div>;
-  const tableMonths=months.map(({month,book,revenue,source},index)=>{
+  const tableMonths=months.map(({month,book,revenue,source,useBwa,liveRevenue},index)=>{
     const costMonth=costMonths[index];
     const {costs,equipment,total}=costMonth;
-    return {month,source,costMonth,bwaRevenue:book?.revenue??null,figures:{
+    const live=observed.get(month);
+    // what was recorded in Aufmaß, shown under the booked figure
+    const recorded={
+      revenue:useBwa?liveRevenue:null,
+      subs:month<=currentMonth?live?.subCost??null:null,
+    };
+    const booked={revenue:useBwa,subs:costMonth.kind==='actual'&&costs.subs!==null};
+    return {month,source,costMonth,recorded,booked,bwaRevenue:book?.revenue??null,subsIncomplete:!!live?.subCostMissing,figures:{
       revenue,staff:costs.staff,subs:costs.subs,vehicles:costs.vehicles,equipment,office:costs.office,
       other:otherYearCosts(costMonth),total,operating:book?.operating??null,beforeTax:book?.beforeTax??null,
     }};
@@ -113,10 +120,13 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
         <YearRevenueChart points={summary.points} />
         <div className="scroll"><table className="year-months">
           <thead><tr><th scope="col">Monat</th><th scope="col">Umsatzquelle</th>{monthColumns.map(([key,label])=><th scope="col" key={key}>{label}</th>)}</tr></thead>
-          <tbody>{tableMonths.map(({month,source,costMonth,bwaRevenue,figures})=><tr key={month}>
+          <tbody>{tableMonths.map(({month,source,costMonth,recorded,booked,subsIncomplete,bwaRevenue,figures})=><tr key={month}>
             <td>{monthLabel(month)}</td><td>{source==='Offen'&&month===currentMonth?'Laufend · offen':source}</td>
             {monthColumns.map(([key])=>key==='total'
               ? <td key={key} title={costMonth.source}><strong>{money(figures.total)}</strong>{costMonth.kind==='forecast'&&<small className="muted year-figure-detail">Prognose</small>}</td>
+              : key==='revenue'||key==='subs'
+              ? <td key={key}>{booked[key]?<strong>{money(figures[key])}</strong>:money(figures[key])}
+                {recorded[key]!==null&&<small className="muted year-figure-detail">Aufmaß {money(recorded[key])}{key==='subs'&&subsIncomplete?' · unvollständig':''}</small>}</td>
               : <td key={key}>{key==='operating'
                 ? <OperatingResult value={figures.operating} margin={operatingMargin(figures.operating,bwaRevenue)} description="BWA-Betriebsergebnis geteilt durch BWA-Umsatz"/>
                 : money(figures[key])}</td>)}
@@ -140,6 +150,7 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
             </tr>
           </tfoot>
         </table></div>
+        <p className="muted">Fett: Wert aus der Buchhaltung. Darunter klein: im Aufmaß erfasster Umsatz und Nachunternehmerkosten.</p>
         <p className="muted">Die Kosten stammen aus BWA und SuSa. Ausgewiesene Werkzeugkosten sind aus den sonstigen Kosten herausgerechnet.</p>
         <p className="muted">Summe und Durchschnitt basieren je Spalte auf den angezeigten Monatswerten, inklusive ausgewiesener Kostenprognosen. Nur Monate mit einem Wert gehen in den Durchschnitt ein.</p>
       </section>
@@ -156,13 +167,16 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
         <section className="card"><h2>Sub-Ranking</h2><div className="scroll"><table><thead><tr><th>#</th><th>Nachunternehmer</th><th>Umsatz</th><th>Gewinn</th></tr></thead><tbody>
           {y.subs.map((s, i) => <tr key={s.firm}><td>{i + 1}</td><td>{s.firm}</td><td>{money(s.revenue)}</td><td>{money(s.profit)}</td></tr>)}</tbody></table></div></section>
         <section className="card">
-          <h2>Projekte Top · nach Gewinn</h2>
-          {y.projectsTop.length>0?<ProjectRankingTable projects={y.projectsTop}/>:<p className="muted">Keine Projekte mit positivem Ergebnis.</p>}
+          <h2>Projekte Top · Umsatz letzte 5 Wochen</h2>
+          <small className="muted">{dateLabel(y.projectsRecent.from)} bis {dateLabel(y.projectsRecent.to)}</small>
+          {y.projectsRecent.projects.length>0?<ProjectRankingTable projects={y.projectsRecent.projects}/>:<p className="muted">Kein Umsatz in diesem Zeitraum.</p>}
+          <h2 style={{ marginTop: 12 }}>Projekte Top · Umsatz {year} gesamt</h2>
+          {y.projectsTop.length>0?<ProjectRankingTable projects={y.projectsTop}/>:<p className="muted">Noch kein Umsatz erfasst.</p>}
           {y.projectsFlop.length>0&&<>
             <h2 style={{ marginTop: 12 }}>Projekte Flop</h2>
             <ProjectRankingTable projects={y.projectsFlop} loss/>
           </>}
-          <small className="muted">Ergebnis aus den verfügbaren direkten Kosten vor Gemeinkosten.</small>
+          {y.projectsFlop.length>0&&<small className="muted">Verlust aus den verfügbaren direkten Kosten vor Gemeinkosten.</small>}
         </section>
       </div>}
     </>

@@ -7,7 +7,7 @@ import { employeeCalendarRows } from '../calc/employee-calendar.ts';
 import { overviewDays } from '../calc/overview.ts';
 import { absenceCredit } from '../calc/rules.ts';
 import { subCalendarDays } from '../calc/sub-calendar.ts';
-import { contractorHeadcounts, projectWeek } from '../calc/project-dashboard.ts';
+import { contractorHeadcounts, projectWeek, shiftProjectDay } from '../calc/project-dashboard.ts';
 import type { Assignment, HoursFact, PlanDayEntry } from '../calc/plan.ts';
 import { loadFirmDirectory, resolveWith } from './firms.ts';
 import { UNLINKED_NOTE } from '../calc/extract.ts';
@@ -130,16 +130,34 @@ export async function yearReport(env: Env, who: Identity, year: number) {
     }
   }
   const booked = [...f.emp, ...f.sub].filter((r) => r.binding);
+
+  // last five weeks, which in January reach into the year before
+  const to = today < `${year}-12-31` ? today : `${year}-12-31`;
+  const from = shiftProjectDay(to, -34);
+  const recentMonths = [from.slice(0, 7)];
+  for (let d = from; d <= to; d = shiftProjectDay(d, 1)) if (d.slice(0, 7) !== recentMonths.at(-1)) recentMonths.push(d.slice(0, 7));
+  const rf = await loadFacts(env, recentMonths);
+  const inside = (r: { day: string }) => r.day >= from && r.day <= to;
+  const recent = recentMonths.map((m) => {
+    const i = monthInput(rf, m, s, false);
+    return buildMonth({ ...i, emp: i.emp.filter(inside), sub: i.sub.filter(inside) });
+  });
   return {
     year, months: reports.map((r) => {
       const d = hasData.has(r.month);
       const days = booked.filter((x) => x.month === r.month).map((x) => x.day);
-      return { month: r.month, hasData: d, hasRevenueData: days.length > 0, revenueThrough: days.filter((x) => x <= today).sort().at(-1) ?? null, revenue: r.revenue, own: r.ownRevenue, sub: r.subRevenue, pipeline: r.pipeline.total, overhead: d ? r.costs.overhead : null, directProject: d ? r.costs.directProject : null, personnel: d ? r.costs.personnel : null, profit: d ? r.profit : null };
+      const subRows = f.sub.filter((x) => x.month === r.month && x.binding);
+      const subEntries = f.entries.filter((e) => e.kind === 'sub' && e.day.startsWith(r.month));
+      const subCost = subRows.length || subEntries.length
+        ? r.projects.reduce((a, p) => a + p.subCost, 0) + subEntries.filter((e) => !e.project_id).reduce((a, e) => a + e.cents, 0)
+        : null;
+      return { month: r.month, subCost, subCostMissing: r.projects.some((p) => p.subCostMissing), hasData: d, hasRevenueData: days.length > 0, revenueThrough: days.filter((x) => x <= today).sort().at(-1) ?? null, revenue: r.revenue, own: r.ownRevenue, sub: r.subRevenue, pipeline: r.pipeline.total, overhead: d ? r.costs.overhead : null, directProject: d ? r.costs.directProject : null, personnel: d ? r.costs.personnel : null, profit: d ? r.profit : null };
     }),
     forecast: fy,
     ...employeeYearRanking(reports, year, today),
     subs: [...subMap.values()].sort((a, b) => b.revenue - a.revenue),
     ...projectYearRanking(reports),
+    projectsRecent: { from, to, projects: projectYearRanking(recent).projectsTop },
     totals: { revenue: reports.reduce((a, r) => a + r.revenue, 0), profit: show ? reports.filter((r) => hasData.has(r.month)).reduce((a, r) => a + (r.profit ?? 0), 0) : null },
   };
 }

@@ -26,7 +26,7 @@ test('Mitarbeiter-Ranking verbindet den Vergleichsmonat mit der Rangfolge nach J
   ]);
 });
 
-test('Projektranking zeigt nur echte Jahresgewinne bzw. Jahresverluste mit vollständigen Sub-Kosten',()=>{
+test('Projektranking: Top nach Umsatz, Flop nur mit vollständigen Sub-Kosten',()=>{
   const project=(id:string,revenue:number,cost:number|null)=>({
     day:'2026-03-02',projectId:id,label:id,firm:'NU',team:'A',reportId:id,customer:revenue,
     cost,heads:2,minutes:480,binding:true,estimated:false,
@@ -38,7 +38,7 @@ test('Projektranking zeigt nur echte Jahresgewinne bzw. Jahresverluste mit volls
   ]}));
   const april=buildMonth(base({month:'2026-04',sub:[{...project('wechsel',0,400),day:'2026-04-02'}]}));
   const ranking=projectYearRanking([march,april]);
-  assert.deepEqual(ranking.projectsTop.map(row=>row.id),['gewinn-5','gewinn-4','gewinn-3','gewinn-2','gewinn-1']);
+  assert.deepEqual(ranking.projectsTop.map(row=>row.id),['unvollständig','gewinn-5','gewinn-4','gewinn-3','gewinn-2']);
   assert.deepEqual(ranking.projectsFlop.map(row=>[row.id,row.before]),[['verlust',-1300],['wechsel',-200]]);
   assert.deepEqual(projectYearRanking([buildMonth(base({sub:[project('gewinn',1000,500)]}))]).projectsFlop,[]);
 });
