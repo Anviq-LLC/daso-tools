@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
-export async function checkLinkedExtras({call,state,upload,business,weeks,pdf,PDFDocument,ui,setProjectId}){
+export async function checkLinkedExtras({call,state,upload,business,weeks,pdf,PDFDocument,ui,setProjectId,archive}){
  const linked=await import('/tmp/aufmass-tests/modules/linked-extras.js'),time=await import('/tmp/aufmass-tests/modules/time-reports.js'),drafts=await import('/tmp/aufmass-tests/modules/report-drafts.js');
  const rates=time.defaultTimeRates();for(const role of ['fitter','foreman'])Object.assign(rates[role],{billingHourly:role==='fitter'?6000:7000,allowanceBilling:1000});
  const projectId=(await call('saveProject',{projectId:'',project:{name:'Aufmaß mit Mehraufwand',number:'LINKED-2026',factor:.9,deadlineDays:2,timeRates:rates}})).id;setProjectId(projectId);let data=await state(),project=data.projects.find(p=>p.id===projectId);
@@ -38,5 +38,19 @@ data=await state();
 data=await state();
 data=await state();assert.equal(data.reports.find(r=>r.id===id).parentReportId,parentId);assert.equal(business.reportTotals(data.reports).employee,103500);
  parent=data.reports.find(r=>r.id===parentId);data=await state();parent=data.reports.find(r=>r.id===parentId);await call('saveReport',{report:{...parent,date:'2026-10-20',endDate:'2026-10-20'}},400);
+ // Deleting a Aufmaß archives its Mehraufwand with it; restoring brings both back, deleting for good removes both.
+ {
+  const before=(await state()).reports.length;
+  await call('deleteReport',{id:parentId,reason:'Aufmaß samt Mehraufwand falsch'});
+  assert.equal((await state()).reports.length,before-2,'parent and linked extra are archived together');
+  const list=async()=>(await(await archive.fetch('GET')).json()).archive.filter(e=>e.reason!=='Testbericht');
+  let entries=await list();assert.equal(entries.length,2);assert.equal(entries.find(e=>e.kind==='extra').withParent,parentId);
+  assert.equal((await archive.post('restore',entries.find(e=>e.kind==='extra').id)).status,400,'the extra cannot return without its Aufmaß');
+  assert.equal((await archive.post('restore',entries.find(e=>e.kind!=='extra').id)).status,200);
+  data=await state();assert.equal(data.reports.length,before);assert.equal(data.reports.find(r=>r.id===id).parentReportId,parentId);
+  await call('deleteReport',{id:parentId,reason:'endgültig weg'});
+  assert.equal((await archive.post('purge',(await list()).find(e=>e.kind!=='extra').id)).status,200);
+  assert.equal((await list()).length,0,'the extra is removed together with its Aufmaß');
+ }
  console.log('PASS: linked measurement extras, copied crews, selective worker hours/voice, authoritative rates, zero default allowance, persistent parent/drafts, correct separate/combined revenue and costs, parent-first PDF/forms and return corrections');
 }

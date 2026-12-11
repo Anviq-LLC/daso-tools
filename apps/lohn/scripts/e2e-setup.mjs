@@ -8,7 +8,7 @@ rmSync(state, { recursive: true, force: true });
 mkdirSync(state, { recursive: true });
 const w = (...args) => execFileSync('pnpm', ['exec', 'wrangler', ...args, '--local', '--persist-to', state], { stdio: 'inherit', shell: true });
 w('d1', 'migrations', 'apply', 'DB');
-for (const [db, files] of [['PLAN', ['plan-schema', 'plan-seed']], ['AUFMASS', ['aufmass-schema', 'aufmass-seed']], ['DB', ['lohn-seed']]])
+for (const [db, files] of [['PLAN', ['plan-schema', 'plan-seed']], ['AUFMASS', ['aufmass-schema', 'aufmass-seed']], ['MA_DB', ['ma-schema', 'ma-seed']], ['DB', ['lohn-seed']]])
   for (const f of files) w('d1', 'execute', db, '--file', `e2e/fixtures/${f}.sql`);
 
 // Test-only Access emulation: the worker verifies real RS256 tokens against this key.

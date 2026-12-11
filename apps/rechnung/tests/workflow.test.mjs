@@ -39,7 +39,8 @@ test('Kumulierung enthält Deckblatt und Originalseiten, Rechnungsexporte stimme
   const attachment=await PDFDocument.create();
   attachment.addPage();attachment.addPage();
   const [built]=await assemble(await cumulativePdf(packet),[await attachment.save()]);
-  assert.equal((await PDFDocument.load(built)).getPageCount(),3);
+  // positions page, confirmation page with initials and signature, then the two original pages
+  assert.equal((await PDFDocument.load(built)).getPageCount(),4);
   assert.equal((await PDFDocument.load(await invoicePdf(packet))).getPageCount(),1);
   assert.match(invoiceCsv(packet), /"001";2,5;.+;34,5;86,25/);
   assert.match(strFromU8(unzipSync(invoiceXlsx(packet))['xl/worksheets/sheet1.xml']),/86.25/);
@@ -59,6 +60,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
   const aufmass=open('CREATE TABLE records (id TEXT, kind TEXT, project_id TEXT, data TEXT)');
   const record=(kind,value,projectId=p.id)=>aufmass.prepare('INSERT INTO records VALUES (?,?,?,?)').run(value.id,kind,projectId,JSON.stringify(value));
   record('project',{...p,planId:'plan1'});record('report',r);record('report',old);
+  record('report',{id:'r3',projectId:p.id,parentReportId:'r1',kind:'extra',date:'2026-11-21',endDate:'2026-11-21',team:'PN',area:'EG',lines:[{...lines[0],number:'002'}],state:'ready'});
   record('file',{id:'f1',projectId:p.id,reportId:'r1',key:'a/f1',name:'Foto.jpg',mime:'image/jpeg'});
   const plan=open(`CREATE TABLE projects (id TEXT, project_number TEXT, order_number TEXT, project_email TEXT, measurement_email TEXT, invoice_email TEXT, foreman_id TEXT);
     CREATE TABLE resources (id TEXT, name TEXT);
@@ -89,7 +91,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     };
     const get=async(...args)=>{const response=await req(...args);const data=await response.json();assert.ok(response.ok,JSON.stringify(data));return data;};
     const overview='/api/measurements?week=2026-W48';
-    assert.deepEqual((await get(overview)).reports.map(value=>value.week),['2026-W41','2026-W47']);
+    assert.deepEqual((await get(overview)).reports.map(value=>value.week),['2026-W41','2026-W47','2026-W47']);
     const input={projectId:'p1',fromWeek:'2026-W48',toWeek:'2026-W48',reportIds:['r1']};
     const mark=(state,ids=['r2'])=>get('/api/report-marks','POST',{...input,reportIds:ids,state});
     await mark('sent');
@@ -104,7 +106,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     }
     env.DEV_EMAIL='buero@example.test';
     const source=await get('/api/aufmass/p1');
-    assert.deepEqual(source.reports.map(value=>value.id),['r1','r2']);
+    assert.deepEqual(source.reports.map(value=>value.id),['r1','r2','r3']);
     assert.equal(source.files[0].id,'f1');
     assert.doesNotMatch(JSON.stringify(source),/employeePrice|employeeFactor/);
     assert.equal(source.reports[0].lines[0].price,3450);
@@ -113,21 +115,42 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     const original=await PDFDocument.create();
     original.addPage();original.addPage();original.addPage();
     const originalBytes=await original.save();
+    // Picking only the Aufmaß must not fail: its Mehraufwand report is added to the summary automatically.
+    const signedForm=new FormData();
+    signedForm.append('projectId','p1');signedForm.append('reportId','r1');
+    signedForm.append('file',new Blob([originalBytes],{type:'application/pdf'}),'unterschrieben.pdf');
+    await get('/api/signed-reports','POST',signedForm);
+    assert.equal((await get(overview)).reports.find(item=>item.id==='r1').signed.name,'unterschrieben.pdf');
+    assert.equal((await req('/api/signed-reports/r1')).headers.get('content-type'),'application/pdf');
+    const tooLarge=new FormData();
+    tooLarge.append('projectId','p1');tooLarge.append('reportId','r1');
+    tooLarge.append('file',new Blob([new Uint8Array(24_000_001)],{type:'application/pdf'}),'Zu groß.pdf');
+    const refused=await req('/api/signed-reports','POST',tooLarge);
+    assert.equal(refused.status,400);
+    assert.match((await refused.json()).error,/Zu groß\.pdf.*MB/);
     const preview=await get('/api/selection','POST',input);
+    assert.deepEqual(preview.reportIds,['r1','r3']);
+    assert.equal(preview.signedSheets.length,1);
+    assert.deepEqual([preview.fromDate,preview.toDate,preview.fromWeek],['2026-11-21','2026-11-21','2026-W47']);
+    assert.equal((await req('/api/selection','POST',{...input,fromDate:'2026-11-22'})).status,400);
+    const wide=await get('/api/selection','POST',{...input,fromDate:'2026-11-17',toDate:'2026-12-02'});
+    assert.deepEqual([wide.fromWeek,wide.toWeek],['2026-W47','2026-W49']);
     assert.equal(preview.prior[0].value,8625);
     const [combined]=await assemble(await cumulativePdf(preview),[originalBytes]);
     const form=new FormData();
-    form.append('selection',JSON.stringify(input));
+    form.append('selection',JSON.stringify({...input,reportIds:preview.reportIds}));
     form.append('parts',new Blob([combined],{type:'application/pdf'}),'Test.pdf');
     const batch=await get('/api/packets','POST',form),base='/api/packets/'+batch.id;
     assert.equal(batch.status,'draft');
-    assert.equal(batch.parts[0].name,'KW 48 - Musterprojekt - Daso.pdf');
-    assert.equal(batch.subject,'Daso Lüftungsbau GmbH - Aufmaß Musterprojekt KW 48');
+    assert.equal(batch.parts[0].name,'KW 47 - Musterprojekt - Daso.pdf');
+    assert.equal(batch.subject,'Daso Lüftungsbau GmbH - Aufmaß Musterprojekt KW 47');
+    assert.deepEqual(batch.signedSheets,[{reportId:'r1',name:'unterschrieben.pdf'}]);
+    assert.equal((await req('/api/signed-reports/r1','DELETE')).status,409);
     assert.match(batch.message,/Lukasz Gbel/);
     assert.deepEqual(batch.to,['bauleitung@example.test','zweite@example.test']);
     const saved=await req(base+'/parts/0?download=1');
-    assert.match(saved.headers.get('content-disposition'),/filename="KW 48 - Musterprojekt - Daso.pdf"/);
-    assert.equal((await PDFDocument.load(await saved.arrayBuffer())).getPageCount(),4);
+    assert.match(saved.headers.get('content-disposition'),/filename="KW 47 - Musterprojekt - Daso.pdf"/);
+    assert.equal((await PDFDocument.load(await saved.arrayBuffer())).getPageCount(),5);
     assert.equal((await req('/api/selection','POST',input)).status,409);
     assert.equal((await req('/api/report-marks','POST',{...input,state:'billed'})).status,409);
     const saveMail=imapFolder=>get('/api/settings','PUT',{kind:'mail',mail:{sender:'daso@example.test',smtpHost:'smtp.example.test',
@@ -154,6 +177,18 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     const received=await get(base+'/replies','POST',reply);
     assert.equal(received.status,'received');
     assert.equal(received.replies.at(-1).attachments[0].name,'Foto.png');
+    // Parts of a large return arrive in several requests and are added to the same reply.
+    const more=new FormData();
+    more.append('files',new Blob([new Uint8Array([1,2,3])],{type:'application/pdf'}),'Teil 2.pdf');
+    more.append('into',received.replies.at(-1).id);
+    const extended=await get(base+'/replies','POST',more);
+    assert.equal(extended.replies.length,received.replies.length);
+    assert.deepEqual(extended.replies.at(-1).attachments.map(f=>f.name),['Foto.png','Teil 2.pdf']);
+    const bigReply=new FormData();
+    bigReply.append('files',new Blob([new Uint8Array(24_000_001)],{type:'application/pdf'}),'geprüft.pdf');
+    const rejected=await req(base+'/replies','POST',bigReply);
+    assert.equal(rejected.status,400);
+    assert.match((await rejected.json()).error,/geprüft\.pdf.*MB.*selbst auf/);
     await get(base+'/status','POST',{action:'corrected'});
     const corrected=await get(base+'/status','POST',{action:'accept-correction',note:'Freigegeben im Musterprojekt',
       lines:[{...preview.lines[0],quantity:2,value:6900}]});
@@ -188,7 +223,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     assert.equal(draft.lines[0].addition,true);
     assert.equal(draft.manualReports,1);
     assert.equal(draft.batches[0].files.length,1);
-    assert.equal(draft.batches[0].proofs.length,1);
+    assert.equal(draft.batches[0].proofs.length,2);
     const closingExport=await req(closing+'.pdf?download=1');
     assert.match(closingExport.headers.get('Content-Disposition'),/Schlussrechnung-Entwurf-Musterprojekt\.pdf/);
     assert.ok((await PDFDocument.load(await closingExport.arrayBuffer())).getPageCount()>=4);

@@ -166,10 +166,12 @@ export async function POST(request:Request){try{
  }
  else if(action==='deleteReport'){
    const r=reportById(text(b.id)),reason=text(b.reason,2000);id=r.id;
-   if(r.state==='ready')await planner(request).catch(()=>{throw new Error('Abgeschlossene Aufmaße darf nur ein Planer löschen.')});
-   need(reason,'Bitte einen Grund für das Löschen angeben.');need(!b.updatedAt||r.updatedAt===b.updatedAt,'Aufmaß wurde zwischenzeitlich geändert.');need(!data.reports.some(c=>c.parentReportId===r.id),'Bitte zuerst die verknüpften Mehraufwandberichte entfernen.');
-   const files=data.files.filter(f=>f.reportId===r.id);
-   puts.push({kind:'deletedreport',value:{id:'deleted:'+r.id,report:r,files,reason,user,at:now}});deletes.push(r.id,...files.map(f=>f.id));detail=`${r.date} · ${r.team} · ${reason}`;
+   need(reason,'Bitte einen Grund für das Löschen angeben.');need(!b.updatedAt||r.updatedAt===b.updatedAt,'Aufmaß wurde zwischenzeitlich geändert.');
+   // Mehraufwand and hour reports that belong to the Aufmaß go to the archive together with it and come back together.
+   const family=[r,...data.reports.filter(c=>c.parentReportId===r.id)];
+   if(family.some(x=>x.state==='ready'))await planner(request).catch(()=>{throw new Error('Abgeschlossene Aufmaße darf nur ein Planer löschen.')});
+   for(const item of family){const files=data.files.filter(f=>f.reportId===item.id);puts.push({kind:'deletedreport',value:{id:'deleted:'+item.id,report:item,files,reason,user,at:now,...(item.id!==r.id?{withParent:r.id}:{})}});deletes.push(item.id,...files.map(f=>f.id));}
+   detail=`${r.date} · ${r.team} · ${reason}${family.length>1?` · mit ${family.length-1} verknüpftem Bericht`:''}`;
  }
  else throw new Error('Unbekannte Aktion.');
  await commit(projectId,action,user,puts,deletes,detail,revision.version,directoryChange);return Response.json({ok:true,id,...extra,...(createdPosition?{position:createdPosition}:{})});
