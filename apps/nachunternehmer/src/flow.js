@@ -1,11 +1,10 @@
 // Sheet/transfer status per project, week and subcontractor. Kept in its own row so it never collides with the main state token.
-const PAYERS = /^(david sommerhoff|sandra harzbecker)$/i;
 const KEY = /^aufmass-v4\|.{1,300}$/s;
 
 export async function payerName(env, email) {
   if (env.DEV_IDENTITY === '1' && email === 'dev@localhost') return 'Entwicklung';
   const row = await env.MA_DB?.prepare('SELECT name FROM employees WHERE lower(email) = ? AND archived_at IS NULL').bind(email).first().catch(() => null);
-  return PAYERS.test(row?.name || '') ? row.name : '';
+  return row?.name || email;
 }
 
 // Returns the next flow, or null when the request is not allowed.

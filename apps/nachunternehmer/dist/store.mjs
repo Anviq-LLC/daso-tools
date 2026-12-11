@@ -57,7 +57,7 @@ export function pushState(state) {
     dirty = false;
     const res = await fetch('/api/state', { method: 'PUT', headers: { 'If-Match': token, 'Content-Type': 'application/json' }, body });
     if (res.status === 409) return lock();
-    if (!res.ok) { dirty = true; throw new Error('Speichern fehlgeschlagen (' + res.status + ')'); }
+    if (!res.ok) { dirty = true; alert('Nicht gespeichert (Fehler ' + res.status + '). Bitte Seite neu laden und erneut eingeben.'); throw new Error('Speichern fehlgeschlagen (' + res.status + ')'); }
     token = (await res.json()).token;
   }).catch((e) => console.error(e));
 }

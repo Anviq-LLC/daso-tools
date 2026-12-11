@@ -58,5 +58,17 @@ export async function timesheetPdf(sheet){
  for(const n of wrapNote('Hiermit bestätigt Daso Lüftungsbau GmbH die aufgeführten Teamstunden; fehlende Angaben sind ausdrücklich offen und nicht als Null bestätigt. Diese Übersicht gilt für dieses Projekt und den ausgewiesenen Zeitraum. Die Netto-Abrechnungssumme dient als Grundlage der Rechnung des Nachunternehmers.',font,8,W-2*M))line(n,8);
  return pdf.save();
 }
+// One PDF for a longer period: a page per week and the total at the end.
+export async function rangeTimesheetPdf(sheets,totalCents){
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold);
+ for(const sheet of sheets){const part=await PDFDocument.load(await timesheetPdf(sheet));for(const p of await pdf.copyPages(part,part.getPageIndices()))pdf.addPage(p);}
+ const euro=c=>c===null?'Offen':(c/100).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' EUR';
+ const page=pdf.addPage([841.89,595.28]);let y=540;
+ const put=(t,size=10,f=font)=>{page.drawText(safe(t),{x:40,y,size,font:f});y-=size+9;};
+ put('Zusammenfassung Zeitraum',16,bold);put(sheets[0].firm+' · '+sheets[0].project);y-=8;
+ for(const s of sheets)put(`KW ${s.week.slice(-2)} (${s.period}): ${euro(s.costCents)}`);
+ y-=8;put('Summe netto: '+euro(totalCents),13,bold);
+ return pdf.save();
+}
 function crc32(bytes){let crc=0xffffffff;for(const b of bytes){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return(crc^0xffffffff)>>>0;}
 export function zipFiles(files){const encoder=new TextEncoder(),parts=[],central=[];let offset=0;const header=(len)=>{const b=new Uint8Array(len);return[b,new DataView(b.buffer)];};for(const f of files){const name=encoder.encode(f.name),data=new Uint8Array(f.bytes),crc=crc32(data);const[b,v]=header(30);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,name.length,true);parts.push(b,name,data);const[c,w]=header(46);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,name.length,true);w.setUint32(42,offset,true);central.push(c,name);offset+=30+name.length+data.length;}const size=central.reduce((s,b)=>s+b.length,0),[end,v]=header(22);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,size,true);v.setUint32(16,offset,true);const out=new Uint8Array(offset+size+22);let p=0;for(const b of [...parts,...central,end]){out.set(b,p);p+=b.length;}return out;}
