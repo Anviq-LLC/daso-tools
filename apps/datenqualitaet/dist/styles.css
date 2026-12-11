@@ -6,7 +6,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--font)}
 .top img{height:44px;width:auto}
 .top div{display:flex;flex-direction:column;flex:1}
 .top span,.muted{color:var(--muted);font-size:12px}
-button,select{font:inherit;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:8px 12px;cursor:pointer;color:var(--ink)}
+button,select,input{font:inherit;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:8px 12px;cursor:pointer;color:var(--ink)}
 button:hover{border-color:var(--focus)}
 main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
 #msg{color:var(--err);min-height:1.2em;margin:0 0 8px}
@@ -28,11 +28,19 @@ main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
 .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:5px;background:var(--soft);color:var(--accent);margin-right:6px}
 .tag.hoch{background:#fcefee;color:var(--err)}
 .tag.mittel{background:#fff4e3;color:#a77327}
-.item ul{margin:0 0 8px;padding-left:18px;columns:2;column-gap:24px}
-.item .fix{font-size:12px;color:var(--muted)}
+.item .what{font-weight:600}
+.item ul{margin:0 0 8px;padding:0;list-style:none}
+.item li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 0;border-top:1px solid var(--line)}
+.who{display:flex;flex-direction:column;flex:1 1 220px}
+.actions{display:flex;flex-wrap:wrap;gap:8px 16px}
+.actions form{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.actions input,.actions select{cursor:auto;max-width:100%;min-width:220px}
+button:disabled{opacity:.5;cursor:wait}
+.item li .error{flex-basis:100%;margin:0;color:var(--err)}
+.error:empty{display:none}
 .item a{color:var(--accent);font-weight:600}
 .empty{padding:40px;text-align:center;color:var(--ok)}
-@media(max-width:640px){.top{padding:10px 16px;flex-wrap:wrap}.item ul{columns:1}}
+@media(max-width:640px){.top{padding:10px 16px;flex-wrap:wrap}.actions,.actions form{width:100%}.actions input,.actions select{flex:1}}
 
 /* Abmelden: plain link, Cloudflare Access ends the app and team session */
 .logout{color:var(--accent);font-size:12px;font-weight:500;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;padding:0 8px}.logout:hover{text-decoration:underline}

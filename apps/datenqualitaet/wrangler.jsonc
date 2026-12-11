@@ -19,6 +19,13 @@
     "LINK_AUFMASS": "https://aufmass.dasoluft.com",
     "LINK_DASHBOARD": "https://dashboard.dasoluft.com"
   },
+  // Fixes are sent to the tool that owns the record.
+  "services": [
+    { "binding": "MITARBEITER_APP", "service": "daso-mitarbeiter" },
+    { "binding": "NU_APP", "service": "daso-nachunternehmer" },
+    { "binding": "EINTEILUNG_APP", "service": "daso-montageplanung" },
+    { "binding": "AUFMASS_APP", "service": "daso-aufmasstool" }
+  ],
   // Read only: the worker only ever runs SELECT statements on these databases.
   "d1_databases": [
     { "binding": "MA", "database_name": "daso-mitarbeiter", "database_id": "53475a3c-50b6-443d-99ac-13f797869163" },

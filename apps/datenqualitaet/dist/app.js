@@ -34,13 +34,52 @@ function render() {
   $('stamp').textContent = 'Geprüft am ' + new Date(state.data.generatedAt).toLocaleString('de-DE');
 }
 
+async function send(a, value, button) {
+  if (a.input && !value) { $('msg').textContent = 'Bitte zuerst etwas eingeben oder auswählen.'; return; }
+  if (a.confirm && !window.confirm(a.confirm)) return;
+  button.disabled = true;
+  $('msg').textContent = '';
+  try {
+    const res = await fetch('/api/fix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: a.op, id: a.id, value }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Nicht gespeichert.');
+    await load();
+  } catch (e) {
+    button.disabled = false;
+    button.closest('li').querySelector('.error').textContent = e.message;
+  }
+}
+
+function control(a, name) {
+  let field = null;
+  if (a.input?.type === 'select') {
+    field = el('select', { 'aria-label': `${a.label}: ${name}` }, el('option', { value: '' }, a.input.placeholder), a.input.options.map((o) => el('option', { value: o.value }, o.label)));
+    field.value = a.input.value || '';
+  } else if (a.input) {
+    field = el('input', { type: a.input.type, 'aria-label': `${a.label}: ${name}`, placeholder: a.input.placeholder || '' });
+    field.value = a.input.value || '';
+  }
+  const button = el('button', { type: field ? 'submit' : 'button' }, a.label);
+  const form = el('form', { novalidate: '' }, field || [], button);
+  form.onsubmit = (e) => { e.preventDefault(); send(a, field.value.trim(), button); };
+  if (!field) button.onclick = () => send(a, '', button);
+  return form;
+}
+
+function record(r) {
+  return el('li', {},
+    el('div', { class: 'who' }, el('strong', {}, r.name), r.detail ? el('span', { class: 'muted' }, r.detail) : []),
+    el('div', { class: 'actions' }, (r.actions || []).map((a) => control(a, r.name))),
+    el('p', { class: 'error', role: 'alert' }));
+}
+
 function item(f) {
-  const link = f.link.url ? el('a', { href: f.link.url, target: '_blank', rel: 'noopener' }, `${f.link.label} →`) : el('span', { class: 'muted' }, `Korrigieren in: ${f.link.tool}`);
+  const link = f.link.url ? el('a', { href: f.link.url, target: '_blank', rel: 'noopener' }, `${f.link.label} →`) : el('span', { class: 'muted' }, `Zu finden in: ${f.link.tool}`);
   return el('article', { class: 'item ' + f.severity },
     el('h2', {}, el('span', { class: 'tag ' + f.severity }, SEV[f.severity]), f.category),
-    el('p', {}, f.text),
-    el('ul', {}, f.records.map((r) => el('li', {}, r))),
-    el('p', { class: 'fix' }, f.fix),
+    el('p', { class: 'what' }, f.text),
+    el('p', { class: 'muted' }, 'Folge: ' + f.impact),
+    el('p', { class: 'fix' }, 'So lösen: ' + f.fix),
+    el('ul', {}, f.records.map(record)),
     link);
 }
 
