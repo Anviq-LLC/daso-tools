@@ -168,6 +168,11 @@ try{
  await call('deleteReport',{id,updatedAt:report.updatedAt,reason:'doch falsch'});
  const second=(await archiveOf('foreman'))[0];
  const purgeEntry=async who=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers:{'Content-Type':'application/json',...await as(who+'@example.invalid')},body:JSON.stringify({projectId,id:second.id})});
+ // the archive empties itself after seven days
+ const copy=await db.prepare('SELECT data FROM records WHERE id = ?').bind(second.id).first(),old=new Date(Date.now()-8*864e5).toISOString();
+ await db.prepare("INSERT INTO records (id,kind,project_id,data,updated_at) VALUES ('deleted:old','deletedreport',?,?,?)").bind(projectId,JSON.stringify({...JSON.parse(copy.data),at:old}),old).run();
+ assert.equal((await archiveOf('alex')).length,2);
+ await state();assert.deepEqual((await archiveOf('alex')).map(e=>e.id),[second.id],'entries older than seven days are removed');
  assert.equal((await purgeEntry('foreman')).status,403,'an Obermonteur cannot delete for good');
  assert.equal((await purgeEntry('test-user')).status,200,'a Planer can delete for good');
  assert.equal((await archiveOf('alex')).length,0);

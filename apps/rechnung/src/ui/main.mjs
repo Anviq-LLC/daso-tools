@@ -6,6 +6,7 @@ import './style.css';
 import {assemble,cumulativePdf,pageCount,sheetLabel,signedSheetPdf,splitPdf} from '../calc/documents.mjs';
 import {defaultMeasurementWeek,euro,imapMailbox,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {entryLabels,invoiceAccount} from '../calc/invoice-account.mjs';
+import {addWorkdays} from '../calc/review.mjs';
 import {makePacket} from '../../../aufmass/lib/pdf.ts';
 import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 
@@ -46,6 +47,10 @@ async function api(path,method='GET',data) {
   const result=await fetch(path,{method,headers:data&&!files?{'Content-Type':'application/json'}:undefined,body:data?(files?data:JSON.stringify(data)):undefined,cache:'no-store'});
   if(!result.ok){const error=await result.json().catch(()=>({}));throw new Error(error.error||'Fehler '+result.status);}
   return result.json();
+}
+function showReviewDue(input) {
+  const days=Number(input.value), out=input.form?.querySelector('[data-review-due]');
+  if(out)out.textContent=Number.isInteger(days)&&days>=1&&days<=60?'Prüffrist bis '+date(addWorkdays(today(),days))+' (Werktage ab heute)':'';
 }
 function sendData(form) {return Object.fromEntries(new FormData(form));}
 function kindOfAttachment(file) {return file.type?.startsWith('image/')?'image':'pdf';}
@@ -118,7 +123,7 @@ function packetList(packets,current) {
     const account=state.tab==='invoices'&&p.status==='billed'?invoiceAccount(p.invoice,sum(p.lines)):null;
     const label=account?.status??names[p.status]??p.status;
     const color=account?(account.status==='Bezahlt'?'ok':'warn'):p.status==='billed'||p.status==='approved'?'ok':p.status==='corrected'||p.status==='received'?'warn':'purple';
-    return '<button class="packet-choice '+(p.id===current?.id?'active':'')+'" type="button" data-action="focus" data-id="'+p.id+'"><div class="row spread"><strong>'+esc(rangeLabel(p))+'</strong>'+pill(label,color)+'</div><span>'+esc(p.project.name)+'</span><span class="small">'+esc(euro(account?.amount??sum(p.lines)))+'</span></button>';
+    return '<button class="packet-choice '+(p.id===current?.id?'active':'')+'" type="button" data-action="focus" data-id="'+p.id+'"><div class="row spread"><strong>'+esc(rangeLabel(p))+'</strong>'+pill(label,color)+'</div><span>'+esc(p.project.name)+'</span><span class="small">'+esc(euro(account?.amount??sum(p.lines))+(p.sentAt&&state.tab==='dispatch'?' · versendet '+date(p.sentAt):''))+'</span></button>';
   }).join('')+'</div>';
 }
 function correctionRows(p) {
@@ -146,7 +151,8 @@ function dispatchDetail(p) {
   const actions=p.status==='draft'||p.status==='sending'?'<section class="section"><h3>E-Mail an den Kunden</h3><form data-form="send" class="field-grid">'+
     field('An','to',p.to.join('; '),'required placeholder="E-Mail-Adressen"')+field('CC','cc',p.cc.join('; '),'placeholder="Weitere E-Mail-Adressen"')+
     '<div class="wide">'+field('Betreff','subject',p.subject,'readonly')+(p.parts.length>1?'<p class="small">Jeder Teil erhält den Betreff seines Dateinamens.</p>':'')+'</div>'+
-    '<div class="wide">'+fieldText('Nachricht','message',p.message,'rows="14" required')+'</div>'+
+    '<div class="wide">'+field('Prüfzeit (Werktage)','reviewDays',p.reviewDays??state.settings?.review?.days??10,'type="number" min="1" max="60" required'+(p.status==='sending'?' readonly':''))+'<p class="small" data-review-due></p></div>'+
+    '<div class="wide">'+fieldText('Nachricht','message',p.message,'rows="14" required')+'<p class="small">{frist} und {tage} setzt das Tool beim Versand ein.</p></div>'+
     '<div class="wide row"><button class="btn primary">'+(p.status==='sending'?'Versand fortsetzen':'An Kunden senden')+'</button>'+
     (p.status==='draft'?btn('Versand dokumentieren','status','','data-mode="historical"')+btn('Entwurf auflösen','drop','danger'):'')+
     '</div></form>'+(state.settings?.mailer===false?'<p class="small">Versand in den Einstellungen einrichten.</p>':'')+'</section>':'';
@@ -154,6 +160,7 @@ function dispatchDetail(p) {
     (r.text?'<details class="details"><summary>Nachricht / Vermerk</summary><p class="small">'+esc(r.text).replaceAll('\n','<br>')+'</p></details>':'')+
     r.attachments.map(f=>fileRow(f.name,pathFor(p,'replies/'+encodeURIComponent(r.id)+'/'+f.index),mb(f.size),kindOfAttachment(f),
       ['received','sent','corrected'].includes(p.status)?btn('Korrekturen erkennen','ocr','mini','data-reply="'+esc(r.id)+'" data-index="'+f.index+'"'):'' )).join('')+'</div>').join('');
+  const sentInfo=p.sentAt?'<p class="small">'+esc('Versendet am '+date(p.sentAt)+(p.reviewDue?' · Prüffrist ('+p.reviewDays+' Werktage) bis '+date(p.reviewDue):'')+(p.reviewReminder?' · Erinnerung am '+date(p.reviewReminder.at)+', weitere Frist bis '+date(p.reviewReminder.until):''))+'</p>':'';
   const signed=['sent','received','corrected','approved','billed'].includes(p.status);
   const undo=p.status==='sent'&&p.manualDispatch&&!p.replies?.length?btn('Versandmarkierung zurücknehmen','status','','data-mode="undo-historical"'):'';
   const mailback=signed?'<section class="section"><h3>Kundenrücklauf</h3>'+replyRows+
@@ -165,7 +172,7 @@ function dispatchDetail(p) {
   const review=p.status==='corrected'?'<section class="section"><h3>Freigabe beim Obermonteur</h3>'+
     (p.reviewForwardedAt?'<p class="small">'+esc('Anfrage versendet am '+date(p.reviewForwardedAt))+'</p>':'<form class="field-grid" data-form="forward">'+field('An Obermonteur','foremanEmail',p.project.foremanEmail,'required')+field('CC','cc','','placeholder="Optional"')+'<div><button class="btn">Freigabe anfragen</button></div></form>')+'</section>':'';
   return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(rangeLabel(p)+' · '+p.project.name)+'</h2>'+pill(names[p.status]||p.status,p.status==='approved'||p.status==='billed'?'ok':'purple')+'</div><p class="small">'+esc('Zusammengefasstes Aufmaß · '+periodLabel(p)+' · '+p.reportIds.length+' Aufmaß(e)'+(p.signedSheets?.length?' · '+p.signedSheets.length+' vorab unterschrieben':'')+' · '+p.ref)+'</p><strong>'+esc(euro(sum(p.lines)))+'</strong></div>'+
-    '<div class="documents space">'+docs+'</div>'+actions+undo+mailback+review+ocrSuggestions(p)+(p.status==='corrected'?correctionEditor(p):'')+
+    '<div class="documents space">'+docs+'</div>'+sentInfo+actions+undo+mailback+review+ocrSuggestions(p)+(p.status==='corrected'?correctionEditor(p):'')+
     '<div class="section">'+log+(['approved','billed'].includes(p.status)?'<div>'+btn('Zur Rechnungsvorbereitung','to-invoices','primary')+'</div>':'')+'</div></section>';
 }
 const amountInput=cents=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
@@ -252,7 +259,9 @@ function openPage() {
         items.map(row=>'<tr><td>'+esc(row.reference||row.project)+'<div class="small">'+esc(row.project)+' · '+esc(row.period)+'</div></td><td>'+date(row.date)+'</td><td>'+euro(row.amount)+'</td><td>'+euro(row.open)+'</td><td>'+row.daysOpen+'</td><td>'+pill(o.labels[row.stage],stageClass[row.stage])+(row.sent.length?'<div class="small">Gesendet: '+row.sent.map(entry=>esc(o.labels[entry.stage])+' '+date(entry.at)).join(', ')+'</div>':'')+'</td><td>'+(row.next?btn(esc(o.labels[row.next])+' senden','dunning','','data-id="'+row.id+'" data-stage="'+row.next+'"'):'')+'</td></tr>').join('')+'</tbody></table></div>':'')+
       (pending.length?'<p class="small space">Noch nicht abgerechnet: '+pending.map(row=>esc(row.project)+' ('+esc(row.period)+', '+esc(names[row.status])+', '+euro(row.net)+')').join('; ')+'</p>':'')+'</section>';
   }).join('');
-  return shell('Offene Posten','Offene Rechnungen je Kunde mit Mahnstufe. Zahlungsziel '+o.rules.dueDays+' Tage, Erinnerung ab '+o.rules.reminderAfter+', 1. Mahnung ab '+o.rules.firstAfter+', 2. Mahnung ab '+o.rules.secondAfter+' Tagen nach Fälligkeit.')+'<div class="stack">'+(sections||empty('Keine offenen Rechnungen.'))+'</div>';
+  const reviews=o.reviews?.length?'<section class="panel block"><h2>Rücklauf überfällig</h2><p class="small space">Die Prüffrist ist abgelaufen und es kam kein Rücklauf. Die Erinnerung nennt eine weitere Frist und kündigt die Abrechnung ohne Unterschrift an.</p><div class="table-wrap"><table><thead><tr><th>Projekt</th><th>Versendet</th><th>Prüffrist bis</th><th></th></tr></thead><tbody>'+
+    o.reviews.map(row=>'<tr><td>'+esc(row.project)+(row.customer?'<div class="small">'+esc(row.customer)+'</div>':'')+'</td><td>'+date(row.sentAt)+'</td><td>'+date(row.due)+'</td><td>'+btn('Erinnerung senden','review-reminder','','data-id="'+row.id+'"')+'</td></tr>').join('')+'</tbody></table></div></section>':'';
+  return shell('Offene Posten','Offene Rechnungen je Kunde mit Mahnstufe. Zahlungsziel '+o.rules.dueDays+' Tage, Erinnerung ab '+o.rules.reminderAfter+', 1. Mahnung ab '+o.rules.firstAfter+', 2. Mahnung ab '+o.rules.secondAfter+' Tagen nach Fälligkeit.')+'<div class="stack">'+reviews+(sections||empty('Keine offenen Rechnungen.'))+'</div>';
 }
 const presets={
   allinkl:{smtpHost:'w01e61fb.kasserver.com',smtpPort:465,smtpSecurity:'tls',imapHost:'w01e61fb.kasserver.com',imapPort:993,imapSecurity:'tls'},
@@ -277,6 +286,10 @@ function settingsPage() {
     field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+field('IMAP-Benutzer (leer = Absender)','imapUser',m.imapUser)+
     '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Verbindung testen','mail-test')+btn('Postfach jetzt abrufen','inbox')+'</div></form>'+
     '<p class="small">Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. Ohne SMTP-Zugang wird ersatzweise Resend genutzt, falls dort ein Schlüssel hinterlegt ist.</p></section>'+
+    '<section class="panel block"><h2>Versand und Prüffrist</h2><form class="field-grid" data-form="review">'+field('Standard-Prüfzeit (Werktage)','days',s.review?.days??10,'type="number" min="1" max="60" required')+field('Weitere Frist bei Erinnerung (Werktage)','extraDays',s.review?.extraDays??5,'type="number" min="1" max="60" required')+
+    '<label class="checkrow wide"><input type="checkbox" name="auto" '+(s.review?.auto?'checked':'')+'> Erinnerung automatisch senden, sobald die Prüffrist ohne Rücklauf abgelaufen ist</label><div class="row wide"><button class="btn primary">Speichern</button></div></form>'+
+    '<p class="small">Die Prüfzeit zählt Werktage ohne Wochenende und Feiertage in Rheinland-Pfalz. Beim Versand wird der zuletzt eingegebene Wert vorgeschlagen und lässt sich dort ändern. Ohne Haken erscheint die fällige Erinnerung unter Offene Posten und wird auf Knopfdruck gesendet.</p>'+
+    '<form class="field-grid" data-form="review-text">'+[['send','Text Versand an den Kunden'],['reminder','Text Erinnerung bei fehlendem Rücklauf']].map(([k,l])=>fieldText(l,k,s.reviewTexts?.[k]??'','rows="10"')).join('')+'<p class="small wide">Versand: {zeitraum}, {obermonteur}, {frist}, {tage}. Erinnerung: {zeitraum}, {projekt}, {gesendet}, {frist}, {neuefrist}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><h2>Mahnwesen</h2><form class="field-grid" data-form="dunning">'+field('Zahlungsziel (Tage)','dueDays',s.dunning?.dueDays??14,'type="number" min="0" required')+field('Zahlungserinnerung (Tage nach Fälligkeit)','reminderAfter',s.dunning?.reminderAfter??7,'type="number" min="0" required')+field('1. Mahnung (Tage nach Fälligkeit)','firstAfter',s.dunning?.firstAfter??21,'type="number" min="0" required')+field('2. Mahnung (Tage nach Fälligkeit)','secondAfter',s.dunning?.secondAfter??35,'type="number" min="0" required')+'<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Fällige Stufen werden unter Offene Posten angezeigt und auf Knopfdruck an die Rechnungsadresse des Projekts gesendet.</p>'+
     '<form class="field-grid" data-form="dunning-text">'+[['reminder','Text Zahlungserinnerung'],['first','Text 1. Mahnung'],['second','Text 2. Mahnung']].map(([k,l])=>fieldText(l,k,s.dunningTexts?.[k]??'','rows="6"')).join('')+'<p class="small wide">Platzhalter: {projekt}, {rechnung}, {betrag}, {faellig}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div>'+
@@ -292,6 +305,7 @@ function render() {
   app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
+  for(const input of app.querySelectorAll('[name=reviewDays]'))showReviewDue(input);
 }
 async function loadTab(clear=true) {
   if(clear)notify('');
@@ -532,6 +546,7 @@ app.addEventListener('click',event=>{
       notify(result.models.length+' Modelle gefunden. Im Feld „Modell“ anklicken oder tippen, um eines auszuwählen.');
     }
     if(action==='mail-test'){notify('Verbindung wird geprüft …');const r=await api('/api/settings/test','POST');const say=(n,x)=>x===undefined?'':n+': '+(x==='ok'?'Anmeldung erfolgreich':x.replace(/\.$/,''))+'. ';notify((say('SMTP',r.smtp)+say('IMAP',r.imap)).trim()||'Keine Server eingetragen.',[r.smtp,r.imap].some(x=>x!==undefined&&x!=='ok'));}
+    if(action==='review-reminder'){await api('/api/packets/'+id+'/review-reminder','POST');await loadTab(false);notify('Erinnerung versendet.');}
     if(action==='dunning'){const done=await api('/api/packets/'+id+'/dunning','POST',{stage:button.dataset.stage});await loadTab(false);notify((done.timeline?.at(-1)?.event||'Gesendet')+'.');}
     if(action==='previous'||action==='next'||action==='default-week'){
       state.week=action==='default-week'?defaultMeasurementWeek():weekOf(shiftDay(weekStart(state.week),action==='previous'?-7:7));
@@ -623,6 +638,7 @@ app.addEventListener('input',event=>{
   if(el.dataset.limit)state.limits[el.dataset.limit]=el.value;
   if(el.dataset.period)state.periods[el.dataset.project]={...state.periods[el.dataset.project],[el.dataset.period]:el.value};
   if(el.matches('[data-field]'))showTotals();
+  if(el.name==='reviewDays')showReviewDue(el);
   if(el.name==='q'){
     const position=el.selectionStart;
     state.search=el.value;state.selected.clear();render();
@@ -679,6 +695,12 @@ app.addEventListener('submit',event=>{
     }
     if(tab==='vision'){
       await api('/api/settings','PUT',{kind:'vision',vision:{provider:data.provider,model:data.model,baseUrl:data.baseUrl,keys:{anthropic:data.anthropic,openai:data.openai,xai:data.xai,custom:data.custom}}});await loadTab(false);notify('Lesedienst gespeichert.');
+    }
+    if(tab==='review'){
+      await api('/api/settings','PUT',{kind:'review',review:{days:data.days,extraDays:data.extraDays,auto:data.auto==='on'}});await loadTab(false);notify('Prüffrist gespeichert.');
+    }
+    if(tab==='review-text'){
+      await api('/api/settings','PUT',{kind:'reviewText',texts:data});await loadTab(false);notify('Texte gespeichert.');
     }
     if(tab==='dunning-text'){
       await api('/api/settings','PUT',{kind:'dunningText',texts:data});await loadTab(false);notify('Mahntexte gespeichert.');

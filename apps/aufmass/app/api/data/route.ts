@@ -30,6 +30,17 @@ async function purgeStaleDrafts(projectId:string,user:string){
  await commit(projectId,'purgeDrafts',user,puts,deletes,`${stale.size} Entwürfe nach 24 Stunden gelöscht`);
  await Promise.all(keys.map(k=>bucket().delete(k).catch(()=>{})));
 }
+// Deleted Aufmaße leave the archive for good after seven days.
+async function purgeOldArchive(projectId:string){
+ const cutoff=new Date(Date.now()-7*864e5).toISOString();
+ const rows=(await db().prepare("SELECT id,data FROM records WHERE project_id = ? AND kind = 'deletedreport'").bind(projectId).all<{id:string;data:string}>()).results.map(r=>({id:r.id,value:JSON.parse(r.data) as {at:string;files:{key:string;original?:{key:string}}[]}})).filter(r=>r.value.at<cutoff);
+ if(!rows.length)return;
+ await db().batch([
+  ...rows.map(r=>db().prepare("DELETE FROM records WHERE id = ? AND kind = 'deletedreport'").bind(r.id)),
+  db().prepare('INSERT INTO audit (id,project_id,action,user,detail,at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(),projectId,'purgeArchive','System',`${rows.length} gelöschte Aufmaße nach 7 Tagen endgültig entfernt`,new Date().toISOString()),
+ ]);
+ await Promise.all(rows.flatMap(r=>r.value.files.flatMap(f=>[f.key,f.original?.key])).filter((k):k is string=>!!k).map(k=>bucket().delete(k).catch(()=>{})));
+}
 // Master data a linked project takes over from Einteilung (the sync applies the same fields).
 function planMaster(m:PlanProject,p:Project){return{name:m.name||p.name,number:m.number||p.number,orderNumber:m.orderNumber,customer:m.customer,address:m.address,foremanName:m.foreman,...(m.measurementEmail?{measurementEmail:m.measurementEmail}:{}),...(m.invoiceEmail?{invoiceEmail:m.invoiceEmail}:{})};}
 async function planLinkedTo(planId:string,exceptId:string){return db().prepare("SELECT id,json_extract(data,'$.name') AS name FROM records WHERE kind = 'project' AND json_extract(data,'$.planId') = ? AND id != ?").bind(planId,exceptId).first<{id:string;name:string}>();}
@@ -51,7 +62,7 @@ async function mergePlan(source:Project,targetId:string){
  const kinds=Object.fromEntries(counts.map(c=>[c.kind,c.n]));
  return{target,teamsAdded,teamConflicts,planAction,master,duplicatePositions,impact:{reports:kinds.report||0,files:kinds.file||0,positions:kinds.position||0,deletedReports:kinds.deletedreport||0,other:counts.filter(c=>!['report','file','position','deletedreport'].includes(c.kind)).reduce((a,c)=>a+c.n,0)}};
 }
-export async function GET(request:Request){try{const user=await actor(request);await syncPlanProjects().catch(()=>{});const project=new URL(request.url).searchParams.get('project')||undefined;if(project)await purgeStaleDrafts(project,user).catch(()=>{});return Response.json(await readData(project),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'Daten konnten nicht geladen werden.'},{status:400});}}
+export async function GET(request:Request){try{const user=await actor(request);await syncPlanProjects().catch(()=>{});const project=new URL(request.url).searchParams.get('project')||undefined;if(project)await purgeStaleDrafts(project,user).catch(()=>{});if(project)await purgeOldArchive(project).catch(()=>{});return Response.json(await readData(project),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'Daten konnten nicht geladen werden.'},{status:400});}}
 export async function POST(request:Request){try{
  const user=await actor(request);need(Number(request.headers.get('content-length')||0)<3_000_000,'Import ist zu groß. Bitte aufteilen.');const b=await request.json() as {action:string;projectId:string;project:Project;positions:Position[];report:Report;id:string;updatedAt:string;reason:string;note:string;week:string;amount:number;number:string;date:string;closureId:string;reference:string;reportIds:string[];versions:Record<string,string>;area:string;fileId:string;to:string;cc:string;subject:string;body:string;includeSummary:boolean};const action=text(b.action,50),now=new Date().toISOString();let projectId=text(b.projectId,100);
  if(action==='saveProject'&&!projectId){
