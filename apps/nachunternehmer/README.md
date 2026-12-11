@@ -35,7 +35,7 @@ Bonus/Abzug zeigt genau zwei Stundenfelder. Betrag = Monteurstunden × Projekt-M
 5. Bonus/Abzug mit genau zwei Eingabefeldern: Monteur ± Stunden und Obermonteur ± Stunden. Projektsätze automatisch übernehmen; keine weitere Pflichtangabe. Skonto aus Projektvertrag auswählen, optional 5 % Sicherheitseinbehalt.
 6. „Rechnung für Zahlung bereitstellen“ erzeugt die PDF-Prüfkopie mit Stempel: geprüft von, Einbehalt aktuell und kumuliert pro Projekt/Firma, Skonto und Auszahlungsbetrag. Original erhalten; Stempel auf erster Seite; bei fehlender Fläche Inhalt auf derselben Seite verkleinern; leere Seiten in der Prüfkopie entfernen. XML-Lesefassung mit eingebettetem Original. Keine Bankzahlung.
 
-Der Prüfvermerk zeigt "Geprüft am". Über "Zeitraum von / bis" zeigt die Wochenübersicht mehrere Wochen zusammen, mit Summe, Stundenzettel und einer Rechnung für alle (es zählen ganze Wochen). "Als bezahlt markieren" geht mit und ohne eingelesene Rechnung, für alle mit Vollzugriff. Unter einer Firma können weitere Firmennamen stehen; sie teilen sich Teams und Wochenkarte.
+Der Prüfvermerk zeigt "Geprüft am". Über "Zeitraum von / bis" zeigt die Wochenübersicht mehrere Wochen zusammen, mit Summe, Stundenzettel und einer Rechnung für alle (es zählen ganze Wochen). Darunter steht jede Woche mit allen Details und lässt sich dort bearbeiten. "Als bezahlt markieren" geht mit und ohne eingelesene Rechnung, für alle mit Vollzugriff. Unter einer Firma können weitere Firmennamen stehen; sie teilen sich Teams und Wochenkarte.
 
 ## Weitere Funktionen
 
