@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runChecks, summarize, nuFirmName } from '../src/checks.js';
+import { findAction } from '../src/fix.js';
 
 const base = () => ({
   errors: {},
@@ -32,7 +33,7 @@ test('Einteilung-Nachunternehmer ohne aktive Firma, Alias zaehlt, archivierte Fi
   ];
   const f = cat(runChecks(d), 'Einteilung ohne NU-Firma');
   assert.equal(f.length, 1);
-  assert.deepEqual(f[0].records, ['Alt GmbH']);
+  assert.deepEqual(f[0].records.map((r) => r.name), ['Alt GmbH']);
   assert.equal(f[0].tool, 'nachunternehmer');
   assert.equal(nuFirmName([{ name: 'A', aliases: ['B'] }], ' b '), 'A');
 });
@@ -42,7 +43,7 @@ test('aktive NU-Firma ohne Einteilungs-Nachunternehmer', () => {
   d.nu.firms = [{ id: 'f1', name: 'Rafal', aliases: [], archived: 0 }, { id: 'f2', name: 'Uniq', aliases: ['Uniq GmbH'], archived: 0 }];
   d.plan.resources = [{ id: 'c1', name: 'Uniq GmbH', kind: 'contractor', archived_at: null }];
   const f = cat(runChecks(d), 'NU-Firma ohne Einteilung');
-  assert.deepEqual(f[0].records, ['Rafal']);
+  assert.deepEqual(f[0].records.map((r) => r.name), ['Rafal']);
 });
 
 test('Mitarbeiter ohne E-Mail, doppelte Namen und E-Mails', () => {
@@ -54,7 +55,7 @@ test('Mitarbeiter ohne E-Mail, doppelte Namen und E-Mails', () => {
     { id: '4', name: 'Archiv', email: null, archived_at: '2026-01-01' },
   ];
   const f = runChecks(d);
-  assert.deepEqual(cat(f, 'Mitarbeiter ohne E-Mail')[0].records, ['Max Muster']);
+  assert.deepEqual(cat(f, 'Mitarbeiter ohne E-Mail')[0].records.map((r) => r.name), ['Max Muster']);
   assert.equal(cat(f, 'Doppelte Namen').length, 1);
   assert.equal(cat(f, 'Doppelte E-Mail').length, 1);
 });
@@ -82,7 +83,7 @@ test('Nachunternehmer: Mitarbeiter in zwei Firmen, doppelte Firmennamen', () => 
     { id: 'w3', company_id: 'f4', name: 'Jan Kowalski', archived: 0 },
   ];
   const f = runChecks(d);
-  assert.deepEqual(cat(f, 'Mitarbeiter in zwei Firmen')[0].records, ['A', 'B']);
+  assert.deepEqual(cat(f, 'Mitarbeiter in zwei Firmen')[0].records.map((r) => r.name), ['A', 'B']);
   assert.equal(cat(f, 'Doppelte Namen').length, 1);
 });
 
@@ -97,10 +98,10 @@ test('Aufmass: ohne planId, doppelte planId, ins Leere, Einteilung ohne Aufmass'
     { id: 'a5', name: 'Alt', planId: '', archived_at: '2026-01-01' },
   ];
   const f = runChecks(d);
-  assert.deepEqual(cat(f, 'Aufmaß-Projekt ohne Einteilung')[0].records, ['Ohne']);
-  assert.deepEqual(cat(f, 'Doppelte Verknüpfung')[0].records, ['Eins', 'Eins neu']);
-  assert.deepEqual(cat(f, 'Verknüpfung ins Leere')[0].records, ['Weg']);
-  assert.deepEqual(cat(f, 'Einteilung ohne Aufmaß')[0].records, ['P2']);
+  assert.deepEqual(cat(f, 'Aufmaß-Projekt ohne Einteilung')[0].records.map((r) => r.name), ['Ohne']);
+  assert.deepEqual(cat(f, 'Doppelte Verknüpfung')[0].records.map((r) => r.name), ['Eins', 'Eins neu']);
+  assert.deepEqual(cat(f, 'Verknüpfung ins Leere')[0].records.map((r) => r.name), ['Weg']);
+  assert.deepEqual(cat(f, 'Einteilung ohne Aufmaß')[0].records.map((r) => r.name), ['P2']);
 });
 
 test('Dashboard: nur Hinweise zu unbekannten Firmen, ohne Duplikate', () => {
@@ -133,4 +134,30 @@ test('Zusammenfassung zaehlt je Schweregrad und Tool, hoch zuerst', () => {
   assert.equal(s.total, 2);
   assert.deepEqual(s.bySeverity, { hoch: 1, mittel: 1, niedrig: 0 });
   assert.equal(s.byTool.mitarbeiter, 2);
+});
+
+test('nur angebotene Korrekturen mit gueltiger Auswahl sind erlaubt', () => {
+  const d = base();
+  d.nu.firms = [{ id: 'f1', name: 'Rafal Montage', aliases: [], archived: 0 }];
+  d.plan.resources = [{ id: 'c1', name: 'Rafal Montagen', kind: 'contractor', archived_at: null }];
+  const f = runChecks(d);
+  assert.equal(findAction(f, 'nuAlias', 'c1', 'f1').input.value, 'f1');
+  assert.equal(findAction(f, 'nuAlias', 'c1', 'fremd'), null);
+  assert.equal(findAction(f, 'maArchive', 'c1', ''), null);
+});
+
+test('archiviertes Aufmass mit gleicher Nummer wird als Blocker genannt', () => {
+  const d = base();
+  d.plan.projects = [{ id: 'p1', name: 'Haus A', project_number: '24-1', archived_at: null }];
+  d.aufmass.projects = [{ id: 'a1', name: 'Anderer Name', number: '24-1', planId: '', archived_at: '2026-01-01' }];
+  assert.match(cat(runChecks(d), 'Einteilung ohne Aufmaß')[0].records[0].detail, /archivierte Aufmaß "Anderer Name"/);
+});
+
+test('Projekt mit Aufmass kann nur das Ziel einer Zusammenfuehrung sein', () => {
+  const d = base();
+  d.plan.projects = [{ id: 'p1', name: 'X', archived_at: null }, { id: 'p2', name: 'X', archived_at: null }];
+  d.aufmass.projects = [{ id: 'a1', name: 'X', planId: 'p2', archived_at: '' }];
+  const f = runChecks(d);
+  assert.equal(findAction(f, 'planMergeProject', 'p2', 'p1'), null);
+  assert.equal(findAction(f, 'planMergeProject', 'p1', 'p2').input.value, 'p2');
 });

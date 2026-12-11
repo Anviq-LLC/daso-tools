@@ -23,7 +23,7 @@ const make = (over = {}) => {
     MA: fakeDb({ employees: [], app_access: [{ email: 'admin@x.de' }] }, log),
     NU: fakeDb({ nu_firms: [], nu_workers: [] }, log),
     PLAN: fakeDb({ resources: [], projects: [], users: [] }, log),
-    AUFMASS: fakeDb({ records: [{ id: 'a1', data: JSON.stringify({ name: 'Ohne Plan' }) }] }, log),
+    AUFMASS: fakeDb({ records: [{ id: 'a1', kind: 'project', data: JSON.stringify({ name: 'Ohne Plan' }) }] }, log),
     DASH: fakeDb({ ingest_warning: [] }, log),
     ASSETS: { fetch: async () => new Response('asset') },
     ...over,
@@ -65,5 +65,30 @@ test('defekte Datenbank erzeugt Befund statt Absturz', async () => {
   const bad = { prepare() { throw new Error('D1 down'); } };
   const { env } = make({ NU: bad });
   const body = await (await worker.fetch(new Request('https://x/api/findings', { headers: await as('admin@x.de') }), env)).json();
-  assert.ok(body.findings.some((f) => f.category === 'Quelle' && f.records[0] === 'D1 down'));
+  assert.ok(body.findings.some((f) => f.category === 'Quelle' && f.records[0].name === 'D1 down'));
+});
+
+const post = async (env, body, extra = {}) => worker.fetch(new Request('https://x/api/fix', { method: 'POST', headers: { ...(await as('admin@x.de')), ...extra }, body: JSON.stringify(body) }), env);
+
+test('Korrektur geht mit der Anmeldung der Person an das zustaendige Tool', async () => {
+  const calls = [];
+  const { env, log } = make({ AUFMASS_APP: { fetch: async (r) => { calls.push({ url: r.url, headers: r.headers, body: await r.json() }); return Response.json({ ok: true }); } } });
+  const res = await post(env, { op: 'aufArchive', id: 'a1' }, { origin: 'https://x' });
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].url, 'https://aufmass.example.com/api/data');
+  assert.deepEqual(calls[0].body, { action: 'archiveProject', projectId: 'a1', archived: true });
+  assert.equal(calls[0].headers.get('cf-access-authenticated-user-email'), 'admin@x.de');
+  assert.ok(calls[0].headers.get('cf-access-jwt-assertion'));
+  assert.equal(calls[0].headers.get('origin'), null);
+  assert.ok(log.every((q) => /^\s*SELECT\b/i.test(q)));
+});
+
+test('Ablehnung des Tools wird weitergegeben, fremde Seiten und fremde ids abgewiesen', async () => {
+  let called = 0;
+  const { env } = make({ AUFMASS_APP: { fetch: async () => { called++; return Response.json({ error: 'Nur Planer.' }, { status: 400 }); } } });
+  const denied = await post(env, { op: 'aufArchive', id: 'a1' });
+  assert.equal((await denied.json()).error, 'Nur Planer.');
+  assert.equal((await post(env, { op: 'aufArchive', id: 'a1' }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(env, { op: 'aufArchive', id: 'zzz' })).status, 409);
+  assert.equal(called, 1);
 });

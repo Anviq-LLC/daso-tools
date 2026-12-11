@@ -1,9 +1,10 @@
 import { accessEmail } from './auth.js';
 import { runChecks, summarize, TOOLS } from './checks.js';
+import { applyFix, findAction } from './fix.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
 
-// Read only: every statement below is a SELECT. Nothing in this worker writes to any database.
+// Read only: every statement below is a SELECT. Fixes go through the other tools (fix.js).
 const ALL = async (db, sql) => (await db.prepare(sql).all()).results;
 
 export async function loadData(env) {
@@ -12,25 +13,32 @@ export async function loadData(env) {
     try { return await fn(); } catch (e) { errors[name] = e?.message || 'Fehler'; return null; }
   };
   const [ma, nu, plan, aufmass, dash] = await Promise.all([
-    get('Mitarbeiter', async () => ({ employees: await ALL(env.MA, 'SELECT id, name, email, archived_at FROM employees') })),
+    get('Mitarbeiter', async () => ({
+      employees: await ALL(env.MA, 'SELECT id, name, role, email, archived_at FROM employees'),
+      master: (await ALL(env.MA, "SELECT value FROM settings WHERE key = 'master'"))[0]?.value === '1',
+    })),
     get('Nachunternehmer', async () => {
       const [firms, workers] = await Promise.all([ALL(env.NU, 'SELECT id, name, aliases, archived FROM nu_firms'), ALL(env.NU, 'SELECT id, company_id, name, archived FROM nu_workers')]);
       return { firms: firms.map((f) => ({ ...f, aliases: parseList(f.aliases) })), workers };
     }),
     get('Einteilung', async () => {
       const [resources, projects, users] = await Promise.all([
-        ALL(env.PLAN, 'SELECT id, name, kind, archived_at FROM resources'),
-        ALL(env.PLAN, 'SELECT id, name, archived_at FROM projects'),
+        ALL(env.PLAN, 'SELECT id, name, kind, role, archived_at FROM resources'),
+        ALL(env.PLAN, 'SELECT id, name, project_number, address, archived_at FROM projects'),
         ALL(env.PLAN, 'SELECT id, email, name FROM users'),
       ]);
       return { resources, projects, users };
     }),
-    get('Aufmaß', async () => ({
-      projects: (await ALL(env.AUFMASS, "SELECT id, data FROM records WHERE kind = 'project'")).map((r) => {
-        const p = parseObject(r.data);
-        return { id: r.id, name: p.name || '', planId: p.planId || '', archived_at: p.archivedAt || '' };
-      }),
-    })),
+    get('Aufmaß', async () => {
+      const rows = await ALL(env.AUFMASS, "SELECT id, kind, data FROM records WHERE kind IN ('project', 'plandeleted')");
+      return {
+        projects: rows.filter((r) => r.kind !== 'plandeleted').map((r) => {
+          const p = parseObject(r.data);
+          return { id: r.id, name: p.name || '', number: p.number || '', planId: p.planId || '', archived_at: p.archivedAt || '' };
+        }),
+        removed: rows.filter((r) => r.kind === 'plandeleted').map((r) => r.id.slice('plandel:'.length)),
+      };
+    }),
     get('Dashboard', async () => ({ warnings: await ALL(env.DASH, 'SELECT DISTINCT text FROM ingest_warning') })),
   ]);
   return { ma, nu, plan, aufmass, dash, errors };
@@ -51,6 +59,23 @@ export async function isAdmin(env, email) {
   return !!(await env.MA.prepare("SELECT 1 AS ok FROM app_access WHERE email = ? AND app = 'datenqualitaet'").bind(email).first().catch(() => null));
 }
 
+// Browsers always send Sec-Fetch-Site or Origin on cross-site writes.
+function crossSite(request) {
+  const site = request.headers.get('sec-fetch-site'), origin = request.headers.get('origin');
+  if (site) return site !== 'same-origin' && site !== 'none';
+  return !!origin && origin !== new URL(request.url).origin;
+}
+
+async function fix(request, env, email) {
+  if (crossSite(request)) return json({ error: 'Anfrage von einer fremden Seite abgelehnt.' }, 403);
+  const body = await request.json().catch(() => null);
+  const wanted = { op: String(body?.op || ''), id: String(body?.id || ''), value: String(body?.value || '').trim().slice(0, 200) };
+  const data = await loadData(env);
+  if (!findAction(runChecks(data), wanted.op, wanted.id, wanted.value)) return json({ error: 'Das ist nicht mehr offen oder die Eingabe fehlt. Bitte neu prüfen.' }, 409);
+  const result = await applyFix(env, request, email, data, wanted);
+  return result.status === 200 ? json({ ok: true }) : json({ error: result.error }, result.status);
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -66,6 +91,7 @@ export default {
       const findings = withLinks(runChecks(data), env);
       return json({ generatedAt: new Date().toISOString(), email, summary: summarize(findings), findings });
     }
+    if (path === '/api/fix' && request.method === 'POST') return fix(request, env, email);
     if (path.startsWith('/api/')) return json({ error: 'Nicht gefunden.' }, 404);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Nur lesen.', { status: 405 });
     return env.ASSETS.fetch(request);
