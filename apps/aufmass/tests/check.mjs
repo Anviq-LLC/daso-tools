@@ -25,6 +25,7 @@ await build({entryPoints:['tests/crew-ui.tsx'],outfile:out+'/crew-ui.js',bundle:
 const nuTeamLib=await import(out+'/modules/nu-team.js'),business=await import(out+'/modules/business.js'),pdf=await import(out+'/modules/pdf.js'),ui=await import(out+'/crew-ui.js');
 const {PDFDocument}=require('pdf-lib');
 assert.deepEqual(nuTeamLib.activeTeams([{code:'A',company:'Alt'},{code:'B',company:'Neu',nuTeamId:'b'},{code:'C',company:'Neu',nuTeamId:'c'}],{companies:[{id:'1',name:'Alt',archived:true},{id:'2',name:'Neu'}],workers:[],projectAgreements:[]},['b']).map(t=>t.code),['C']);
+assert.deepEqual(nuTeamLib.activeTeams(['live','empty','deleted','none'].map(id=>({code:id,company:'Neu',nuTeamId:id})),{companies:[{id:'2',name:'Neu'}],teams:[{id:'live',companyId:'2',name:'1'},{id:'empty',companyId:'2',name:'2'}],workers:[{companyId:'2',teamId:'live',name:'a'},{companyId:'2',teamId:'empty',name:'b',archived:true}],projectAgreements:[]}).map(t=>t.code),['live','none']);
 const nativeFetch=globalThis.fetch;globalThis.fetch=async url=>typeof url==='string'&&url.startsWith('/')?new Response(await readFile('public'+url)):nativeFetch(url);
 
 const script=await readFile(out+'/worker.mjs','utf8');
