@@ -1,3 +1,4 @@
+import {REVIEW_TEXTS,fillTemplate} from './review.mjs';
 const dayLength = 86400000;
 const iso = date => date.toISOString().slice(0, 10);
 export const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Berlin'}).format(new Date());
@@ -84,17 +85,10 @@ export function measurementFilename({fromWeek,toWeek,project}, index=0, parts=1)
   const projectName=downloadName(project.name,'Projekt').slice(0,135).trimEnd().replace(/[. ]+$/g,'');
   return [period,projectName,...(parts>1?['Teil '+(index+1)]:[]),'Daso'].join(' - ')+'.pdf';
 }
-export function customerEmailBody({fromWeek,toWeek,project}) {
+// {frist} and {tage} stay in the text until the Aufmaß is sent.
+export function customerEmailBody({fromWeek,toWeek,project},template=REVIEW_TEXTS.send) {
   const short=week=>'KW'+week.slice(-2)+'/'+week.slice(2,4);
   const period=short(fromWeek)+(toWeek&&toWeek!==fromWeek?' bis '+short(toWeek):'');
   const foreman=project.foremanName?.trim()?'unseren Kollegen '+project.foremanName.trim():'unseren zuständigen Obermonteur';
-  return [
-    'Sehr geehrte Damen und Herren,',
-    'anbei senden wir Ihnen die aktuellen Aufmaße aus '+period+' zu.',
-    'Sollten Sie Fragen haben oder Anpassungen bzw. Kürzungen vornehmen, wenden Sie sich bitte vorab an '+foreman+'.',
-    'Nach § 2 Abs. 2 VOB/B richtet sich die Vergütung bei Einheitspreisverträgen nach den tatsächlich ausgeführten Leistungen. Nach § 14 Abs. 2 VOB/B sollen die für die Abrechnung notwendigen Feststellungen möglichst gemeinsam von Auftragnehmer und Auftraggeber vorgenommen werden.',
-    'Bitte begründen Sie Kürzungen und stimmen Sie diese vorab mit unserem Obermonteur ab. Klare Rechenfehler sind hiervon ausgenommen.',
-    'Bitte senden Sie uns das Aufmaß innerhalb der vertraglichen Frist per E-Mail zurück. Geht innerhalb dieser Frist kein Rücklauf mit Einwänden bei uns ein, rechnen wir auf Grundlage der übersandten Aufmaße ab.',
-    'Mit freundlichen Grüßen\nDaso Lüftungsbau'
-  ].join('\n\n');
+  return fillTemplate(template,{zeitraum:period,obermonteur:foreman});
 }

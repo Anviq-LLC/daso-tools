@@ -33,3 +33,10 @@ Customer mails go out through Resend. Set the secret `RESEND_API_KEY` on the Wor
 and is set under Einstellungen together with the sender name. Customer replies reach that mailbox.
 Reading the mailbox (IMAP) and optional reading of returned documents use the bridge in `integration/bridge.py`
 (`MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `OCR_BRIDGE_URL`, `OCR_BRIDGE_TOKEN`) and are not connected yet.
+
+## Review period
+
+Each send takes a review period in working days (weekends and Rheinland-Pfalz holidays do not count). The last value is
+suggested next time. The send text names the deadline date. A sent Aufmaß with no reply after the deadline appears under
+Offene Posten and gets one reminder with a further period. Texts, periods and the switch for sending the reminder
+automatically are under Einstellungen.

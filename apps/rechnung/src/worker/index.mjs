@@ -7,6 +7,7 @@ import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} fr
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningRules,dunningTexts,fillText,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
+import {addWorkdays,fillTemplate,overdueReviews,reviewRules,reviewTexts} from '../calc/review.mjs';
 import {openSocket} from '../mail/sockets.mjs';
 import {checkSmtp} from '../mail/smtp.mjs';
 import {openImap} from '../mail/imap.mjs';
@@ -20,6 +21,8 @@ const internal=new Set(['employeePrice','employeeFactor','factor','hourlyRate','
 const withoutCosts=data=>JSON.parse(JSON.stringify(data,(key,value)=>internal.has(key)?undefined:value));
 const t=(value,max=500)=>String(value??'').trim().slice(0,max);
 const stamp=()=>new Date().toISOString();
+const deDate=day=>day.slice(0,10).split('-').reverse().join('.');
+const reviewTemplates=env=>cfg(env,'reviewText').then(reviewTexts);
 const cfg=(env,key)=>env.DB.prepare('SELECT data FROM configuration WHERE key=?').bind(key).first().then(row=>row?JSON.parse(row.data):{});
 const setCfg=(env,key,data)=>env.DB.prepare('INSERT INTO configuration VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').bind(key,JSON.stringify(data)).run();
 const parse=row=>row&&({...JSON.parse(row.data),id:row.id,projectId:row.project_id,status:row.state,createdAt:row.created_at,revision:row.revision});
@@ -78,11 +81,11 @@ function documentResponse(body,name,type='application/pdf',download=false) {
 }
 const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
 const subjectName=packet=>measurementSubject(packet);
-function publicPacket(packet) {
+function publicPacket(packet,texts) {
   const {delivery,parts,replies,signedSheets,...rest}=packet;
   if(packet.status==='draft'){
     rest.subject=subjectName(packet);
-    rest.message=customerEmailBody(packet);
+    rest.message=customerEmailBody(packet,texts?.send);
   }
   return {...rest,signedSheets:(signedSheets??[]).map(({reportId,name})=>({reportId,name})),parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
     replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:(attachments??[]).map(({name,type,size},i)=>({name,type,size,index:i}))}))};
@@ -201,7 +204,7 @@ async function saveNewPacket(env,request,actor) {
     for (const [index,file] of files.entries()) parts.push(await putFile(env,'pakete/'+id+'/'+index,file));
     const data={...packet,parts,ref:'AV-'+shortId(id),createdBy:actor,to:addressList(packet.project.to),cc:addressList(packet.project.cc),
       subject:subjectName(packet),
-      message:customerEmailBody(packet),
+      message:customerEmailBody(packet,(await reviewTemplates(env)).send),
       timeline:[{event:'Aufmaß zusammengefasst',at:stamp(),actor}]};
     const createdAt=stamp();
     await env.DB.batch([
@@ -279,10 +282,13 @@ async function sendPacket(env,packet,input,actor) {
   const to=validateAddresses(input.to,true),cc=validateAddresses(input.cc),message=t(input.message,12000);
   requireThat(message,'Bitte die Nachricht ergänzen.');
   const subject=packet.status==='sending'?packet.subject:subjectName(packet);
+  const reviewDays=packet.status==='sending'?packet.reviewDays:input.reviewDays===undefined?reviewRules(await cfg(env,'review')).days:Number(input.reviewDays);
+  requireThat(packet.status==='sending'||Number.isInteger(reviewDays)&&reviewDays>=1&&reviewDays<=60,'Bitte die Prüfzeit in Werktagen angeben (1 bis 60).');
   if (packet.status==='sending') {
     requireThat(JSON.stringify([to,cc,message])===JSON.stringify([packet.to,packet.cc,packet.message]),'Für eine Versandwiederholung bitte dieselben Versanddaten verwenden.',409);
   } else {
-    Object.assign(packet,{to,cc,message,subject,delivery:{messageIds:[]}});
+    Object.assign(packet,{to,cc,message,subject,reviewDays,reviewDue:addWorkdays(today(),reviewDays),delivery:{messageIds:[]}});
+    await setCfg(env,'review',{...reviewRules(await cfg(env,'review')),days:reviewDays});
     event(packet,'Versand begonnen',actor);
     packet=await updateBatch(env,packet,'sending');
   }
@@ -291,7 +297,7 @@ async function sendPacket(env,packet,input,actor) {
     const legacyPart=packet.parts.length===1?'':' · Teil '+(i+1)+'/'+packet.parts.length;
     const partSubject=subject.includes('['+packet.ref+']')?subject+legacyPart:packet.parts.length>1?subject+' Teil '+(i+1)+'/'+packet.parts.length:subject;
     const result=await deliver(env,mail,{project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
-      text:message+'\n\nAufmaß-Referenz: ['+packet.ref+']',
+      text:(packet.reviewDue?fillTemplate(packet.message,{frist:deDate(packet.reviewDue),tage:String(packet.reviewDays)}):packet.message)+'\n\nAufmaß-Referenz: ['+packet.ref+']',
       attachments:[await serializedFile(env,{...file,name:partName(packet,i)})]});
     requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
     packet.delivery.messageIds[i]=result.messageId;
@@ -468,8 +474,9 @@ export async function openItems(env,now=today()) {
     cfg(env,'dunning')
   ]);
   const rules=dunningRules(saved);
-  const {items,pending}=buildOpenItems(rows.map(parse),projects,rules,now);
-  return {rules,today:now,labels:stageLabels,items,pending};
+  const packets=rows.map(parse), {items,pending}=buildOpenItems(packets,projects,rules,now);
+  const reviews=overdueReviews(packets,now).map(item=>({...item,customer:projects.get(packets.find(r=>r.id===item.id).projectId)?.customer||''}));
+  return {rules,today:now,labels:stageLabels,items,pending,reviews};
 }
 async function sendDunning(env,packet,input,actor) {
   requireThat(packet.status==='billed'&&packet.invoice,'Zu diesem Aufmaß gibt es keine Rechnung.',409);
@@ -485,6 +492,29 @@ async function sendDunning(env,packet,input,actor) {
   packet.invoice.dunning=[...(packet.invoice.dunning??[]),{stage:item.next,at:stamp(),actor,to}];
   event(packet,stageLabels[item.next]+' versendet',actor,to.join(', '));
   return updateBatch(env,packet);
+}
+// One reminder per Aufmaß: the customer gets a further period, after that the Aufmaß is billed without a signature.
+async function sendReviewReminder(env,packet,actor,now=today()) {
+  requireThat(overdueReviews([packet],now).length,'Für dieses Aufmaß ist keine Erinnerung fällig.',409);
+  const mail=await cfg(env,'mail');
+  requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
+  const rules=reviewRules(await cfg(env,'review')), until=addWorkdays(now,rules.extraDays);
+  const short=week=>'KW'+week.slice(-2)+'/'+week.slice(2,4);
+  const text=fillTemplate((await reviewTemplates(env)).reminder,{zeitraum:short(packet.fromWeek)+(packet.toWeek&&packet.toWeek!==packet.fromWeek?' bis '+short(packet.toWeek):''),
+    projekt:packet.project.name,gesendet:deDate(packet.sentAt),frist:deDate(packet.reviewDue),neuefrist:deDate(until)});
+  const base=packet.subject||subjectName(packet), subject='Erinnerung: '+base+(base.includes('['+packet.ref+']')?'':' ['+packet.ref+']');
+  const attachments=[];
+  for (const [i,file] of packet.parts.entries()) attachments.push(await serializedFile(env,{...file,name:partName(packet,i)}));
+  const result=await deliver(env,mail,{project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-review-reminder',to:packet.to,cc:packet.cc??[],subject,
+    text:text+'\n\nAufmaß-Referenz: ['+packet.ref+']',attachments});
+  requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
+  packet.reviewReminder={at:stamp(),actor,to:packet.to,until};
+  event(packet,'Erinnerung an Rücklauf versendet',actor,'weitere Frist bis '+deDate(until));
+  return updateBatch(env,packet);
+}
+async function autoReminders(env) {
+  const rows=(await all(env,"SELECT * FROM batches WHERE state='sent'")).map(parse);
+  for (const item of overdueReviews(rows,today())) await sendReviewReminder(env,await record(env,item.id),'Automatik').catch(()=>{});
 }
 async function closingData(env,projectId) {
   const [batches,marks,draft]=await Promise.all([
@@ -571,7 +601,7 @@ async function saveVision(env,input) {
 }
 async function settingsView(env) {
   const {passwordSealed,...mail}=await cfg(env,'mail'), vision=await cfg(env,'vision'), full={...mail,passwordSealed};
-  return {dunning:dunningRules(await cfg(env,'dunning')),dunningTexts:dunningTexts(await cfg(env,'dunningText')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
+  return {review:reviewRules(await cfg(env,'review')),reviewTexts:reviewTexts(await cfg(env,'reviewText')),dunning:dunningRules(await cfg(env,'dunning')),dunningTexts:dunningTexts(await cfg(env,'dunningText')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
     ocr:!!vision.keys?.[vision.provider]||bridgeReady(env,'OCR'),providers:PROVIDERS,
     vision:{provider:vision.provider||'anthropic',model:vision.model||'',baseUrl:vision.baseUrl||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))}};
 }
@@ -604,8 +634,10 @@ async function api(request,env,actor) {
   }
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
-    requireThat(['mail','dunning','dunningText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
+    requireThat(['mail','dunning','dunningText','review','reviewText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
     if(input.kind==='dunning') await setCfg(env,'dunning',dunningRules(Object.fromEntries(Object.entries(input.dunning??{}).map(([key,value])=>[key,Number(value)]))));
+    else if(input.kind==='review') await setCfg(env,'review',reviewRules({...input.review,auto:input.review?.auto===true||input.review?.auto==='on'}));
+    else if(input.kind==='reviewText') await setCfg(env,'reviewText',reviewTexts(input.texts??{}));
     else if(input.kind==='dunningText') await setCfg(env,'dunningText',dunningTexts(input.texts??{}));
     else if(input.kind==='vision') await saveVision(env,input.vision??{});
     else await saveMail(env,input.mail??{});
@@ -629,7 +661,10 @@ async function api(request,env,actor) {
   if (p==='/api/selection'&&method==='POST') return json(await makeSelection(env,await body()));
   // Read live so an address added in the Einteilung also shows on older invoices.
   if (p==='/api/invoice-recipients'&&method==='GET') return json(Object.fromEntries((await projectsFor(env)).projects.map(item=>[item.id,addressList(item.invoiceTo).join(', ')])));
-  if (p==='/api/packets'&&method==='GET') return json((await all(env,'SELECT * FROM batches ORDER BY created_at DESC LIMIT 500')).map(parse).map(publicPacket));
+  if (p==='/api/packets'&&method==='GET') {
+    const texts=await reviewTemplates(env);
+    return json((await all(env,'SELECT * FROM batches ORDER BY created_at DESC LIMIT 500')).map(parse).map(packet=>publicPacket(packet,texts)));
+  }
   if (p==='/api/packets'&&method==='POST') return saveNewPacket(env,request,actor);
   if (p==='/api/signed-reports'&&method==='POST') return saveSigned(env,request,actor);
   const signedMatch=p.match(/^\/api\/signed-reports\/([^/]+)$/);
@@ -685,9 +720,10 @@ async function api(request,env,actor) {
   if(match) {
     const packet=await record(env,match[1]), action=match[2]??'';
     requireThat(packet,'Zusammengefasstes Aufmaß nicht gefunden.',404);
-    if(method==='GET'&&!action) return json(publicPacket(packet));
+    if(method==='GET'&&!action) return json(publicPacket(packet,await reviewTemplates(env)));
     if(method==='POST'&&action==='send') return json(await sendPacket(env,packet,await body(),actor));
     if(method==='POST'&&action==='status') return json(publicPacket(await classify(env,packet,await body(),actor)));
+    if(method==='POST'&&action==='review-reminder') return json(publicPacket(await sendReviewReminder(env,packet,actor)));
     if(method==='POST'&&action==='dunning') return json(publicPacket(await sendDunning(env,packet,await body(),actor)));
     if(method==='POST'&&action==='payments') return json(publicPacket(await bookInvoice(env,packet,await body(),actor)));
     if(method==='POST'&&action==='ocr') return json(await ocrReply(env,packet,await body()));
@@ -736,7 +772,10 @@ const CSP="default-src 'self'; img-src 'self' blob: data:; font-src 'self' blob:
 export default {
 async scheduled(event,env,ctx){
   const mail=await cfg(env,'mail');
-  if (nativeMail(mail)&&mail.imapHost) ctx.waitUntil(syncMailbox(env,'Automatik').catch(()=>{}));
+  ctx.waitUntil((async()=>{
+    if (nativeMail(mail)&&mail.imapHost) await syncMailbox(env,'Automatik').catch(()=>{});
+    if (reviewRules(await cfg(env,'review')).auto&&mailReady(env,mail)) await autoReminders(env).catch(()=>{});
+  })());
 },
 async fetch(request,env){
   const url=new URL(request.url);
