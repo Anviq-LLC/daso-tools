@@ -156,3 +156,8 @@ test('own and sub head counts and per-head figures are kept apart', () => {
   assert.deepEqual([d.ownHeads, d.subHeads, d.ownPerHead, d.subPerHead], [1, 4, 100_000, 100_000]);
   assert.equal(d.total, 500_000);
 });
+
+test('absences of people who are not employees add no row', () => {
+  const r = buildMonth(base({ absence: [{ day: '2026-03-02', resourceId: 'contractor', kind: 'vacation', review: false }] }));
+  assert.deepEqual(r.employees.map((e) => e.id), []);
+});
