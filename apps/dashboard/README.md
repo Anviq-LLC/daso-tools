@@ -9,6 +9,7 @@ day, month and year views with forecasts.
 - Cloudflare Worker (TypeScript) with React and Vite for the UI
 - D1 for its own data (`DB`), read-only bindings to the Aufmass (`AUFMASS`) and Montageplanung (`PLAN`) databases
 - R2 bucket `BUCKET` for the original BWA/SuSa files (optional binding)
+- Service binding `AI` to the Rechnungstool, which stores the AI access. It reads BWA/SuSa PDFs that cannot be read directly. Deploy the Rechnungstool first.
 - Cloudflare Access for sign-in, roles in the `roles` table (`gf`, `buchhaltung`, `viewer`)
 - A second Worker, `daso-data-api`, serves fixed read-only endpoints for outside tools behind a Bearer key
 

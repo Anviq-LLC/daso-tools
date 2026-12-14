@@ -4,6 +4,43 @@ import type { Me } from '../types.ts';
 
 type S = { approval: 'saved' | 'customer'; targets: { from: string; dailyCents: number; referenceDays: number }[]; employerPct: number; defaultHourly: number; modelSaturdayBonus: boolean; saturdayForecastCents: number; taxReservePct: number; extraHolidays: string[] };
 
+type Ai = { providers: Record<string, { label: string; model: string }>; vision: { provider: string; model: string; baseUrl: string; keysSet: Record<string, boolean> } };
+
+// One AI access for all Daso tools. The key is stored encrypted and never sent back.
+function AiSettings() {
+  const [ai, setAi] = useState<Ai | null>(null);
+  const [form, setForm] = useState({ provider: '', model: '', baseUrl: '', key: '' });
+  const [models, setModels] = useState<string[]>([]);
+  const [msg, setMsg] = useState('');
+  const show = (a: Ai) => { setAi(a); setForm({ provider: a.vision.provider, model: a.vision.model, baseUrl: a.vision.baseUrl, key: '' }); };
+  useEffect(() => { api<Ai>('/api/ai').then(show).catch((e) => setMsg(e.message)); }, []);
+  const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [field]: e.target.value });
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const { key, ...rest } = form;
+    try { show(await api<Ai>('/api/ai', { method: 'PUT', json: { ...rest, keys: { [form.provider]: key } } })); setMsg('Gespeichert.'); } catch (x) { setMsg((x as Error).message); }
+  };
+  const load = async () => {
+    try { setModels((await api<{ models: string[] }>('/api/ai/models', { method: 'POST', json: form })).models); setMsg('Modelle geladen.'); } catch (x) { setMsg((x as Error).message); }
+  };
+  return (
+    <section className="card">
+      <h2>KI zum Einlesen von Dokumenten</h2>
+      {msg && <div className="warn">{msg}</div>}
+      {ai && <form className="row" onSubmit={save}>
+        <label>Anbieter<select value={form.provider} onChange={set('provider')}>{Object.entries(ai.providers).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}</select></label>
+        <label>Modell (leer = Standard)<input value={form.model} onChange={set('model')} list="ai-models" autoComplete="off" placeholder={ai.providers[form.provider]?.model} /></label>
+        <datalist id="ai-models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+        {form.provider === 'custom' && <label>Adresse<input value={form.baseUrl} onChange={set('baseUrl')} placeholder="https://api.beispiel.de/v1" /></label>}
+        <label>API-Schlüssel<input type="password" value={form.key} onChange={set('key')} autoComplete="off" placeholder={ai.vision.keysSet[form.provider] ? 'gespeichert, zum Ändern neu eingeben' : 'nicht gesetzt'} /></label>
+        <button className="btn primary">Speichern</button>
+        <button type="button" className="btn" onClick={load}>Modelle laden</button>
+      </form>}
+      <small className="muted">Gilt für die BWA und SuSa im Dashboard und die Rücklauf-Erkennung im Rechnungstool.</small>
+    </section>
+  );
+}
+
 export function Settings({ me, month }: { me: Me; month: string }) {
   const gf = me.role === 'gf';
   const [s, setS] = useState<S | null>(null);
@@ -52,6 +89,8 @@ export function Settings({ me, month }: { me: Me; month: string }) {
         </form>
         <small className="muted">Tagessoll aktuell {money(t.dailyCents)} bei {t.referenceDays} Referenztagen; eine neue „gilt ab“-Zeile ersetzt den Wert ab diesem Datum, ältere Monate bleiben unverändert. Feiertage: Rheinland-Pfalz (automatisch). Samstagsbonus nur einmal ansetzen: entweder hier modelliert oder später aus dem LohnTool.</small>
       </section>
+
+      {gf && <AiSettings />}
 
       {gf && <>
         <section className="card">
