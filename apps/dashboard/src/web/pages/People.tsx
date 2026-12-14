@@ -2,9 +2,11 @@ import { useEffect,useMemo,useState } from 'react';
 import { api,dayLabel,download,hours,money,monthLabel } from '../api.ts';
 import { PeriodCalendar } from '../PeriodCalendar.tsx';
 import { daysOf } from '../../calc/report.ts';
+import { billingLabels, billingRank } from '../../calc/billing.ts';
 import { employeeAbsences, employeeMetrics, employeePeriod, type EmployeeCalendarRow } from '../../calc/employee-calendar.ts';
 import type { MonthData } from '../types.ts';
 
+const sourceLabels={stamp:'Stempeluhr',manual:'von Hand eingetragen'};
 type Absences=ReturnType<typeof employeeMetrics>['absences'];
 const absenceCodes=Object.entries(employeeAbsences) as [keyof Absences,string][];
 const months=Array.from({length:12},(_,index)=>String(index+1).padStart(2,'0'));
@@ -38,14 +40,22 @@ function EmployeeCalendar({people,period,year}:{people:EmployeeCalendarRow[];per
           }
           const day=days.get(key);
           const weekday=new Date(key+'T12:00:00Z').getUTCDay();
-          return <td key={key} className={day?.absence?'abs':weekday===0||weekday===6?'sat':undefined}>
-            {day?.hasRevenue&&<span title={money(day.revenue)}>{Math.round(day.revenue/100)} €</span>}
-            {day?.minutes!=null&&<small className="muted year-figure-detail">{hours(day.minutes)} h</small>}
+          // hours without revenue are marked like leave
+          const away=day?.absence||(!day?.hasRevenue&&(day?.minutes??0)>0);
+          return <td key={key} className={away?'abs':weekday===0||weekday===6?'sat':undefined}>
+            {day?.hasRevenue&&<span className={day.billing&&'bill '+day.billing} title={money(day.revenue)+(day.billing?' · '+billingLabels[day.billing]:'')}>{Math.round(day.revenue/100)} €</span>}
+            {day?.minutes!=null&&<small className="muted year-figure-detail">
+              <span className={day.hoursSource&&'clock '+day.hoursSource} title={day.hoursSource&&sourceLabels[day.hoursSource]}>{hours(day.minutes)} h</span>
+            </small>}
             {day?.absence&&<small className="year-figure-detail">{employeeAbsences[day.absence]}</small>}
           </td>;
         })}</tr>;
       })}</tbody>
     </table></div>
+    {period&&<p className="muted legend">
+      {billingRank.map(state=><span key={state} className={'bill '+state}>{billingLabels[state]}</span>)}
+      <span className="clock stamp">Stunden per Stempeluhr</span><span className="clock manual">Stunden von Hand</span>
+    </p>}
   </section>;
 }
 

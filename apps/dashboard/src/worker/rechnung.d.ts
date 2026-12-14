@@ -9,3 +9,10 @@ declare module '*/calc/dunning.mjs' {
   export function dunningRules(input?: Record<string, unknown>): Record<string, number>;
   export const stageLabels: Record<string, string>;
 }
+declare module '*/calc/invoice-account.mjs' {
+  export function invoiceAccount(invoice: unknown, net: number): { status: string };
+}
+declare module '*/calc/model.mjs' {
+  export function invoiceLines(packet: unknown): unknown[];
+  export function sum(lines: unknown[]): number;
+}

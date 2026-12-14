@@ -79,6 +79,15 @@ svg text { fill: var(--muted); font-size: 10px; }
 .cal td { text-align: center; padding: 3px 4px; font-size: 12px; min-width: 44px; }
 .cal .abs { background: var(--warn-bg); }
 .cal .sat { background: var(--head); }
+.bill { display: inline-block; color: var(--ink); padding: 1px 5px; border-radius: 5px; white-space: nowrap; }
+.bill.written { background: rgb(255 196 0 / .6); }
+.bill.sent { background: rgb(46 170 90 / .45); }
+.bill.paid { background: rgb(0 190 200 / .45); }
+.bill.corrected { background: rgb(60 120 240 / .45); }
+.clock::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; }
+.clock.stamp::before { background: #2eaa5a; }
+.clock.manual::before { background: #f2b400; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 0; }
 
 .bwa-table .row { align-items: center; }
 .bwa-table .row h2 { margin: 0; }
