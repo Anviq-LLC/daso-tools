@@ -1,6 +1,9 @@
-import {PDFDocument, StandardFonts, rgb} from 'pdf-lib';
+import {PDFArray, PDFDocument, PDFName, StandardFonts, rgb} from 'pdf-lib';
 import {zipSync,strToU8} from 'fflate';
 import {compareLines,euro,quantity,sum,weekLabel} from './model.mjs';
+
+export const expiredSentence='Trotz vertraglicher Prüffrist und Nachfrist vom Kunden nicht bemängelt oder korrigiert zurückgesendet, somit für die Rechnung vollständig akzeptiert.';
+const signField=PDFName.of('DasoSign');
 
 const ink = rgb(.09,.13,.22), purple = rgb(.28,.16,.77), pale = rgb(.95,.94,.99);
 const clean = value => String(value ?? '').replace(/[\u2010-\u2015]/g,'-').replace(/[^\x20-\x7e\xa0-\xff€]/g,' ');
@@ -83,7 +86,7 @@ export function sheetLabel(report) {
 }
 export const signedNote = 'Bereits vorab vom Kunden geprüft und unterschrieben';
 
-// Page with one line per Aufmaß for the customer's initials, followed by the signature block for the whole summary.
+// Page listing every Aufmaß, followed by the signature block for the whole summary.
 async function confirmationPdf(packet, sheets, firstPage) {
   const pdf = await PDFDocument.create();
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
@@ -104,7 +107,7 @@ async function confirmationPdf(packet, sheets, firstPage) {
     draw('Zeitraum '+periodText(packet),32,468);
     y = 438;
   };
-  const columns = [['Nr.',32],['Aufmaß',60],['Seite',500],['Paraphe Kunde',590]];
+  const columns = [['Nr.',32],['Aufmaß',60],['Seite',640]];
   const tableHead = () => {
     page.drawRectangle({x:32,y:y-8,width:778,height:24,color:pale});
     for (const [label,x] of columns) draw(label,x+4,y,{font:bold,size:8.5});
@@ -114,16 +117,16 @@ async function confirmationPdf(packet, sheets, firstPage) {
   for (const [index,sheet] of sheets.entries()) {
     if (y < 80) { head(); tableHead(); }
     const pages = sheet.pages ? (sheet.pages>1 ? (firstPage+sheet.start)+'-'+(firstPage+sheet.start+sheet.pages-1) : String(firstPage+sheet.start)) : '';
+    if (index%2===0) page.drawRectangle({x:32,y:y-7,width:778,height:22,color:pale});
     draw(String(index+1),36,y);
-    draw(fit(sheet.label,430),64,y);
-    draw(pages,504,y);
-    page.drawRectangle({x:590,y:y-10,width:200,height:26,borderColor:ink,borderWidth:.7});
-    if (sheet.signed) draw('Vorab unterschrieben',596,y-1,{size:8,color:red,font:bold});
-    y -= 32;
+    draw(fit(sheet.label,sheet.signed?470:570),64,y);
+    draw(pages,644,y);
+    if (sheet.signed) draw('Vorab unterschrieben',540,y,{size:8,color:red,font:bold});
+    y -= 22;
   }
   if (y < 190) { head(); }
   if (sheets.some(sheet=>sheet.signed)) {
-    draw('Rot gekennzeichnet: Der Kunde hat diese Aufmaße bereits vorab geprüft und unterschrieben. Dafür ist hier keine Paraphe nötig.',32,y+4,{size:8.5,color:red,font:bold});
+    draw('Rot gekennzeichnet: Der Kunde hat diese Aufmaße bereits vorab geprüft und unterschrieben.',32,y+4,{size:8.5,color:red,font:bold});
     y -= 14;
   }
   y -= 16;
@@ -146,14 +149,16 @@ async function confirmationPdf(packet, sheets, firstPage) {
 }
 
 // Customer copy: quantities only, no prices. `sheets` lists the Aufmaß pages that follow ({label,pages,signed}).
-export async function cumulativePdf(packet, sheets=null) {
+export async function cumulativePdf(packet, sheets=null, overview=null) {
   const {project,prior,lines}=packet;
   const rows=compareLines(prior,lines).map(r=>[r.number,r.description,r.unit,quantity(r.prior),quantity(r.added),quantity(r.prior+r.added)]);
   const listed=(sheets??packet.reports.map(report=>({label:sheetLabel(report),pages:0,signed:false}))).reduce((all,sheet)=>[...all,{...sheet,start:all.length?all.at(-1).start+all.at(-1).pages:0}],[]);
-  const positions=await tablePdf('Kumuliertes Aufmaß',project,[periodText(packet),project.customer].filter(Boolean).join('  ·  '),
-    [['Artikel',80],['Bezeichnung',330],['ME',50],['Bisher',100],['Neu',100],['Gesamt',118]],rows,
-    [['Zeitraum',periodText(packet)],['Aufmaße in dieser Zusammenfassung',String(listed.length)],['Positionen',String(rows.length)]],
-    'Mengenübersicht · Bisheriger Abrechnungsstand und neue Mengen · '+listed.length+' Aufmaß(e)');
+  const columns=[['Artikel',80],['Bezeichnung',330],['ME',50],['Bisher',100],['Neu',100],['Gesamt',109]];
+  const positions=overview
+    ?await overview({title:'Kumuliertes Aufmaß',subtitle:periodText(packet)+'  ·  '+listed.length+' Aufmaß(e), '+rows.length+' Positionen',columns,rows})
+    :await tablePdf('Kumuliertes Aufmaß',project,[periodText(packet),project.customer].filter(Boolean).join('  ·  '),columns,rows,
+      [['Zeitraum',periodText(packet)],['Aufmaße in dieser Zusammenfassung',String(listed.length)],['Positionen',String(rows.length)]],
+      'Mengenübersicht · Bisheriger Abrechnungsstand und neue Mengen · '+listed.length+' Aufmaß(e)');
   const count=(await PDFDocument.load(positions)).getPageCount();
   const probe=await confirmationPdf(packet,listed,0);
   const confirmation=await confirmationPdf(packet,listed,count+probe.pages+1);
@@ -184,6 +189,25 @@ export async function signedSheetPdf(bytes, type, label='') {
 }
 
 export const pageCount = async bytes => (await PDFDocument.load(bytes)).getPageCount();
+
+// Writes the sentence into every signature field. Parts created before the fields existed get it on top of each page.
+export async function stampExpired(parts) {
+  const docs=await Promise.all(parts.map(bytes=>PDFDocument.load(bytes)));
+  const field=page=>page.node.lookupMaybe(signField,PDFArray);
+  const fielded=docs.some(doc=>doc.getPages().some(field));
+  return Promise.all(docs.map(async doc=>{
+    const bold=await doc.embedFont(StandardFonts.HelveticaBold);
+    for(const page of doc.getPages()) {
+      const at=field(page), {width,height}=page.getSize();
+      if(fielded&&!at) continue;
+      const [x,y]=at?[at.lookup(0).asNumber(),at.lookup(1).asNumber()]:[20,height-12];
+      if(!at) page.drawRectangle({x:0,y:height-20,width,height:20,color:rgb(1,1,1)});
+      const size=at?9:7;
+      page.drawText(expiredSentence,{x,y:at?y+14:y,size,font:bold,color:red,maxWidth:width-x*2,lineHeight:size+2});
+    }
+    return doc.save({useObjectStreams:true});
+  }));
+}
 
 // Cuts a PDF into parts of at most `limit` bytes, split between pages.
 export async function splitPdf(bytes, limit) {

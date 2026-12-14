@@ -57,6 +57,12 @@ export function aggregate(lines) {
   }
   return [...groups.values()].sort((a,b) => a.number.localeCompare(b.number,'de',{numeric:true}));
 }
+// Aufmaße merged into one invoice travel with the leading one.
+export const invoiceLines=packet=>packet.includes?.length?aggregate([packet,...packet.includes].flatMap(p=>p.lines)):packet.lines;
+export function invoiceSpan(packet) {
+  const all=[packet,...packet.includes??[]];
+  return {fromWeek:all.map(p=>p.fromWeek).sort()[0],toWeek:all.map(p=>p.toWeek).sort().at(-1)};
+}
 export function compareLines(previous, added) {
   const groups = new Map();
   for (const [type, lines] of [['prior',previous],['added',added]]) for (const line of aggregate(lines)) {

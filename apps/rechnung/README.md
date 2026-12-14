@@ -31,8 +31,9 @@ Workers Builds on `main` with root directory `apps/rechnung`. The build applies 
 Customer mails go out through Resend. Set the secret `RESEND_API_KEY` on the Worker
 (`pnpm wrangler secret put RESEND_API_KEY`); the sender must be an address of the verified domain dasoluft.com
 and is set under Einstellungen together with the sender name. Customer replies reach that mailbox.
-Reading the mailbox (IMAP) and optional reading of returned documents use the bridge in `integration/bridge.py`
-(`MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `OCR_BRIDGE_URL`, `OCR_BRIDGE_TOKEN`) and are not connected yet.
+With an IMAP server set, the mailbox is read every 15 minutes. Reading returned documents uses the AI access
+stored under Einstellungen. It is shared with the Admin Dashboard through the `DocumentAi` service binding.
+The bridge in `integration/bridge.py` (`MAIL_BRIDGE_URL`, `OCR_BRIDGE_URL` and their tokens) is only a fallback.
 
 ## Review period
 

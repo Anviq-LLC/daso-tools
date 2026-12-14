@@ -32,6 +32,7 @@ async function login(io,{security,user,password,hostname}) {
     await command(io,'AUTH LOGIN',[334]);await command(io,b64(user),[334]);
     await command(io,b64(password),[235]).catch(denied);
   }
+  return hello.text;
 }
 
 export async function checkSmtp(io,options) {
@@ -39,11 +40,13 @@ export async function checkSmtp(io,options) {
 }
 
 // Sends one prepared message. submitted() runs once before the message body goes out.
-export async function sendSmtp(io,{security,user,password,sender,recipients,message,hostname='daso.local'},submitted=()=>{}) {
+export async function sendSmtp(io,{security,user,password,sender,recipients,message,receipt=false,hostname='daso.local'},submitted=()=>{}) {
   try {
-    await login(io,{security,user,password,hostname});
+    const hello=await login(io,{security,user,password,hostname});
+    // delivery confirmation, where the server offers it
+    const notify=receipt&&/^250[ -]DSN\b/im.test(hello)?' NOTIFY=SUCCESS,FAILURE':'';
     await command(io,'MAIL FROM:<'+sender+'>',[250]);
-    for (const to of recipients) await command(io,'RCPT TO:<'+to+'>',[250,251]);
+    for (const to of recipients) await command(io,'RCPT TO:<'+to+'>'+notify,[250,251]);
     await command(io,'DATA',[354]);
     const body=new TextDecoder('latin1').decode(message).replace(/\r\n\./g,'\r\n..').replace(/^\./,'..');
     await submitted();

@@ -46,3 +46,14 @@ test('result is cached for five minutes in the state table', async () => {
   assert.match(queries[0], /SELECT/);
   assert.doesNotMatch(queries[0], /INSERT|UPDATE|DELETE/i);
 });
+
+test('linked Mehraufwand adds revenue but no second set of worked hours', () => {
+  const child = rec('report', { ...JSON.parse(report('ready').data), id: 'r2', parentReportId: 'r1', kind: 'extra' });
+  const [row] = buildExport([rec('project', project), report('ready'), child], ['Uniq'], '2026-12-01T10:00:00Z').rows;
+  assert.equal(row.minutes, 960);
+  assert.equal(row.revenueCents, 60_000);
+  assert.equal(row.persons, 2);
+  assert.equal(row.costCents, 64_000, 'cost is left as recorded');
+  const [alone] = buildExport([rec('project', project), rec('report', { ...JSON.parse(child.data), parentReportId: 'gone' })], ['Uniq'], 'now').rows;
+  assert.equal(alone.minutes, 960, 'without its Aufmaß the hours still count');
+});

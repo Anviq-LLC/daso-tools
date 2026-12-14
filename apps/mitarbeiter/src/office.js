@@ -9,11 +9,22 @@ export function validDay(s) {
   return DAY.test(s) && !isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 }
 
+// Public holidays of Rheinland-Pfalz, as in the Einteilung.
+function isHoliday(day) {
+  const y = +day.slice(0, 4), a = y % 19, b = Math.floor(y / 100), c = y % 100, f = Math.floor((b + 8) / 25);
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - f + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const easter = Date.UTC(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+  const moving = [-2, 1, 39, 50, 60].map((n) => new Date(easter + n * 86400000).toISOString().slice(5, 10));
+  return ['01-01', '05-01', '10-03', '11-01', '12-25', '12-26', ...moving].includes(day.slice(5));
+}
+
 export function workdays(start, end) {
   const days = [];
   for (let t = Date.parse(start); t <= Date.parse(end) && days.length < 400; t += 86400000) {
     const wd = new Date(t).getUTCDay();
-    if (wd !== 0 && wd !== 6) days.push(new Date(t).toISOString().slice(0, 10));
+    const day = new Date(t).toISOString().slice(0, 10);
+    if (wd !== 0 && wd !== 6 && !isHoliday(day)) days.push(day);
   }
   return days;
 }

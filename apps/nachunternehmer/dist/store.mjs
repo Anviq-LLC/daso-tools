@@ -10,7 +10,7 @@ export async function loadRemote() {
   const j = await res.json();
   remote = true;
   token = j.token;
-  return { state: j.state, mode: j.mode || 'full', flow: j.flow, canTransfer: !!j.canTransfer };
+  return { state: j.state, mode: j.mode || 'full', flow: j.flow, canTransfer: !!j.canTransfer, userName: j.userName || '' };
 }
 
 // Ratings have their own save path, so rating someone never changes the token of the main state.

@@ -187,7 +187,7 @@ export default {
       if (request.method === 'GET') {
         const { state, token } = await loadState(env.DB), { state: ratings } = await loadRow(env.DB, 'ratings');
         const { state: flow } = await loadRow(env.DB, 'flow');
-        return json({ mode: 'full', state: withRatings(state, ratings || {}), token, flow: flow || { sheets: {}, transfers: {} }, canTransfer: !!await payerName(env, email) });
+        return json({ mode: 'full', state: withRatings(state, ratings || {}), token, flow: flow || { sheets: {}, transfers: {} }, canTransfer: !!await payerName(env, email), userName: await payerName(env, email) });
       }
       if (request.method === 'PUT') {
         const text = await request.text();

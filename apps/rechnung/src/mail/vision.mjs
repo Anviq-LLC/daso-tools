@@ -43,16 +43,19 @@ export async function listModels({provider,key,baseUrl,fetcher=fetch}) {
   return [...new Set(names)].sort().slice(0,500);
 }
 
-export async function readDocument({provider,key,model,baseUrl,fetcher=fetch},{attachment,positions}) {
+export const readDocument=(settings,{attachment,positions})=>askModel(settings,{attachment,text:JSON.stringify(positions),instruction:INSTRUCTION,schema:SCHEMA,name:'aufmasskorrekturen'});
+
+// One document plus a text, answered as JSON matching the schema.
+export async function askModel({provider,key,model,baseUrl,fetcher=fetch},{attachment,text:list,instruction,schema,name:answer='antwort'}) {
   const spec=PROVIDERS[provider];
   if (!spec||!key) throw failure('Der Lesedienst ist noch nicht eingerichtet.');
   if (provider==='custom'&&!/^https:\/\//.test(baseUrl||'')) throw failure('Bitte die HTTPS-Adresse des Anbieters eintragen.');
   if (!model&&!spec.model) throw failure('Bitte ein Modell eintragen.');
-  const {type,name,content}=attachment, pdf=type==='application/pdf', list=JSON.stringify(positions);
+  const {type,name,content}=attachment, pdf=type==='application/pdf';
   model=model||spec.model;
   if (provider==='anthropic') {
     const data=await call(fetcher,'https://api.anthropic.com/v1/messages',{'x-api-key':key,'anthropic-version':'2023-06-01'},{
-      model,max_tokens:8000,system:INSTRUCTION,tools:[{name:'report',description:'Erkannte Korrekturen',input_schema:SCHEMA}],tool_choice:{type:'tool',name:'report'},
+      model,max_tokens:16000,system:instruction,tools:[{name:'report',description:'Ergebnis',input_schema:schema}],tool_choice:{type:'tool',name:'report'},
       messages:[{role:'user',content:[{type:pdf?'document':'image',source:{type:'base64',media_type:type,data:content}},{type:'text',text:list}]}]});
     const block=data.content?.find(item=>item.type==='tool_use');
     if (!block) throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');
@@ -61,9 +64,9 @@ export async function readDocument({provider,key,model,baseUrl,fetcher=fetch},{a
   const uri='data:'+type+';base64,'+content;
   if (provider==='openai') {
     const data=await call(fetcher,'https://api.openai.com/v1/responses',{Authorization:'Bearer '+key},{
-      model,store:false,instructions:INSTRUCTION,
+      model,store:false,instructions:instruction,
       input:[{role:'user',content:[pdf?{type:'input_file',filename:name,file_data:uri}:{type:'input_image',image_url:uri,detail:'high'},{type:'input_text',text:list}]}],
-      text:{format:{type:'json_schema',name:'aufmasskorrekturen',strict:true,schema:SCHEMA}}});
+      text:{format:{type:'json_schema',name:answer,strict:true,schema}}});
     const text=data.output?.flatMap(o=>o.content??[]).find(c=>c.type==='output_text')?.text;
     if (!text) throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');
     return parse(text);
@@ -72,9 +75,9 @@ export async function readDocument({provider,key,model,baseUrl,fetcher=fetch},{a
   if (pdf&&!custom) throw failure('Grok liest keine PDF-Dateien. Bitte ein Foto verwenden oder Claude oder ChatGPT wählen.');
   const url=custom?baseUrl.replace(/\/+$/,'')+'/chat/completions':'https://api.x.ai/v1/chat/completions';
   const data=await call(fetcher,url,{Authorization:'Bearer '+key},{
-    model,messages:[{role:'system',content:INSTRUCTION+(custom?' Antworte ausschließlich als JSON nach diesem Schema: '+JSON.stringify(SCHEMA):'')},
+    model,messages:[{role:'system',content:instruction+(custom?' Antworte ausschließlich als JSON nach diesem Schema: '+JSON.stringify(schema):'')},
       {role:'user',content:[pdf?{type:'file',file:{filename:name,file_data:uri}}:{type:'image_url',image_url:{url:uri,detail:'high'}},{type:'text',text:list}]}],
-    response_format:custom?{type:'json_object'}:{type:'json_schema',json_schema:{name:'aufmasskorrekturen',strict:true,schema:SCHEMA}}});
+    response_format:custom?{type:'json_object'}:{type:'json_schema',json_schema:{name:answer,strict:true,schema}}});
   const text=data.choices?.[0]?.message?.content;
   if (!text) throw failure('Der Lesedienst hat keine auswertbare Antwort geliefert.');
   return parse(text);

@@ -18,11 +18,11 @@ const hasMessageId=async(imap,folder,id)=>{await imap.select(folder,true);return
 export async function sendAndFile({open,settings,password,mail,project}) {
   const domain=settings.sender.split('@')[1];
   const messageId='<av.'+mail.key.replace(/[^a-zA-Z0-9_-]/g,'_')+'@'+domain+'>';
-  const message=buildMessage({from:settings.sender,fromName:settings.senderName,to:mail.to,cc:mail.cc,subject:mail.subject,text:mail.text,attachments:mail.attachments,messageId});
+  const message=buildMessage({from:settings.sender,fromName:settings.senderName,to:mail.to,cc:mail.cc,subject:mail.subject,text:mail.text,attachments:mail.attachments,messageId,receipt:mail.receipt});
   if (message.length>(settings.messageLimit??36_000_000)) throw Object.assign(new Error('size'),{userMessage:'Die E-Mail ist zu groß. Bitte die PDF-Datei in kleinere Teile aufteilen.'});
   const io=await open({host:settings.smtpHost,port:settings.smtpPort,security:settings.smtpSecurity});
   await sendSmtp(io,{host:settings.smtpHost,security:settings.smtpSecurity,user:settings.smtpUser||settings.sender,password,sender:settings.sender,
-    recipients:[...mail.to,...(mail.cc??[])],message},mail.submitted);
+    recipients:[...mail.to,...(mail.cc??[])],message,receipt:mail.receipt},mail.submitted);
   let filed=true;
   if (project&&settings.imapHost) {
     try {
@@ -38,6 +38,16 @@ export async function sendAndFile({open,settings,password,mail,project}) {
 }
 
 // Reads recent mail for the pending batches, files replies in the project folder and returns the new ones.
+// Read and delivery confirmations are not replies from the customer.
+export function receiptOf(mail,raw) {
+  const type=mail.headers?.find(header=>header.key==='content-type')?.value??'';
+  if (!/multipart\/report/i.test(type)) return null;
+  const source=typeof raw==='string'?raw:new TextDecoder('latin1').decode(raw);
+  if (/disposition-notification/i.test(type)) return {kind:'read',source};
+  const action=source.match(/^Action:\s*(\w+)/im)?.[1]?.toLowerCase();
+  return {kind:action==='failed'?'failed':action==='delayed'?'delayed':'delivered',source};
+}
+
 export async function readReplies({open,settings,password,batches}) {
   const imap=await openImap(await open({host:settings.imapHost,port:settings.imapPort,security:settings.imapSecurity}),{security:settings.imapSecurity,user:settings.imapUser||settings.sender,password});
   const messages=[];let unmatched=0,bytesLeft=16_000_000;
@@ -52,6 +62,13 @@ export async function readReplies({open,settings,password,batches}) {
       if (!raw) continue;
       const mail=await PostalMime.parse(raw);
       const sender=(mail.from?.address||'').toLowerCase();
+      const receipt=receiptOf(mail,raw);
+      if (receipt) {
+        const batch=batches.find(item=>item.messageIds.some(id=>receipt.source.includes(id)));
+        const id=mail.messageId||'imap:'+uid;
+        if (batch&&receipt.kind!=='delayed'&&!batch.knownReplies.includes(id)) messages.push({id,packetId:batch.id,receipt:receipt.kind,sender,receivedAt:mail.date?new Date(mail.date).toISOString():new Date().toISOString()});
+        continue;
+      }
       if (sender===settings.sender.toLowerCase()) continue;
       const references=(String(mail.references||'')+' '+String(mail.inReplyTo||'')).match(/<[^>]+>/g)??[];
       const subject=mail.subject||'', text=(mail.text||'').slice(0,12000);
