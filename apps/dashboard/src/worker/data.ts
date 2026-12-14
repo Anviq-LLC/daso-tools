@@ -1,5 +1,6 @@
 // Loads stored facts and assembles month and year reports.
 import type { Env, Identity } from './auth.ts';
+import { billingByReport } from './invoices.ts';
 import { can } from './auth.ts';
 import { buildMonth, daysOf, employeeYearRanking, projectYearRanking, type CostEntry, type CostType, type Wage } from '../calc/report.ts';
 import { forecastMonth, forecastYear } from '../calc/forecast.ts';
@@ -163,7 +164,7 @@ export async function yearReport(env: Env, who: Identity, year: number) {
 }
 
 // Year facts plus the planning data (manual hours, absences) merged into one calendar row per employee.
-async function employeeYear(env: Env, year: number) {
+async function employeeYear(env: Env, year: number, billing?: Awaited<ReturnType<typeof billingByReport>>) {
   const s = await loadSettings(env);
   const date = berlinToday();
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
@@ -177,12 +178,12 @@ async function employeeYear(env: Env, year: number) {
   const manual = to < from ? [] : await env.PLAN.prepare('SELECT resource_id, day, data FROM day_entries WHERE day >= ? AND day <= ?').bind(...range).all<PlanDayEntry>().then((r) => r.results).catch(() => [] as PlanDayEntry[]);
   const assignments = to < from ? [] : (await env.PLAN.prepare('SELECT resource_id, project_id, day, assignment_type FROM assignments WHERE day >= ? AND day <= ?').bind(...range).all<Assignment>()).results;
   const hours: HoursFact[] = inputs.flatMap((i) => i.hours).filter((r) => r.day >= from && r.day <= to);
-  const staff = employeeCalendarRows({ resources: f.resources.map(({ id, name, code }) => ({ id, name, code })), revenue: own, hours, manual, assignments, from, to });
+  const staff = employeeCalendarRows({ resources: f.resources.map(({ id, name, code }) => ({ id, name, code })), revenue: own, hours, manual, assignments, from, to, billing });
   return { s, date, months, from, to, own, subs, staff };
 }
 
 export async function employeeCalendar(env: Env, year: number) {
-  return (await employeeYear(env, year)).staff;
+  return (await employeeYear(env, year, await billingByReport(env))).staff;
 }
 
 // Employees with an absence entry today (Europe/Berlin), independent of the selected period.

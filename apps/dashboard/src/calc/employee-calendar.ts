@@ -1,14 +1,16 @@
+import { billingRank, type Billing } from './billing.ts';
 import type { EmpFact } from './extract.ts';
 import { absenceFacts, readPlanDayEntry, type Assignment, type HoursFact, type PlanDayEntry } from './plan.ts';
 
 export const employeeAbsences={vacation:'U',unpaid:'UU',sick:'K'} as const;
 type AbsenceCode=keyof typeof employeeAbsences;
-export type EmployeeDay={day:string;revenue:number;hasRevenue:boolean;minutes:number|null;absence:AbsenceCode|null};
+export type EmployeeDay={day:string;revenue:number;hasRevenue:boolean;minutes:number|null;absence:AbsenceCode|null;billing?:Billing;hoursSource?:'stamp'|'manual'};
 export type EmployeeCalendarRow={id:string;name:string;code:string;days:EmployeeDay[]};
 
 export function employeeCalendarRows(input:{
   resources:{id:string;name:string;code:string}[]; revenue:EmpFact[];
   hours:HoursFact[]; manual:PlanDayEntry[]; assignments:Assignment[]; from:string;to:string;
+  billing?:Map<string,Billing>|null;
 }):EmployeeCalendarRow[]{
   const resources=new Map(input.resources.map(person=>[person.id,person]));
   const people=new Map<string,Map<string,EmployeeDay>>();
@@ -27,16 +29,21 @@ export function employeeCalendarRows(input:{
     const day=daily(row.resourceId,row.day);
     day.revenue+=row.employee;
     day.hasRevenue=true;
+    if(input.billing){
+      const state=input.billing.get(row.reportId)??'written';
+      if(!day.billing||billingRank.indexOf(state)<billingRank.indexOf(day.billing))day.billing=state;
+    }
   }
   for(const row of input.hours){
     if(!resources.has(row.resourceId)||row.travel||row.open||!Number.isFinite(row.minutes)||row.minutes<=0||!inPeriod(row.day))continue;
     const day=daily(row.resourceId,row.day);
     day.minutes=(day.minutes??0)+row.minutes;
+    day.hoursSource='stamp';
   }
   for(const row of input.manual){
     if(!resources.has(row.resource_id)||!inPeriod(row.day))continue;
     const entry=readPlanDayEntry(row);
-    if(entry)daily(row.resource_id,row.day).minutes=entry.minutes;
+    if(entry)Object.assign(daily(row.resource_id,row.day),{minutes:entry.minutes,hoursSource:'manual'});
   }
   for(const row of absenceFacts(input.assignments,null)){
     if(!resources.has(row.resourceId)||!inPeriod(row.day))continue;

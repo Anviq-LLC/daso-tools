@@ -14,7 +14,7 @@ const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
   data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
-const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['open','Offene Posten'],['settings','Einstellungen']];
+const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['projects','Projekte'],['open','Offene Posten'],['settings','Einstellungen']];
 const replyLimit=14_000_000;
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
@@ -117,6 +117,30 @@ function measurementPage() {
     (state.loading?'<div class="empty row"><span class="loader"></span> Aufmaße werden geladen …</div>':data?
     '<div class="stats"><div class="panel stat"><span>Projekte in Ansicht</span><strong>'+groups.length+'</strong></div><div class="panel stat"><span>Offene Aufmaße</span><strong>'+shown.filter(canSelect).length+'</strong></div><div class="panel stat"><span>Kundenwert in Ansicht</span><strong>'+esc(euro(shown.reduce((n,r)=>n+r.cents,0)))+'</strong></div></div>'+
     (groups.length?'<div class="stack">'+groups.map(projectCard).join('')+'</div>':empty('Für diese Auswahl sind keine Aufmaße vorhanden.')):empty('Die Aufmaße konnten nicht geladen werden.'));
+}
+// Versand groups: work to do on top, then the folders.
+const folderOf=p=>p.status==='billed'?'Archiv':p.status==='sent'||p.status==='approved'?'Versendet':'';
+const byFolder=packets=>['','Versendet','Archiv'].flatMap(name=>packets.filter(p=>folderOf(p)===name));
+function folders(packets,current) {
+  const group=name=>packets.filter(p=>folderOf(p)===name);
+  return (group('').length?packetList(group(''),current):'')+['Versendet','Archiv'].map(name=>group(name).length?
+    '<details class="details space"'+(current&&folderOf(current)===name?' open':'')+'><summary>'+name+' ('+group(name).length+')</summary>'+packetList(group(name),current)+'</details>':'').join('');
+}
+function projectCards() {
+  const cards=new Map();
+  for(const p of state.packets) (cards.get(p.projectId)??cards.set(p.projectId,[]).get(p.projectId)).push(p);
+  const table=(head,rows,none)=>rows.length?'<div class="table-wrap space"><table class="data-table"><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(cells=>'<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p class="small space">'+none+'</p>';
+  const sections=[...cards.values()].sort((a,b)=>a[0].project.name.localeCompare(b[0].project.name,'de')).map(list=>{
+    const sent=list.filter(p=>!['draft','sending'].includes(p.status)).map(p=>[esc(rangeLabel(p)),esc(p.ref),p.sentAt?date(p.sentAt):'',euro(sum(p.lines)),esc(names[p.status]??p.status)]);
+    const invoices=list.filter(p=>p.status==='billed'&&!p.mergedInto&&p.invoice).map(p=>{
+      const account=invoiceAccount(p.invoice,sum(invoiceLines(p))), span=invoiceSpan(p);
+      return [esc(p.invoice.reference),date(p.invoice.date??p.invoice.at),esc(rangeLabel(span)),euro(account.amount),euro(account.open),pill(account.status,account.status==='Bezahlt'?'ok':'warn')];
+    });
+    return '<section class="panel block"><h2>'+esc(list[0].project.name)+'</h2><h3 class="space">Aufmaße versendet</h3>'+table(['Zeitraum','Nummer','Versendet','Wert','Status'],sent,'Noch nichts versendet.')+
+      '<h3 class="space">Rechnungen</h3>'+table(['Rechnung','Datum','Zeitraum','Betrag','Offen','Status'],invoices,'Noch keine Rechnung.')+'</section>';
+  }).join('');
+  return shell('Projekte','Versendete Aufmaße und Rechnungen je Projekt mit Stand.')+
+    (state.loading?empty('Projekte werden geladen …'):sections||empty('Noch keine zusammengefassten Aufmaße.'));
 }
 function packetList(packets,current) {
   return '<div class="list">'+packets.map(p=>{
@@ -241,13 +265,14 @@ function closingView(data) {
 function packetPage(tab) {
   const invoice=tab==='invoices';
   if(invoice&&state.closing) return closingView(state.closing);
-  const packets=state.packets.filter(p=>!invoice||['approved','billed'].includes(p.status)&&!p.mergedInto);
+  const listed=state.packets.filter(p=>!invoice||['approved','billed'].includes(p.status)&&!p.mergedInto);
+  const packets=invoice?listed:byFolder(listed);
   const packet=packets.find(p=>p.id===state.focus)??packets[0];
   if(packet)state.focus=packet.id;
   return (invoice?shell('Rechnungsvorbereitung','Rechnungen und Zahlungen dokumentieren.',packet?btn('Schlussrechnung vorbereiten','open-closing'):'' ):
     shell('Versand und Rücklauf','Zusammengefasste Aufmaße versenden, Kundenrückläufe zuordnen und Korrekturen freigeben.',btn('Postfach abrufen','inbox')))+
     (state.loading?'<div class="empty row"><span class="loader"></span> Aufmaße werden geladen …</div>':packet?
-      '<div class="dual"><aside aria-label="Zusammengefasste Aufmaße">'+packetList(packets,packet)+'</aside>'+(invoice?invoiceDetail(packet):dispatchDetail(packet))+'</div>':
+      '<div class="dual"><aside aria-label="Zusammengefasste Aufmaße">'+(invoice?packetList(packets,packet):folders(packets,packet))+'</aside>'+(invoice?invoiceDetail(packet):dispatchDetail(packet))+'</div>':
       empty(invoice?'Es sind noch keine Aufmaße zur Rechnung freigegeben.':'Erstelle unter „Aufmaße“ ein zusammengefasstes Aufmaß für den Versand.'));
 }
 function securitySelect(label,name,val) {
@@ -308,7 +333,7 @@ function settingsPage() {
     '</div>';
 }
 function render() {
-  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():packetPage(state.tab);
+  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():state.tab==='projects'?projectCards():packetPage(state.tab);
   app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
