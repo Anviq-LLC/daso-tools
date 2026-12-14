@@ -107,3 +107,8 @@ test('vacation: requested by the employee, approved by an admin, becomes absence
 });
 
 test.after(() => mf.dispose());
+
+test('public holidays are not working days', () => {
+  assert.deepEqual(workdays('2026-06-03', '2026-06-05'), ['2026-06-03', '2026-06-05']);
+  assert.deepEqual(workdays('2026-12-25', '2026-12-25'), []);
+});

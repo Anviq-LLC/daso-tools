@@ -69,6 +69,17 @@ export function resolveFirm(raw: string, contractors: string[] = [], aliases: Re
   return near.length === 1 ? near[0] : null;
 }
 
+// Contractor hours of one crew on one day, from the time sheet or the entered crew hours.
+function crewHours(slice: Report, dayCount: number) {
+  const sheet = isTimeReport(slice) ? slice.timeSheet : undefined;
+  const contractorIds = new Set(sheet ? timeWorkers(slice).map((worker) => worker.id) : []);
+  const timeEntries = (day: string) => sheet?.entries.filter((entry) => entry.date === day && contractorIds.has(entry.workerId)) ?? [];
+  const hoursOn = (d: string) => sheet
+    ? timeEntries(d).reduce((sum, entry) => sum + (workMinutes(entry) ?? 0), 0) / 60
+    : slice.teamWork!.workers.reduce((s, w) => s + (dayCount > 1 ? (w.dailyHours?.[d] ?? 0) : (w.hours ?? w.dailyHours?.[d] ?? 0)), 0);
+  return { hoursOn, timeEntries };
+}
+
 export function extract(
   data: Data, month: string | null, opts: { mode?: ApprovalMode; aliases?: Record<string, string>; contractors?: string[]; nuFirms?: NuFirm[] } = {},
 ): Extract {
@@ -89,6 +100,14 @@ export function extract(
     return raw.trim();
   };
   const unlinked = new Set<string>();
+  const reportsById = new Map(data.reports.map((r) => [r.id, r]));
+  function workedOnParent(report: Report, team: string, firm: string, day: string) {
+    const parent = report.parentReportId ? reportsById.get(report.parentReportId) : undefined;
+    if (!parent) return false;
+    const days = serviceDays((parent.date || '').slice(0, 10), (parent.endDate || parent.date || '').slice(0, 10));
+    if (!isTimeReport(parent) && !days.includes(day)) return false;
+    return crewReports(parent, 0.9).some((slice) => slice.teamWork?.code === team && firmName(slice.teamWork.company) === firm && crewHours(slice, days.length).hoursOn(day) > 0);
+  }
 
   for (const report of data.reports) {
     const proj = projects.get(report.projectId);
@@ -109,11 +128,7 @@ export function extract(
         if (work) {
           const rate = work.hourlyRate ?? 0;
           const sheet=isTimeReport(slice)?slice.timeSheet:undefined;
-          const contractorIds=new Set(sheet?timeWorkers(slice).map(worker=>worker.id):[]);
-          const timeEntries=(day:string)=>sheet?.entries.filter(entry=>entry.date===day&&contractorIds.has(entry.workerId))??[];
-          const hoursOn = (d: string) => sheet
-            ? timeEntries(d).reduce((sum,entry)=>sum+(workMinutes(entry)??0),0)/60
-            : work.workers.reduce((s, w) => s + (days.length > 1 ? (w.dailyHours?.[d] ?? 0) : (w.hours ?? w.dailyHours?.[d] ?? 0)), 0);
+          const { hoursOn, timeEntries } = crewHours(slice, days.length);
           const weights = days.length > 1 ? days.map((d) => hoursOn(d) * rate) : [1];
           const cost = reportCost(slice);
           const customer = allocate(totals.customer, weights);
@@ -127,7 +142,8 @@ export function extract(
             out.sub.push({
               day: d, projectId, label, firm: firmName(work.company), team: work.code, reportId: report.id,
               customer: customer[i], value: values[i], cost: costs ? costs[i] : null, heads: heads || null,
-              minutes: Math.round(hoursOn(d) * 60) || null, binding, estimated,
+              // hours of a linked Mehraufwand are already in the Aufmaß it belongs to
+              minutes: workedOnParent(report, work.code, firmName(work.company), d) ? 0 : Math.round(hoursOn(d) * 60) || null, binding, estimated,
               basis:report.kind==='timesheet'&&!report.parentReportId?'hourly':'performance',
             });
           });

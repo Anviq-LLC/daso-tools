@@ -5,11 +5,14 @@ import { replacementRevenue, weekdaysInMonth } from './time.ts';
 import { forecastRevenueBonus, forecastWageDays, forecastWorkdayRevenue } from './bonus-forecast.ts';
 import type { Day, PayrollAbsence } from '../import/plan.ts';
 import { dow, isOfficeRole } from '../import/plan.ts';
+import { holidaysRP } from '../../../dashboard/src/calc/holidays.ts';
 import { de, deEur, HOURS_WITHOUT_REVENUE_HINT, MANUAL_HOURS_HINT } from './labels.ts';
 import { MONTHLY_PAYROLL_HOURS, summarizeEmployeePay, type Inputs } from './payroll.ts';
 
 // Days listed as MM-TT count as half a working day for vacation. Editable in the settings.
 export const DEFAULT_HALF_DAYS = ['12-24', '12-31'];
+// Leave on a public holiday costs no vacation.
+export const vacationUsed = (day: string, halfDays?: readonly string[]) => (holidaysRP(+day.slice(0, 4))[day] ? 0 : vacationWeight(day, halfDays));
 export const vacationWeight = (day: string, halfDays: readonly string[] = DEFAULT_HALF_DAYS) => (halfDays.includes(day.slice(5)) ? 0.5 : 1);
 
 export type Terms = {
@@ -163,7 +166,7 @@ export function computeMonth(input: {
     for (const d of days) {
       km += d.km;
       spesen += d.mealCents;
-      if (d.reportAbsence) payrollAbsences[d.reportAbsence] += d.reportAbsence === 'vacation' ? vacationWeight(d.day, s.halfDays) : 1;
+      if (d.reportAbsence) payrollAbsences[d.reportAbsence] += d.reportAbsence === 'vacation' ? vacationUsed(d.day, s.halfDays) : 1;
       for (const k of Object.keys(cat) as (keyof typeof cat)[]) cat[k] += d.surcharge[k];
       workMin += d.workMinutes;
       travelMin += d.travelMinutes;
@@ -173,7 +176,7 @@ export function computeMonth(input: {
         if (!d.absent) overview.worked += d.workMinutes;
         overview.travel += d.travelMinutes;
         if (holidayOff) overview.holiday++;
-        else if (weekday && d.type === 'vacation') overview.vacation += vacationWeight(d.day, s.halfDays);
+        else if (weekday && d.type === 'vacation') overview.vacation += vacationUsed(d.day, s.halfDays);
         else if (weekday && d.type === 'sick') overview.sick++;
       }
       if (weekday && (d.absent || holidayOff)) {

@@ -7,7 +7,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "typecheck": "node --check src/worker/index.mjs && node --check src/worker/source.mjs && node --check src/worker/auth.mjs && node --check src/ui/main.mjs",
+    "typecheck": "node --check src/worker/index.mjs && node --check src/worker/entry.mjs && node --check src/worker/source.mjs && node --check src/worker/auth.mjs && node --check src/ui/main.mjs",
     "test": "node --import tsx --test tests/*.test.mjs",
     "build": "vite build && node scripts/assets.mjs",
     "dev": "wrangler dev --local --var DEV_IDENTITY:1 --var CF_ACCESS_AUD:",

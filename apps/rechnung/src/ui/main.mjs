@@ -4,10 +4,10 @@ import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
 import './style.css';
 import {assemble,cumulativePdf,pageCount,sheetLabel,signedSheetPdf,splitPdf} from '../calc/documents.mjs';
-import {defaultMeasurementWeek,euro,imapMailbox,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
+import {defaultMeasurementWeek,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {entryLabels,invoiceAccount} from '../calc/invoice-account.mjs';
 import {addWorkdays} from '../calc/review.mjs';
-import {makePacket} from '../../../aufmass/lib/pdf.ts';
+import {makeOverview,makePacket} from '../../../aufmass/lib/pdf.ts';
 import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 
 const initialWeek=defaultMeasurementWeek();
@@ -120,10 +120,11 @@ function measurementPage() {
 }
 function packetList(packets,current) {
   return '<div class="list">'+packets.map(p=>{
-    const account=state.tab==='invoices'&&p.status==='billed'?invoiceAccount(p.invoice,sum(p.lines)):null;
+    const lines=state.tab==='invoices'?invoiceLines(p):p.lines;
+    const account=state.tab==='invoices'&&p.status==='billed'&&p.invoice?invoiceAccount(p.invoice,sum(lines)):null;
     const label=account?.status??names[p.status]??p.status;
     const color=account?(account.status==='Bezahlt'?'ok':'warn'):p.status==='billed'||p.status==='approved'?'ok':p.status==='corrected'||p.status==='received'?'warn':'purple';
-    return '<button class="packet-choice '+(p.id===current?.id?'active':'')+'" type="button" data-action="focus" data-id="'+p.id+'"><div class="row spread"><strong>'+esc(rangeLabel(p))+'</strong>'+pill(label,color)+'</div><span>'+esc(p.project.name)+'</span><span class="small">'+esc(euro(account?.amount??sum(p.lines))+(p.sentAt&&state.tab==='dispatch'?' · versendet '+date(p.sentAt):''))+'</span></button>';
+    return '<button class="packet-choice '+(p.id===current?.id?'active':'')+'" type="button" data-action="focus" data-id="'+p.id+'"><div class="row spread"><strong>'+esc(rangeLabel(p))+'</strong>'+pill(label,color)+'</div><span>'+esc(p.project.name)+'</span><span class="small">'+esc(euro(account?.amount??sum(lines))+(p.sentAt&&state.tab==='dispatch'?' · versendet '+date(p.sentAt):''))+'</span></button>';
   }).join('')+'</div>';
 }
 function correctionRows(p) {
@@ -167,8 +168,8 @@ function dispatchDetail(p) {
     '<details class="details"><summary>Rücklauf manuell einlesen</summary><form data-form="reply" class="stack"><label>PDF oder Fotos<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+
     '<p class="small">Große PDFs über '+mb(replyLimit)+' teilt das Tool beim Hochladen selbst in mehrere Dateien auf. Eine Obergrenze für den gesamten Rücklauf gibt es nicht.</p>'+
     fieldText('Vermerk','note','','rows="2"')+'<div><button class="btn">Rücklauf speichern</button></div></form></details>'+
-    (['sent','received'].includes(p.status)?'<div class="row">'+btn('Ohne Korrektur bestätigt','status','primary','data-mode="approved"')+btn('Mit Korrektur zurück','status','','data-mode="corrected"')+'</div>':
-     p.status==='approved'?'<div class="row">'+btn('Korrektur bearbeiten','status','','data-mode="reopen-correction"')+'</div>':'')+'</section>':'';
+    (['sent','received'].includes(p.status)?'<div class="row">'+btn('Ohne Korrektur bestätigt','status','primary','data-mode="approved"')+btn('Mit Korrektur zurück','status','','data-mode="corrected"')+(p.status==='sent'?btn('Prüfzeit überschritten','status','','data-mode="expired"'):'')+'</div>':
+     p.status==='approved'?'<div class="row">'+btn('Korrektur bearbeiten','status','','data-mode="reopen-correction"')+(p.expired?btn('Fristablauf zurücknehmen','status','ghost','data-mode="undo-expired"'):'')+'</div>':'')+'</section>':'';
   const review=p.status==='corrected'?'<section class="section"><h3>Freigabe beim Obermonteur</h3>'+
     (p.reviewForwardedAt?'<p class="small">'+esc('Anfrage versendet am '+date(p.reviewForwardedAt))+'</p>':'<form class="field-grid" data-form="forward">'+field('An Obermonteur','foremanEmail',p.project.foremanEmail,'required')+field('CC','cc','','placeholder="Optional"')+'<div><button class="btn">Freigabe anfragen</button></div></form>')+'</section>':'';
   return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(rangeLabel(p)+' · '+p.project.name)+'</h2>'+pill(names[p.status]||p.status,p.status==='approved'||p.status==='billed'?'ok':'purple')+'</div><p class="small">'+esc('Zusammengefasstes Aufmaß · '+periodLabel(p)+' · '+p.reportIds.length+' Aufmaß(e)'+(p.signedSheets?.length?' · '+p.signedSheets.length+' vorab unterschrieben':'')+' · '+p.ref)+'</p><strong>'+esc(euro(sum(p.lines)))+'</strong></div>'+
@@ -178,7 +179,7 @@ function dispatchDetail(p) {
 const amountInput=cents=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
 const amountField=(label,name,value='',extra='')=>field(label,name,value,'inputmode="decimal" '+extra);
 function invoiceLedger(p) {
-  const invoice=p.invoice, entries=invoice.entries??[], account=invoiceAccount(invoice,sum(p.lines));
+  const invoice=p.invoice, entries=invoice.entries??[], account=invoiceAccount(invoice,sum(invoiceLines(p)));
   const dated=invoice.date??invoice.at.slice(0,10);
   const stats=[['Rechnungsbetrag',account.amount],['Bezahlt',account.paid],['Skonto',account.discount],['Sicherheit offen',account.held],['Offener Fehlbetrag',account.open]];
   return '<section class="section"><div class="row spread"><h3>Rechnung '+esc(invoice.reference)+' · '+esc(date(dated))+'</h3>'+pill(account.status,account.status==='Bezahlt'?'ok':'warn')+'</div>'+
@@ -198,11 +199,17 @@ function invoiceLedger(p) {
 }
 const invoiceRecipient=id=>'<p class="small">'+esc(state.invoiceTo[id]?'Rechnung an: '+state.invoiceTo[id]:'Keine Rechnungs-E-Mail in der Einteilung hinterlegt.')+'</p>';
 function invoiceDetail(p) {
-  const rows=p.lines.map(r=>'<tr><td>'+esc(r.number)+'</td><td class="num">'+esc(quantity(r.quantity))+'</td><td>'+esc(r.description)+'</td><td>'+esc(r.unit)+'</td><td class="num">'+esc(euro(r.price))+'</td><td class="num">'+esc(euro(r.value))+'</td></tr>').join('');
-  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(p.project.name)+'</h2>'+pill(names[p.status],'ok')+'</div><p class="small">'+esc(rangeLabel(p)+' · '+(p.project.orderNumber?'Bestellung '+p.project.orderNumber+' · ':'')+p.ref)+'</p>'+invoiceRecipient(p.projectId)+'</div>'+
+  const lines=invoiceLines(p);
+  const others=p.status==='approved'?state.packets.filter(o=>o.id!==p.id&&o.projectId===p.projectId&&o.status==='approved'&&!o.mergedInto&&!o.includes):[];
+  const merge=(p.includes?'<p class="small space">'+esc('Enthält auch: '+p.includes.map(i=>i.ref+' ('+rangeLabel(i)+')').join(', '))+(p.status==='approved'?' '+btn('Zusammenführung aufheben','status','mini','data-mode="unmerge"'):'')+'</p>':'')+
+    (others.length?'<form data-form="merge" class="stack space"><h3>Weitere freigegebene Aufmaße dieser Baustelle</h3>'+
+      others.map(o=>'<label class="check"><input type="checkbox" name="ids" value="'+o.id+'">'+esc(o.ref+' · '+rangeLabel(o)+' · '+euro(sum(o.lines)))+'</label>').join('')+
+      '<div><button class="btn">Zu einer Rechnung zusammenführen</button></div></form>':'');
+  const rows=lines.map(r=>'<tr><td>'+esc(r.number)+'</td><td class="num">'+esc(quantity(r.quantity))+'</td><td>'+esc(r.description)+'</td><td>'+esc(r.unit)+'</td><td class="num">'+esc(euro(r.price))+'</td><td class="num">'+esc(euro(r.value))+'</td></tr>').join('');
+  return '<section class="panel block"><div class="detail-head"><div class="row spread"><h2>'+esc(p.project.name)+'</h2>'+pill(names[p.status],'ok')+'</div><p class="small">'+esc(rangeLabel(invoiceSpan(p))+' · '+(p.project.orderNumber?'Bestellung '+p.project.orderNumber+' · ':'')+p.ref)+'</p>'+invoiceRecipient(p.projectId)+'</div>'+merge+
     '<div class="row space">'+btn('PDF ansehen','preview','','data-url="'+pathFor(p,'invoice.pdf')+'" data-name="Rechnungsvorbereitung"')+
     link('PDF',pathFor(p,'invoice.pdf')+'?download=1','','download')+link('CSV',pathFor(p,'invoice.csv'),'','download')+link('Excel',pathFor(p,'invoice.xlsx'),'','download')+'</div>'+
-    '<div class="table-wrap space"><table class="data-table"><thead><tr><th>Artikelnummer</th><th class="num">Menge</th><th>Bezeichnung</th><th>ME</th><th class="num">Einzelpreis</th><th class="num">Gesamtpreis</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th colspan="5">Rechnungswert netto</th><th class="num">'+esc(euro(sum(p.lines)))+'</th></tr></tfoot></table></div>'+
+    '<div class="table-wrap space"><table class="data-table"><thead><tr><th>Artikelnummer</th><th class="num">Menge</th><th>Bezeichnung</th><th>ME</th><th class="num">Einzelpreis</th><th class="num">Gesamtpreis</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th colspan="5">Rechnungswert netto</th><th class="num">'+esc(euro(sum(lines)))+'</th></tr></tfoot></table></div>'+
     (p.status==='billed'?invoiceLedger(p):'<form data-form="billed" class="field-grid">'+field('Rechnungsnummer','note','','required')+
       field('Rechnungsdatum','date',today(),'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount','','placeholder="Optional · Aufmaß netto als Vorgabe"')+
       '<div class="wide"><button class="btn primary">Als abgerechnet markieren</button></div></form>')+'</section>';
@@ -234,7 +241,7 @@ function closingView(data) {
 function packetPage(tab) {
   const invoice=tab==='invoices';
   if(invoice&&state.closing) return closingView(state.closing);
-  const packets=state.packets.filter(p=>!invoice||['approved','billed'].includes(p.status));
+  const packets=state.packets.filter(p=>!invoice||['approved','billed'].includes(p.status)&&!p.mergedInto);
   const packet=packets.find(p=>p.id===state.focus)??packets[0];
   if(packet)state.focus=packet.id;
   return (invoice?shell('Rechnungsvorbereitung','Rechnungen und Zahlungen dokumentieren.',packet?btn('Schlussrechnung vorbereiten','open-closing'):'' ):
@@ -291,9 +298,9 @@ function settingsPage() {
     '<p class="small">Die Prüfzeit zählt Werktage ohne Wochenende und Feiertage in Rheinland-Pfalz. Beim Versand wird der zuletzt eingegebene Wert vorgeschlagen und lässt sich dort ändern. Ohne Haken erscheint die fällige Erinnerung unter Offene Posten und wird auf Knopfdruck gesendet.</p>'+
     '<form class="field-grid" data-form="review-text">'+[['send','Text Versand an den Kunden'],['reminder','Text Erinnerung bei fehlendem Rücklauf']].map(([k,l])=>fieldText(l,k,s.reviewTexts?.[k]??'','rows="10"')).join('')+'<p class="small wide">Versand: {zeitraum}, {obermonteur}, {frist}, {tage}. Erinnerung: {zeitraum}, {projekt}, {gesendet}, {frist}, {neuefrist}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><h2>Mahnwesen</h2><form class="field-grid" data-form="dunning">'+field('Zahlungsziel (Tage)','dueDays',s.dunning?.dueDays??14,'type="number" min="0" required')+field('Zahlungserinnerung (Tage nach Fälligkeit)','reminderAfter',s.dunning?.reminderAfter??7,'type="number" min="0" required')+field('1. Mahnung (Tage nach Fälligkeit)','firstAfter',s.dunning?.firstAfter??21,'type="number" min="0" required')+field('2. Mahnung (Tage nach Fälligkeit)','secondAfter',s.dunning?.secondAfter??35,'type="number" min="0" required')+'<div class="row wide"><button class="btn primary">Speichern</button></div></form><p class="small">Fällige Stufen werden unter Offene Posten angezeigt und auf Knopfdruck an die Rechnungsadresse des Projekts gesendet.</p>'+
-    '<form class="field-grid" data-form="dunning-text">'+[['reminder','Text Zahlungserinnerung'],['first','Text 1. Mahnung'],['second','Text 2. Mahnung']].map(([k,l])=>fieldText(l,k,s.dunningTexts?.[k]??'','rows="6"')).join('')+'<p class="small wide">Platzhalter: {projekt}, {rechnung}, {betrag}, {faellig}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
+    '<form class="field-grid" data-form="dunning-text">'+[['reminder','Text Zahlungserinnerung'],['first','Text 1. Mahnung'],['second','Text 2. Mahnung']].map(([k,l])=>fieldText(l,k,s.dunningTexts?.[k]??'','rows="6"')).join('')+'<p class="small wide">Platzhalter: {projekt}, {rechnung}, {betrag}, {faellig}, {frist} (neue Frist, 7 Tage, nie Wochenende oder Feiertag). Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Texte speichern</button></div></form></section>'+
     '<section class="panel block"><div class="row spread space"><h2>Rücklauf-Erkennung</h2>'+pill(s.ocr?'Lesedienst verbunden':'Lesedienst ausstehend',s.ocr?'ok':'warn')+'</div>'+
-    '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs. Mit „Eigener Anbieter“ funktioniert jeder Dienst mit OpenAI-kompatibler Schnittstelle (zum Beispiel Gemini, Mistral oder OpenRouter): Adresse, Modell und Schlüssel eintragen.</p>'+
+    '<p class="small space">Liest korrigierte Aufmaße (PDF, Foto, Handschrift) und schlägt Änderungen an den Positionen vor. Der Zugang läuft über einen API-Schlüssel des gewählten Anbieters und gilt für alle Daso-Tools; er lässt sich auch im Admin-Dashboard unter Einstellungen ändern. Ein normales Konto-Login bei ChatGPT, Claude oder Grok lässt sich dafür nicht verwenden. Grok liest nur Fotos, keine PDFs. Mit „Eigener Anbieter“ funktioniert jeder Dienst mit OpenAI-kompatibler Schnittstelle (zum Beispiel Gemini, Mistral oder OpenRouter): Adresse, Modell und Schlüssel eintragen.</p>'+
     '<form class="field-grid" data-form="vision">'+providerSelect(s.providers,v.provider)+field('Modell (leer = Standard)','model',v.model,'list="model-list" autocomplete="off" placeholder="'+esc(s.providers[v.provider]?.model??'')+'"')+'<datalist id="model-list">'+(state.models??[]).map(name=>'<option value="'+esc(name)+'"></option>').join('')+'</datalist>'+
     keyField('anthropic','Claude')+keyField('openai','ChatGPT')+keyField('xai','Grok')+
     field('Eigener Anbieter: Adresse','baseUrl',v.baseUrl,'placeholder="https://api.beispiel.de/v1"')+keyField('custom','Eigener Anbieter')+
@@ -458,7 +465,7 @@ async function prepare(projectId) {
     notify('PDFs werden zusammengeführt …');
     await delay();
     // Without a limit set the summary is cut into parts of at most 20 MB so every mail stays deliverable.
-    const parts=await assemble(await cumulativePdf(packet,sheets),originals,(limit||20)*1e6);
+    const parts=await assemble(await cumulativePdf(packet,sheets,table=>makeOverview(project,company,table)),originals,(limit||20)*1e6);
     if(parts.some(p=>p.length>24_000_000))throw new Error('Das zusammengefasste Aufmaß enthält eine PDF über 24 MB. Bitte ein kleineres Split-Limit einstellen.');
     const form=new FormData();
     form.append('selection',JSON.stringify({...input,reportIds:packet.reportIds}));
@@ -572,6 +579,7 @@ app.addEventListener('click',event=>{
     if(action==='status'){
       if(mode==='historical'&&!confirm('Versand für dieses Aufmaß dokumentieren?'))return;
       if(mode==='unbill'&&!confirm('Abrechnung für dieses Aufmaß wieder öffnen?'))return;
+      if(mode==='expired'&&!confirm('Prüfzeit und Nachfrist sind ohne Rücklauf verstrichen? Jedes Aufmaßblatt wird als vollständig akzeptiert gekennzeichnet und zur Rechnung freigegeben.'))return;
       await status(p,mode);
     }
     if(action==='drop'&&confirm('Diesen Entwurf auflösen und die Aufmaße wieder zur Auswahl freigeben?')){
@@ -583,7 +591,7 @@ app.addEventListener('click',event=>{
       const ledger=app.querySelector('#booking'), form=ledger.querySelector('form');
       ledger.open=true;
       form.elements.type.value='payment';
-      form.elements.amount.value=amountInput(invoiceAccount(p.invoice,sum(p.lines)).open);
+      form.elements.amount.value=amountInput(invoiceAccount(p.invoice,sum(invoiceLines(p))).open);
       form.elements.date.focus();
     }
     if(action==='void-booking'&&confirm('Diese Buchung stornieren?')){
@@ -662,6 +670,11 @@ app.addEventListener('submit',event=>{
     if(tab==='forward')await status(p,'forward',data);
     if(tab==='correction')await status(p,event.submitter.value,{note:data.note,lines:collectCorrections()});
     if(tab==='billed')await status(p,'billed',data);
+    if(tab==='merge'){
+      const ids=new FormData(form).getAll('ids');
+      if(!ids.length)throw new Error('Bitte mindestens ein weiteres Aufmaß auswählen.');
+      await status(p,'merge',{ids});await loadTab(false);notify('Aufmaße zu einer Rechnung zusammengeführt.');
+    }
     if(tab==='invoice-details'||tab==='booking') {
       if(tab==='booking') form.dataset.bookingId??=crypto.randomUUID();
       const update={...data,action:tab==='booking'?'book':'details',id:form.dataset.bookingId};

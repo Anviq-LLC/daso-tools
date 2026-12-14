@@ -1,11 +1,11 @@
-import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx} from '../calc/documents.mjs';
+import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx,stampExpired} from '../calc/documents.mjs';
 import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
-import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
+import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
-import {dunningRules,dunningTexts,fillText,stageLabels} from '../calc/dunning.mjs';
+import {dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
 import {addWorkdays,fillTemplate,overdueReviews,reviewRules,reviewTexts} from '../calc/review.mjs';
 import {openSocket} from '../mail/sockets.mjs';
@@ -13,7 +13,7 @@ import {checkSmtp} from '../mail/smtp.mjs';
 import {openImap} from '../mail/imap.mjs';
 import {readReplies,sendAndFile} from '../mail/mailbox.mjs';
 import {open as unseal,seal} from '../mail/secret.mjs';
-import {PROVIDERS,listModels,readDocument} from '../mail/vision.mjs';
+import {PROVIDERS,askModel,listModels,readDocument} from '../mail/vision.mjs';
 
 const byteLimit=24_000_000;
 // Pay and cost figures the PDF export never prints; Büro staff must not receive them.
@@ -82,7 +82,8 @@ function documentResponse(body,name,type='application/pdf',download=false) {
 const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
 const subjectName=packet=>measurementSubject(packet);
 function publicPacket(packet,texts) {
-  const {delivery,parts,replies,signedSheets,...rest}=packet;
+  const {delivery,parts,replies,signedSheets,unstampedParts,...rest}=packet;
+  if(unstampedParts)rest.expired=true;
   if(packet.status==='draft'){
     rest.subject=subjectName(packet);
     rest.message=customerEmailBody(packet,texts?.send);
@@ -221,13 +222,13 @@ async function saveNewPacket(env,request,actor) {
 const nativeMail=mail=>!!(mail?.smtpHost&&mail.passwordSealed);
 const mailReady=(env,mail)=>nativeMail(mail)||!!(env.RESEND_API_KEY||(env.MAIL_BRIDGE_URL&&env.MAIL_BRIDGE_TOKEN));
 const serviceError=error=>error instanceof UserError?error:new UserError(error.userMessage||'Der Mailserver ist nicht erreichbar.',502);
-async function deliverSmtp(env,mail,{key,to,cc=[],subject,text,attachments,project}) {
+async function deliverSmtp(env,mail,{key,to,cc=[],subject,text,attachments,project,receipt}) {
   const ledger=await cfg(env,'send:'+key);
   if (ledger.status==='sent') return {messageId:ledger.messageId};
   requireThat(ledger.status!=='pending','Ein Versandversuch ist noch ungeklärt. Bitte im Postfach prüfen, ob die E-Mail angekommen ist.',409);
   const password=await unseal(env,mail.passwordSealed).catch(error=>{throw serviceError(error);});
   try {
-    const result=await sendAndFile({open:openSocket,settings:mail,password,project,mail:{key,to,cc,subject,text,attachments,submitted:()=>setCfg(env,'send:'+key,{status:'pending'})}});
+    const result=await sendAndFile({open:openSocket,settings:mail,password,project,mail:{key,to,cc,subject,text,attachments,receipt,submitted:()=>setCfg(env,'send:'+key,{status:'pending'})}});
     await setCfg(env,'send:'+key,{status:'sent',messageId:result.messageId});
     return {messageId:result.messageId};
   } catch (error) {
@@ -262,12 +263,12 @@ async function serializedFile(env,file) {
 }
 // Mail goes through the saved SMTP login, else Resend (verified dasoluft.com sender; replies go to the same mailbox), else the bridge.
 export async function deliver(env,mail,{key,to,cc,subject,text,attachments,...rest}) {
-  if (nativeMail(mail)) return deliverSmtp(env,mail,{key,to,cc,subject,text,attachments,project:rest.project});
+  if (nativeMail(mail)) return deliverSmtp(env,mail,{key,to,cc,subject,text,attachments,project:rest.project,receipt:rest.receipt});
   if (!env.RESEND_API_KEY) return bridge(env,'MAIL','/project-send',{mail,key,to,cc,subject,text,attachments,...rest});
   requireThat(/@dasoluft\.com$/i.test(mail.sender||''),'Der Absender muss eine Adresse @dasoluft.com sein.',409);
   const from=(mail.senderName||'Daso Lüftungsbau GmbH').replace(/[<>"\r\n]/g,'')+' <'+mail.sender+'>';
   const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':key},
-    body:JSON.stringify({from,to,...(cc?.length?{cc}:{}),reply_to:mail.sender,subject,text,attachments:attachments.map(({name,content})=>({filename:name,content}))}),
+    body:JSON.stringify({from,to,...(cc?.length?{cc}:{}),reply_to:mail.sender,subject,text,attachments:attachments.map(({name,content})=>({filename:name,content})),...(rest.receipt?{headers:{'Disposition-Notification-To':mail.sender}}:{})}),
     signal:AbortSignal.timeout(45000)}).catch(()=>{throw new UserError('Zeitüberschreitung beim Mailversand.',502);});
   const data=await response.json().catch(()=>({}));
   requireThat(response.ok&&data.id,data.message||'Der Mailversand meldet HTTP '+response.status+'.',502);
@@ -296,7 +297,7 @@ async function sendPacket(env,packet,input,actor) {
     if (packet.delivery.messageIds[i]) continue;
     const legacyPart=packet.parts.length===1?'':' · Teil '+(i+1)+'/'+packet.parts.length;
     const partSubject=subject.includes('['+packet.ref+']')?subject+legacyPart:packet.parts.length>1?subject+' Teil '+(i+1)+'/'+packet.parts.length:subject;
-    const result=await deliver(env,mail,{project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
+    const result=await deliver(env,mail,{receipt:true,project:{id:packet.projectId,name:packet.project.name},key:packet.id+'-part-'+(i+1),to,cc,subject:partSubject,
       text:(packet.reviewDue?fillTemplate(packet.message,{frist:deDate(packet.reviewDue),tage:String(packet.reviewDays)}):packet.message)+'\n\nAufmaß-Referenz: ['+packet.ref+']',
       attachments:[await serializedFile(env,{...file,name:partName(packet,i)})]});
     requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
@@ -322,7 +323,7 @@ async function syncMailbox(env,actor) {
   mail.imapFolder=imapMailbox(mail.imapFolder);
   const pending=(await all(env,"SELECT * FROM batches WHERE state IN ('sending','sent','received','corrected','approved')")).map(parse);
   const batches=pending.map(p=>({id:p.id,ref:p.ref,project:{id:p.projectId,name:p.project.name},
-    messageIds:p.delivery?.messageIds?.filter(Boolean)??[],knownReplies:(p.replies??[]).map(reply=>reply.id)}));
+    messageIds:p.delivery?.messageIds?.filter(Boolean)??[],knownReplies:[...p.replies??[],...p.receipts??[]].map(reply=>reply.id)}));
   const result=nativeMail(mail)
     ?await readReplies({open:openSocket,settings:mail,password:await unseal(env,mail.passwordSealed),batches}).catch(error=>{throw serviceError(error);})
     :await bridge(env,'MAIL','/project-inbox',{mail,batches});
@@ -332,6 +333,13 @@ async function syncMailbox(env,actor) {
     if (!reply.id||!allowed.has(reply.packetId)) continue;
     const packet=await record(env,reply.packetId);
     if (!packet||packet.replies?.some(r=>r.id===reply.id)) continue;
+    if (reply.receipt) {
+      if (packet.receipts?.some(r=>r.id===reply.id)) continue;
+      packet.receipts=[...packet.receipts??[],{id:reply.id,kind:reply.receipt,at:reply.receivedAt}];
+      event(packet,{read:'Lesebestätigung erhalten',delivered:'Zustellung bestätigt',failed:'Zustellung fehlgeschlagen'}[reply.receipt]??'Bestätigung erhalten','Postfach',reply.sender);
+      await updateBatch(env,packet);
+      continue;
+    }
     const attachments=[];
     for (const [i,file] of (reply.attachments??[]).slice(0,12).entries()) {
       if (typeof file.content!=='string'||file.content.length>13_500_000 || !/^\.(pdf|jpe?g|png|webp)$/i.test('.'+file.name.split('.').pop())) continue;
@@ -371,6 +379,49 @@ async function forwardReview(env,packet,input,actor) {
   event(packet,'Freigabe beim Obermonteur angefragt',actor,to.join(', '));
   return updateBatch(env,packet);
 }
+// The customer let both periods pass: the Aufmaß counts as accepted and every signature field says so.
+async function expireReview(env,packet,actor,now=today()) {
+  requireThat(packet.status==='sent'&&!packet.replies?.length,'Das geht nur, solange kein Rücklauf vorliegt.',409);
+  if (packet.reviewDue) {
+    requireThat(packet.reviewReminder,'Bitte zuerst die Erinnerung mit Nachfrist senden.',409);
+    requireThat(packet.reviewReminder.until<now,'Die Nachfrist läuft noch bis '+deDate(packet.reviewReminder.until)+'.',409);
+  }
+  const originals=[];
+  for (const file of packet.parts) {
+    const object=await env.BUCKET.get(file.key);
+    requireThat(object,'Eine Aufmaßdatei fehlt.',404);
+    originals.push(new Uint8Array(await object.arrayBuffer()));
+  }
+  const parts=[];
+  for (const [i,bytes] of (await stampExpired(originals)).entries()) {
+    const key='pakete/'+packet.id+'/fristablauf-'+i;
+    await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:'application/pdf'}});
+    parts.push({...packet.parts[i],key,size:bytes.length});
+  }
+  packet.unstampedParts=packet.parts;
+  packet.parts=parts;
+  event(packet,'Prüfzeit überschritten',actor);
+  return updateBatch(env,packet,'approved');
+}
+async function mergeInvoice(env,packet,input,actor) {
+  const ids=[...new Set(Array.isArray(input.ids)?input.ids:[])].filter(id=>id!==packet.id);
+  requireThat(packet.status==='approved'&&!packet.mergedInto&&ids.length&&ids.length<=60,'Bitte freigegebene Aufmaße auswählen.',409);
+  const members=[];
+  for (const id of ids) {
+    const member=await record(env,id);
+    requireThat(member&&member.projectId===packet.projectId&&member.status==='approved'&&!member.mergedInto&&!member.includes,
+      'Nur freigegebene Aufmaße derselben Baustelle lassen sich zusammenführen.',409);
+    members.push(member);
+  }
+  packet.includes=[...packet.includes??[],...members.map(m=>({id:m.id,ref:m.ref,fromWeek:m.fromWeek,toWeek:m.toWeek,lines:m.lines}))];
+  event(packet,'Zu einer Rechnung zusammengeführt',actor,members.map(m=>m.ref).join(', '));
+  for (const member of members) {
+    member.mergedInto=packet.id;
+    event(member,'Mit '+packet.ref+' zu einer Rechnung zusammengeführt',actor);
+    await updateBatch(env,member);
+  }
+  return updateBatch(env,packet);
+}
 async function classify(env,packet,input,actor) {
   const action=input.action;
   if (action==='historical') {
@@ -387,7 +438,33 @@ async function classify(env,packet,input,actor) {
     event(packet,'Manuelle Versandmarkierung zurückgenommen',actor);
     return updateBatch(env,packet,'draft');
   }
+  if (action==='expired') return expireReview(env,packet,actor);
+  if (action==='undo-expired') {
+    requireThat(packet.status==='approved'&&packet.unstampedParts&&!packet.includes&&!packet.mergedInto,'Der Fristablauf kann nicht zurückgenommen werden.',409);
+    const stamped=packet.parts;
+    packet.parts=packet.unstampedParts;
+    delete packet.unstampedParts;
+    event(packet,'Fristablauf zurückgenommen',actor);
+    const saved=await updateBatch(env,packet,'sent');
+    await Promise.allSettled(stamped.map(file=>env.BUCKET.delete(file.key)));
+    return saved;
+  }
+  if (action==='merge') return mergeInvoice(env,packet,input,actor);
+  if (action==='unmerge') {
+    requireThat(packet.status==='approved'&&packet.includes,'Diese Zusammenführung kann nicht aufgehoben werden.',409);
+    for (const item of packet.includes) {
+      const member=await record(env,item.id);
+      if (!member) continue;
+      delete member.mergedInto;
+      await updateBatch(env,member);
+    }
+    delete packet.includes;
+    event(packet,'Zusammenführung aufgehoben',actor);
+    return updateBatch(env,packet);
+  }
+  requireThat(!packet.mergedInto,'Dieses Aufmaß gehört zu einer gemeinsamen Rechnung. Bitte dort die Zusammenführung aufheben.',409);
   if (action==='reopen-correction') {
+    requireThat(!packet.includes,'Bitte zuerst die Zusammenführung aufheben.',409);
     requireThat(packet.status==='approved','Bitte zuerst eine vorhandene Abrechnungsmarkierung zurücknehmen.',409);
     event(packet,'Korrektur erneut geöffnet',actor);
     return updateBatch(env,packet,'corrected');
@@ -427,13 +504,19 @@ async function classify(env,packet,input,actor) {
     requireThat(action!=='unbill'||!packet.invoice?.entries?.some(entry=>!entry.voidedAt),'Bitte zuerst aktive Buchungen zu dieser Rechnung stornieren.',409);
     packet.invoice=action==='billed'?{reference,at:stamp(),date:optionalDate(input.date,'Rechnungsdatum')||today(),amount:optionalAmount(input.amount)}:null;
     event(packet,action==='billed'?'Abrechnung dokumentiert':'Abrechnungsmarkierung zurückgenommen',actor,reference);
+    for (const item of packet.includes??[]) {
+      const member=await record(env,item.id);
+      if (!member) continue;
+      event(member,action==='billed'?'Mit gemeinsamer Rechnung abgerechnet':'Abrechnungsmarkierung zurückgenommen',actor,reference);
+      await updateBatch(env,member,action==='billed'?'billed':'approved');
+    }
     return updateBatch(env,packet,action==='billed'?'billed':'approved');
   }
   throw new UserError('Die Aktion ist unbekannt.');
 }
 async function bookInvoice(env,packet,input,actor) {
   requireThat(packet.status==='billed'&&packet.invoice,'Bitte zuerst die ausgestellte Rechnung erfassen.',409);
-  const invoice=packet.invoice, net=sum(packet.lines);
+  const invoice=packet.invoice, net=sum(invoiceLines(packet));
   const entries=invoice.entries??=[];
   if(input.action==='details') {
     const reference=t(input.reference,150), day=optionalDate(input.date,'Rechnungsdatum'), amount=optionalAmount(input.amount);
@@ -487,7 +570,7 @@ async function sendDunning(env,packet,input,actor) {
   requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
   const to=validateAddresses(input.to||item.invoiceTo,true);
   const subject='Daso Lüftungsbau GmbH - '+stageLabels[item.next]+' Rechnung '+(item.reference||item.project);
-  const result=await deliver(env,mail,{key:packet.id+'-dunning-'+item.next,to,cc:[],subject,text:fillText(dunningTexts(await cfg(env,'dunningText'))[item.next],{projekt:item.project,rechnung:item.reference||'',betrag:euro(item.open),faellig:item.dueDate}),attachments:[]});
+  const result=await deliver(env,mail,{key:packet.id+'-dunning-'+item.next,to,cc:[],subject,text:fillText(dunningTexts(await cfg(env,'dunningText'))[item.next],{projekt:item.project,rechnung:item.reference||'',betrag:euro(item.open),faellig:item.dueDate,frist:deDate(letterDeadline(today()))}),attachments:[]});
   requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
   packet.invoice.dunning=[...(packet.invoice.dunning??[]),{stage:item.next,at:stamp(),actor,to}];
   event(packet,stageLabels[item.next]+' versendet',actor,to.join(', '));
@@ -532,7 +615,7 @@ async function closingData(env,projectId) {
     const proofs=(packet.replies??[]).flatMap(reply=>(reply.attachments??[]).map((attachment,i)=>({name:attachment.name,path:'/api/packets/'+packet.id+'/replies/'+encodeURIComponent(reply.id)+'/'+i})));
     return {id:packet.id,period,net,ref:packet.ref,files,proofs,
       invoice:packet.invoice?{reference:packet.invoice.reference,date:packet.invoice.date??packet.invoice.at.slice(0,10),
-        amountConfirmed:packet.invoice.amount!=null,...invoiceAccount(packet.invoice,net)}:null};
+        amountConfirmed:packet.invoice.amount!=null,...invoiceAccount(packet.invoice,sum(invoiceLines(packet)))}:null};
   });
   const totals={amount:0,paid:0,discount:0,held:0,open:0};
   for(const batch of batchesView) if(batch.invoice) for(const key of Object.keys(totals)) totals[key]+=batch.invoice[key];
@@ -599,11 +682,34 @@ async function saveVision(env,input) {
   requireThat(!baseUrl||/^https:\/\/[^\s]+$/.test(baseUrl),'Die Adresse des Anbieters muss mit https:// beginnen.');
   await setCfg(env,'vision',{provider:input.provider,model:t(input.model,80),baseUrl,keys});
 }
+const visionView=vision=>({provider:vision.provider||'anthropic',model:vision.model||'',baseUrl:vision.baseUrl||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))});
+async function visionModels(env,input) {
+  const vision=await cfg(env,'vision');
+  requireThat(input.provider in PROVIDERS,'Bitte einen Anbieter auswählen.');
+  const typed=String(input.key??'').trim(), stored=vision.keys?.[input.provider];
+  const key=typed||(stored?await unseal(env,stored).catch(error=>{throw serviceError(error);}):'');
+  return {models:await listModels({provider:input.provider,key,baseUrl:t(input.baseUrl,300)}).catch(error=>{throw serviceError(error);})};
+}
+// The other tools use the AI access stored here, over a service binding. Errors travel as data.
+export function documentAi(env) {
+  const answer=async work=>{try{return {data:await work()};}catch(error){return {error:error.userMessage||(error instanceof UserError?error.message:'Der Lesedienst ist gerade nicht erreichbar.')};}};
+  const view=async()=>({providers:PROVIDERS,vision:visionView(await cfg(env,'vision'))});
+  return {
+    settings:()=>answer(view),
+    save:input=>answer(async()=>{await saveVision(env,input);return view();}),
+    models:input=>answer(()=>visionModels(env,input)),
+    read:request=>answer(async()=>{
+      const vision=await cfg(env,'vision'), stored=vision.keys?.[vision.provider];
+      requireThat(stored,'Der Lesedienst ist noch nicht eingerichtet (Einstellungen, KI).');
+      return askModel({provider:vision.provider,key:await unseal(env,stored),model:vision.model,baseUrl:vision.baseUrl},request);
+    })
+  };
+}
 async function settingsView(env) {
   const {passwordSealed,...mail}=await cfg(env,'mail'), vision=await cfg(env,'vision'), full={...mail,passwordSealed};
   return {review:reviewRules(await cfg(env,'review')),reviewTexts:reviewTexts(await cfg(env,'reviewText')),dunning:dunningRules(await cfg(env,'dunning')),dunningTexts:dunningTexts(await cfg(env,'dunningText')),mail:{...mail,passwordSet:!!passwordSealed},mailer:mailReady(env,full),
     ocr:!!vision.keys?.[vision.provider]||bridgeReady(env,'OCR'),providers:PROVIDERS,
-    vision:{provider:vision.provider||'anthropic',model:vision.model||'',baseUrl:vision.baseUrl||'',keysSet:Object.fromEntries(Object.keys(PROVIDERS).map(id=>[id,!!vision.keys?.[id]]))}};
+    vision:visionView(vision)};
 }
 // Logs in to SMTP and IMAP with the saved settings without sending anything.
 async function testMailbox(env) {
@@ -625,13 +731,7 @@ async function api(request,env,actor) {
   if (p==='/api/open-items'&&method==='GET') return json(await openItems(env));
   if (p==='/api/settings'&&method==='GET') return json(await settingsView(env));
   if (p==='/api/settings/test'&&method==='POST') return json(await testMailbox(env));
-  if (p==='/api/settings/models'&&method==='POST') {
-    const input=await body(), vision=await cfg(env,'vision');
-    requireThat(input.provider in PROVIDERS,'Bitte einen Anbieter auswählen.');
-    const typed=String(input.key??'').trim(), stored=vision.keys?.[input.provider];
-    const key=typed||(stored?await unseal(env,stored).catch(error=>{throw serviceError(error);}):'');
-    return json({models:await listModels({provider:input.provider,key,baseUrl:t(input.baseUrl,300)}).catch(error=>{throw serviceError(error);})});
-  }
+  if (p==='/api/settings/models'&&method==='POST') return json(await visionModels(env,await body()));
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
     requireThat(['mail','dunning','dunningText','review','reviewText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
@@ -760,10 +860,12 @@ async function api(request,env,actor) {
     if(method==='GET'&&filePath) return fileObject(env,packet.replies?.find(r=>r.id===decodeURIComponent(filePath[1]))?.attachments?.[+filePath[2]],download);
     if(method==='GET'&&/^invoice\.(pdf|csv|xlsx)$/.test(action)) {
       requireThat(['approved','billed'].includes(packet.status),'Bitte zuerst den Rücklauf freigeben.',409);
-      const name='Rechnungsvorbereitung-'+safeFilename(packet.project.name)+'-'+packet.fromWeek;
-      if(action.endsWith('csv')) return documentResponse(invoiceCsv(packet),name+'.csv','text/csv; charset=utf-8',true);
-      if(action.endsWith('xlsx')) return documentResponse(invoiceXlsx(packet),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',true);
-      return documentResponse(await invoicePdf(packet),name+'.pdf','application/pdf',download);
+      requireThat(!packet.mergedInto,'Dieses Aufmaß gehört zu einer gemeinsamen Rechnung.',409);
+      const merged={...packet,...invoiceSpan(packet),lines:invoiceLines(packet)};
+      const name='Rechnungsvorbereitung-'+safeFilename(packet.project.name)+'-'+merged.fromWeek;
+      if(action.endsWith('csv')) return documentResponse(invoiceCsv(merged),name+'.csv','text/csv; charset=utf-8',true);
+      if(action.endsWith('xlsx')) return documentResponse(invoiceXlsx(merged),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',true);
+      return documentResponse(await invoicePdf(merged),name+'.pdf','application/pdf',download);
     }
   }
   throw new UserError('Die Funktion ist nicht verfügbar.',404);

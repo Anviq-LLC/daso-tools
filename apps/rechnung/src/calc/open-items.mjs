@@ -1,13 +1,13 @@
 import {invoiceAccount} from './invoice-account.mjs';
 import {dunningStatus} from './dunning.mjs';
-import {sum,weekLabel} from './model.mjs';
+import {invoiceLines,invoiceSpan,sum,weekLabel} from './model.mjs';
 
 // packets: parsed batch rows ({id,status,fromWeek,toWeek,lines,project,projectId,invoice}); projects: Map of project id to {customer,invoiceTo}.
 export function buildOpenItems(packets,projects,rules,now) {
   const items=[], pending=[];
   for(const packet of packets) {
-    const project=projects.get(packet.projectId), customer=project?.customer||'', net=sum(packet.lines);
-    const period=weekLabel(packet.fromWeek)+(packet.fromWeek===packet.toWeek?'':' bis '+weekLabel(packet.toWeek));
+    const project=projects.get(packet.projectId), customer=project?.customer||'', net=sum(invoiceLines(packet)), span=invoiceSpan(packet);
+    const period=weekLabel(span.fromWeek)+(span.fromWeek===span.toWeek?'':' bis '+weekLabel(span.toWeek));
     if(packet.status==='billed'&&packet.invoice) {
       const account=invoiceAccount(packet.invoice,net), date=packet.invoice.date??packet.invoice.at.slice(0,10);
       if(account.open<=0) continue;

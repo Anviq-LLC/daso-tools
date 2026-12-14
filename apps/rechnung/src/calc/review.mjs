@@ -39,6 +39,8 @@ export function addWorkdays(day,count) {
   return date.toISOString().slice(0,10);
 }
 export const reviewDue=addWorkdays;
+// A deadline never ends on a weekend or holiday.
+export const onWorkday=day=>addWorkdays(new Date(Date.parse(day+'T12:00:00Z')-864e5).toISOString().slice(0,10),1);
 
 // Sent Aufmaße without any reply whose review period is over and that were not reminded yet.
 export function overdueReviews(packets,now) {

@@ -1,3 +1,4 @@
+import {onWorkday} from './review.mjs';
 export const DUNNING_DEFAULTS={dueDays:14,reminderAfter:7,firstAfter:21,secondAfter:35};
 export const stageLabels={ok:'Nicht fällig',overdue:'Überfällig',reminder:'Zahlungserinnerung',first:'1. Mahnung',second:'2. Mahnung'};
 const rank=['ok','overdue','reminder','first','second'];
@@ -13,7 +14,7 @@ export function dunningRules(input={}) {
 
 // Stage is counted from the due date. `next` is the stage to send now, null when it was already sent or nothing is due.
 export function dunningStatus({date,open,today,rules=DUNNING_DEFAULTS,sent=[]}) {
-  const due=addDays(date,rules.dueDays), late=days(due,today);
+  const due=onWorkday(addDays(date,rules.dueDays)), late=days(due,today);
   const stage=open<=0?'ok':late<=0?'ok':late>=rules.secondAfter?'second':late>=rules.firstAfter?'first':late>=rules.reminderAfter?'reminder':'overdue';
   const last=sent.reduce((m,entry)=>Math.max(m,rank.indexOf(entry.stage)),-1);
   return {dueDate:due,daysOpen:days(date,today),daysOverdue:Math.max(0,late),stage,
@@ -23,7 +24,7 @@ export function dunningStatus({date,open,today,rules=DUNNING_DEFAULTS,sent=[]}) 
 const signature = '\n\nViele Grüße\nDaso Lüftungsbau GmbH';
 export const DUNNING_TEXTS = {
   reminder: 'Guten Tag,\n\nzu unserer Rechnung {rechnung} für {projekt} über {betrag} konnten wir noch keinen Zahlungseingang feststellen. Vielleicht hat sich die Zahlung mit diesem Schreiben überschnitten. Andernfalls bitten wir um Überweisung des offenen Betrags.' + signature,
-  first: 'Guten Tag,\n\ntrotz unserer Zahlungserinnerung ist die Rechnung {rechnung} für {projekt} über {betrag} weiterhin offen. Wir bitten um Zahlung innerhalb der nächsten 7 Tage.' + signature,
+  first: 'Guten Tag,\n\ntrotz unserer Zahlungserinnerung ist die Rechnung {rechnung} für {projekt} über {betrag} weiterhin offen. Wir bitten um Zahlung bis zum {frist}.' + signature,
   second: 'Guten Tag,\n\ndie Rechnung {rechnung} für {projekt} über {betrag} ist trotz Erinnerung und Mahnung weiterhin offen. Wir fordern Sie auf, den offenen Betrag umgehend zu überweisen.' + signature
 };
 export function dunningTexts(input = {}) {
@@ -31,5 +32,8 @@ export function dunningTexts(input = {}) {
   for (const key of Object.keys(texts)) if (typeof input[key] === 'string' && input[key].trim()) texts[key] = input[key].trim().slice(0, 4000);
   return texts;
 }
-// Placeholders: {projekt} {rechnung} {betrag} {faellig}
-export const fillText = (template, values) => template.replace(/\{(projekt|rechnung|betrag|faellig)\}/g, (_, key) => values[key] ?? '');
+// A new deadline given in a letter: at least 7 days, ending on a working day.
+export const letterDeadline=today=>onWorkday(addDays(today,7));
+
+// Placeholders: {projekt} {rechnung} {betrag} {faellig} {frist}
+export const fillText = (template, values) => template.replace(/\{(projekt|rechnung|betrag|faellig|frist)\}/g, (_, key) => values[key] ?? '');
