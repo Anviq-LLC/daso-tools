@@ -94,7 +94,8 @@ export function buildMonth(i: MonthInput) {
   const ids = new Set<string>([...i.emp.map((r) => r.resourceId), ...i.hours.map((h) => h.resourceId), ...credit.keys()]);
   const named = new Map(i.resources.map((r) => [r.id, r]));
   const empName = new Map(i.emp.map((r) => [r.resourceId, r.name]));
-  const employees = [...ids].map((id) => {
+  // absences are also entered for contractors, who are not employees
+  const employees = [...ids].filter((id) => named.has(id) || empName.has(id)).map((id) => {
     const rows = ownB.filter((r) => r.resourceId === id);
     const real = sum(rows.map((r) => r.employee)), customer = sum(rows.map((r) => r.customer));
     const sat = sum(rows.filter((r) => dow(r.day) === 6).map((r) => r.customer));
