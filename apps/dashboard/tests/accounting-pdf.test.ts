@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAccountingPdf } from '../src/calc/accounting-pdf.ts';
+import { parseAccountingPdf, parseBwaSheet } from '../src/calc/accounting-pdf.ts';
 import { bwaDraft, correctedBwa } from '../src/calc/accounting-edit.ts';
 import { accountingMonths, yearRevenue, type AccountingMonth } from '../src/calc/accounting-history.ts';
 import { dashboardYear } from '../src/calc/dashboard-year.ts';
@@ -75,4 +75,22 @@ test('BWA-Korrekturen übernehmen Dezimalbeträge in Monatswerte und Januar-Able
   assert.equal(accountingMonths([corrected]).get('2026-01')?.revenue,130000);
   draft[0].month='12.50';
   assert.throws(()=>correctedBwa(report,draft),/Umsatzerlöse.*Monat/);
+});
+
+test('reads a comparison BWA from a rotated page and from its spreadsheet export', () => {
+  const at = (str: string, x: number, y: number, width = 40) => ({ str, width, transform: [0, 8, -8, 0, y, x] });
+  const rotated = parseAccountingPdf([[
+    at('Kurzfristige Erfolgsrechnung mit Vorjahresvergleich', 300, 70, 200),
+    at('01.26-11.26', 140, 110, 60), at('Nov 2026', 300, 110, 60), at('Nov 2025', 400, 110, 60),
+    at('1000 Umsatzerlöse', 20, 130, 80), at('1.000,00', 160, 130), at('200,00', 320, 130), at('150,00', 420, 130),
+  ]]);
+  const sheet = parseBwaSheet([
+    ['BWA', 'Geschäftsjahr\n01.26-11.26', 'Ant. 1\nin %', 'Monat\nNov 2026', 'Monat\nNov 2025'],
+    ['1000 Umsatzerlöse', 1000, 100, 200, 150],
+  ]);
+  for (const r of [rotated, sheet!]) {
+    assert.equal(r.period, '2026-11');
+    assert.equal(r.kind, 'bwa');
+    assert.deepEqual(r.rows, [{ label: 'Umsatzerlöse', month: 20000, ytd: 100000, prior: 15000 }]);
+  }
 });

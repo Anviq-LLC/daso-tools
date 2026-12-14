@@ -16,6 +16,7 @@
     "CF_ACCESS_AUD": "a5b7cb0ef6d34e2cafeb6feafce5113891946788aa1b1b861f0b2826143a6d16"
   },
   "triggers": { "crons": ["*/15 * * * *"] },
+  "services": [{ "binding": "AI", "service": "daso-rechnungstool", "entrypoint": "DocumentAi" }],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "daso-admin-dashboard-files" }],
   "d1_databases": [
     { "binding": "DB", "database_name": "daso-admin-dashboard", "database_id": "74796d95-5ae7-4cdd-8a8b-ae14fe266968", "migrations_dir": "migrations" },

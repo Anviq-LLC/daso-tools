@@ -26,18 +26,47 @@ function euros(text:string){
   const cents=Number(groups.digits.replace(/[. ,]/g,''));
   return parentheses||groups.leading==='-'||/^[H-]$/i.test(groups.trailing??'')?-cents:cents;
 }
+const monthIndex=(name:string)=>months.includes(normalized(name))?months.indexOf(normalized(name)):short.indexOf(normalized(name));
+const periodOf=(found:RegExpMatchArray)=>found[2]+'-'+String(monthIndex(found[1])+1).padStart(2,'0');
 function periodFrom(text:string){
-  const found=text.match(new RegExp('(?:per |Erfolgsrechnung |Saldenliste )'+word,'iu'));
+  // the heading names the month; a comparison report only names it above its month column
+  const named=text.match(new RegExp('(?:per |Erfolgsrechnung |Saldenliste )'+word,'iu'));
+  const found=named&&monthIndex(named[1])>=0?named:[...text.matchAll(new RegExp(word,'giu'))].find(m=>monthIndex(m[1])>=0);
   if(!found)throw new Error('Der Berichtsmonat konnte im PDF nicht erkannt werden.');
-  const name=normalized(found[1]);
-  const month=months.includes(name)?months.indexOf(name):short.indexOf(name);
-  if(month<0)throw new Error('Der Berichtsmonat konnte im PDF nicht erkannt werden.');
-  return found[2]+'-'+String(month+1).padStart(2,'0');
+  return periodOf(found);
+}
+const rowLabel=(text:string)=>text.replace(/\s+/g,' ').trim().replace(/^\d{4} (?=\D)/,'');
+
+// The same report as a spreadsheet export: one column per period, the label in the first cell.
+export function parseBwaSheet(sheet:unknown[][]):AccountingReport|null{
+  const cell=(v:unknown)=>String(v??'').replace(/\s+/g,' ').trim();
+  const monthHead=new RegExp('^Monat '+word+'$','iu');
+  for(const [at,head]of sheet.entries()){
+    const columns=head.flatMap((v,i)=>{const m=cell(v).match(monthHead);return m&&monthIndex(m[1])>=0?[{i,period:periodOf(m)}]:[];});
+    const ytd=head.findIndex(v=>/^Geschäftsjahr /i.test(cell(v)));
+    if(!columns.length||ytd<0)continue;
+    const current=columns[0],prior=columns.find(c=>c.i!==current.i);
+    const amount=(v:unknown)=>typeof v==='number'?Math.round(v*100):typeof v==='string'?euros(v):null;
+    const rows=sheet.slice(at+1).flatMap(line=>{
+      const label=rowLabel(cell(line[0]));
+      const row={label,month:amount(line[current.i]),ytd:amount(line[ytd]),prior:prior?amount(line[prior.i]):null};
+      return label&&(row.month!==null||row.ytd!==null)?[row]:[];
+    });
+    const {revenue,...metrics}=bwaMetrics(rows);
+    if(revenue===null)throw new Error('In der BWA wurde kein eindeutiger Monatsumsatz gefunden.');
+    return {kind:'bwa',period:current.period,rows,revenue,...metrics};
+  }
+  return null;
 }
 function textRows(items:PdfTextItem[]):Row[]{
   const rows:Row[]=[];
-  const cells=items.flatMap(item=>item.str?.trim()&&item.transform?
-    [{text:item.str.trim(),x:item.transform[4],right:item.transform[4]+(item.width??0),y:item.transform[5]}]:[]);
+  const cells=items.flatMap(item=>{
+    const t=item.transform;
+    if(!item.str?.trim()||!t)return [];
+    // landscape reports are often stored as a rotated page
+    const rotated=t[1]>Math.abs(t[0]), x=rotated?t[5]:t[4], y=rotated?-t[4]:t[5];
+    return [{text:item.str.trim(),x,right:x+(item.width??0),y}];
+  });
   cells.sort((a,b)=>b.y-a.y);
   for(const cell of cells){
     const row=rows.at(-1);
@@ -89,7 +118,7 @@ function bwa(period:string,pages:Row[][]):AccountingReport{
     const monthValue=moneyAt(row,monthCell.right);
     const ytd=moneyAt(row,yearCell?.right??null),prior=moneyAt(row,priorCell?.right??null);
     const firstAmount=row.findIndex(cell=>euros(cell.text)!==null||signPattern.test(cell.text));
-    const label=firstAmount>0?row.slice(0,firstAmount).map(cell=>cell.text).join(' '):'';
+    const label=firstAmount>0?rowLabel(row.slice(0,firstAmount).map(cell=>cell.text).join(' ')):'';
     return label&&row[0].x<monthCell.x-25&&euros(label)===null&&(monthValue!==null||ytd!==null||prior!==null)
       ? [{label,month:monthValue,ytd,prior}]:[];
   }));

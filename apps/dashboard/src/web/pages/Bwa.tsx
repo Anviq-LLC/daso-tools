@@ -5,7 +5,7 @@ import { linesFromRows, pdfLines, type Line } from '../../calc/bwa.ts';
 import { readAccountingPdf } from '../accounting-pdf-read.ts';
 import { BwaTable } from './BwaTable.tsx';
 import { FileDrop } from '../FileDrop.tsx';
-import type { AccountingReport } from '../../calc/accounting-pdf.ts';
+import { parseBwaSheet, type AccountingReport } from '../../calc/accounting-pdf.ts';
 import type { Me } from '../types.ts';
 
 type Imp = { id: string; kind: string; period: string; version: number; filename: string; source_format: string; mapping_version: number; imported_by: string; imported_at: string; status: string; unmapped: number; edited_at: string | null; report?: string | null };
@@ -39,13 +39,26 @@ export function Bwa({ me, month, onChange }: { me: Me; month: string; onChange: 
     if (!f) return;
     try {
       const name = f.name.toLowerCase();
-      if (name.endsWith('.xlsx')) await send(linesFromRows(await readXlsxFile(f) as unknown[][]), f.name, 'xlsx', toB64(await f.arrayBuffer()));
-      else if (name.endsWith('.csv')) await send(linesFromRows(csvRows(await f.text())), f.name, 'csv', toB64(await f.arrayBuffer()));
+      if (name.endsWith('.xlsx') || name.endsWith('.csv')) {
+        const sheet = name.endsWith('.xlsx') ? await readXlsxFile(f) as unknown[][] : csvRows(await f.text());
+        const format = name.endsWith('.xlsx') ? 'xlsx' : 'csv', r = parseBwaSheet(sheet);
+        if (r) { setKind('bwa'); setPeriod(r.period); await send(pdfLines(r), f.name, format, toB64(await f.arrayBuffer()), { kind: 'bwa', period: r.period }, r); }
+        else await send(linesFromRows(sheet), f.name, format, toB64(await f.arrayBuffer()));
+      }
       else if (name.endsWith('.pdf')) {
-        const r = await readAccountingPdf(f);
-        setKind(r.kind); setPeriod(r.period);
-        if (r.ocr) setErr('Dieses PDF ist ein Scan und wurde per Texterkennung gelesen. Bitte alle Beträge in der Prüfmaske kontrollieren.');
-        await send(pdfLines(r), f.name, r.ocr ? 'pdf-ocr' : 'pdf', toB64(await f.arrayBuffer()), { kind: r.kind, period: r.period }, r);
+        const file = toB64(await f.arrayBuffer());
+        let r: (AccountingReport & { ocr?: boolean; ai?: boolean }) | undefined, failed: unknown;
+        try { r = await readAccountingPdf(f); } catch (x) { failed = x; }
+        // scans and unknown layouts go to the AI, the local reading stays the fallback
+        if (!r || r.ocr) {
+          setErr('Die KI liest den Bericht. Das kann eine Minute dauern.');
+          try { r = { ...(await api<{ report: AccountingReport }>('/api/bwa/read', { method: 'POST', json: { kind, name: f.name, type: 'application/pdf', file } })).report, ai: true }; }
+          catch (x) { if (!r) throw new Error(`${(failed as Error).message} ${(x as Error).message}`); }
+        }
+        const { ocr, ai, ...report } = r;
+        setKind(report.kind); setPeriod(report.period);
+        setErr(ai ? 'Mit KI gelesen. Bitte alle Beträge in der Prüfmaske kontrollieren.' : ocr ? 'Dieses PDF ist ein Scan und wurde per Texterkennung gelesen. Bitte alle Beträge in der Prüfmaske kontrollieren.' : '');
+        await send(pdfLines(report), f.name, ai || ocr ? 'pdf-ocr' : 'pdf', file, { kind: report.kind, period: report.period }, report);
       }
       else setErr('Bitte .xlsx, .csv oder .pdf wählen.');
     } catch (x) { fail(x); }

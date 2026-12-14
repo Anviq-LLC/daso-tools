@@ -11,6 +11,7 @@ import { toCsv } from './export.ts';
 import { sha256Hex } from '../api/guard.ts';
 import { employeeMonth } from './employee-month.ts';
 import { openInvoices } from './invoices.ts';
+import { AI_READ, reportFromAi } from '../calc/accounting-ai.ts';
 
 const SECURITY = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -185,6 +186,28 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     return reply({ ok: true });
   }
   // ---- keys for the read-only data API (shown once, only the hash is stored)
+  if (p === '/api/ai' || p === '/api/ai/models') {
+    need(can.rules(who));
+    if (!env.AI) throw new HttpError(503, 'Der KI-Dienst ist nicht verbunden.');
+    let answer;
+    if (p === '/api/ai' && method === 'GET') answer = await env.AI.settings();
+    else if (p === '/api/ai' && method === 'PUT') { answer = await env.AI.save(await body()); if (!answer.error) await log(env, who, 'ki-einstellungen'); }
+    else if (p === '/api/ai/models' && method === 'POST') answer = await env.AI.models(await body());
+    else throw new HttpError(405, 'Nicht möglich.');
+    if (answer.error) throw new HttpError(400, answer.error);
+    return reply(answer.data);
+  }
+  if (p === '/api/bwa/read' && method === 'POST') {
+    need(can.bwa(who));
+    const b = await body<{ kind: string; name: string; type: string; file: string }>();
+    if (b.kind !== 'bwa' && b.kind !== 'susa') throw new HttpError(400, 'Ungültiger Typ.');
+    if (!['application/pdf', 'image/png', 'image/jpeg'].includes(b.type) || typeof b.file !== 'string' || b.file.length > 14_000_000) throw new HttpError(400, 'Bitte ein PDF oder Foto bis 10 MB wählen.');
+    if (!env.AI) throw new HttpError(503, 'Der KI-Dienst ist nicht verbunden.');
+    const answer = await env.AI.read({ attachment: { name: text(b.name, 200), type: b.type, content: b.file }, text: 'Lies den Bericht.', ...AI_READ[b.kind] });
+    if (answer.error) throw new HttpError(502, answer.error);
+    await log(env, who, 'ki-lesung', `${b.kind} ${text(b.name, 200)}`);
+    try { return reply({ report: reportFromAi(b.kind, answer.data) }); } catch (e) { throw new HttpError(422, (e as Error).message); }
+  }
   if (p === '/api/api-keys') {
     need(can.rules(who));
     const apiUrl = url.origin.replace('//daso-admin-dashboard.', '//daso-data-api.');
