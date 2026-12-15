@@ -250,3 +250,15 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     assert.equal((await get(base+'/status','POST',{action:'reopen-correction'})).status,'corrected');
   }finally{globalThis.fetch=oldFetch;db.close();}
 });
+
+test('contacts ticked for Aufmaß become the recipients, with project mail and foreman in copy', async () => {
+  const {displayProject}=await import('../src/worker/source.mjs');
+  const plan=[{id:'p1',project_email:'projekt@daso.de',measurement_email:'alt@kunde.de',foreman_email:'Ober@daso.de',contact_emails:['a@kunde.de','b@kunde.de']},
+    {id:'p2',project_email:'projekt@daso.de',measurement_email:'alt@kunde.de',foreman_email:'ober@daso.de',contact_emails:[]}];
+  const picked=displayProject({id:'x',planId:'p1',cc:'ober@daso.de, extra@daso.de'},plan);
+  assert.equal(picked.to,'a@kunde.de, b@kunde.de');
+  assert.equal(picked.cc,'ober@daso.de, extra@daso.de, projekt@daso.de');
+  const fallback=displayProject({id:'y',planId:'p2',cc:'x@daso.de'},plan);
+  assert.equal(fallback.to,'alt@kunde.de');
+  assert.equal(fallback.cc,'x@daso.de');
+});

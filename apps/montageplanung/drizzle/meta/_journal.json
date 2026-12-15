@@ -106,6 +106,13 @@
       "when": 1796674323715,
       "tag": "0014_military_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797356605395,
+      "tag": "0015_furry_korath",
+      "breakpoints": true
     }
   ]
 }

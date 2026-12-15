@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `measurement_contact_ids` text;

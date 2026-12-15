@@ -19,7 +19,7 @@ const actions: Record<string, string> = {
   restoreProject: 'Projekt wiederhergestellt', deleteProject: 'Projekt gelöscht', assign: 'Einteilung angelegt',
   deleteAssignment: 'Einteilung gelöscht', unassign: 'Einteilungen entfernt', moveAssignment: 'Einteilung verschoben', copyWeek: 'Vorwoche übernommen', customer: 'Kunde gespeichert',
   requestVacation: 'Urlaub beantragt', approveVacation: 'Urlaub genehmigt', rejectVacation: 'Urlaub abgelehnt', withdrawVacation: 'Urlaubsantrag zurückgezogen',
-  deleteCustomer: 'Kunde gelöscht', contact: 'Ansprechpartner gespeichert', deleteContact: 'Ansprechpartner gelöscht',
+  deleteCustomer: 'Kunde gelöscht', contact: 'Ansprechpartner gespeichert', deleteContact: 'Ansprechpartner gelöscht', measurementContact: 'Aufmaß-Ansprechpartner geändert',
 };
 const blank = { userId: '', resourceId: '', name: '', role: 'Monteur', email: '', accessRole: 'monteur' };
 
