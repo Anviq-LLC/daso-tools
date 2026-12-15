@@ -139,6 +139,7 @@ async function confirmationPdf(packet, sheets, firstPage) {
   field('Name des Kunden',32,230); field('Funktion',280,190); field('Datum',490,90);
   y -= 70;
   field('Unterschrift',32,430);
+  page.node.set(signField,pdf.context.obj([32,y]));
   const pages = pdf.getPageCount();
   pdf.getPages().forEach((p,i)=>{
     page = p;

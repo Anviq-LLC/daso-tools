@@ -1,4 +1,4 @@
-import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx,stampExpired} from '../calc/documents.mjs';
+import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx,splitPdf,stampExpired} from '../calc/documents.mjs';
 import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
@@ -648,19 +648,30 @@ async function fileObject(env,meta,download) {
   requireThat(object,'Datei ist nicht verfügbar.',404);
   return documentResponse(object.body,meta.name,meta.type||'application/pdf',download);
 }
+const ocrLimit=14_000_000;
 async function ocrReply(env,packet,input) {
   const reply=packet.replies?.find(r=>r.id===input.replyId);
   const attachment=reply?.attachments?.[Number(input.index)];
   requireThat(attachment,'Bitte eine Datei im Rücklauf auswählen.');
-  requireThat(attachment.size<=14_000_000,'Bitte für die Texterkennung eine Datei bis 14 MB verwenden.');
+  const pdf=attachment.type==='application/pdf'||/\.pdf$/i.test(attachment.name||'');
+  requireThat(attachment.size<=(pdf?30_000_000:ocrLimit),'Bitte für die Texterkennung eine Datei bis '+(pdf?30:14)+' MB verwenden.');
   const rows=packet.correctedLines??packet.lines;
   const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
-  const request={attachment:await serializedFile(env,attachment),
-    positions:rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}))};
-  const result=key
-    ?await readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model,baseUrl:vision.baseUrl},request).catch(error=>{throw serviceError(error);})
-    :await bridge(env,'OCR','/read',request);
-  return {summary:t(result.summary,2500),proposals:(Array.isArray(result.proposals)?result.proposals:[]).slice(0,300).filter(p=>
+  const positions=rows.map((row,index)=>({index,number:row.number,description:row.description,unit:row.unit,quantity:row.quantity,price:row.price}));
+  const read=async file=>{
+    const request={attachment:file,positions};
+    return key
+      ?readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model,baseUrl:vision.baseUrl},request).catch(error=>{throw serviceError(error);})
+      :bridge(env,'OCR','/read',request);
+  };
+  // A big scan goes to the reader in PDF parts that stay under its size limit; the first suggestion per position wins.
+  const whole=await serializedFile(env,attachment);
+  const files=attachment.size<=ocrLimit?[whole]:(await splitPdf(bytesFromBase64(whole.content),ocrLimit-500_000)).map((bytes,i)=>({name:'teil-'+(i+1)+'.pdf',type:'application/pdf',content:base64(bytes)}));
+  const results=[];
+  for (const file of files) results.push(await read(file));
+  const proposals=new Map();
+  for (const item of results.flatMap(result=>Array.isArray(result.proposals)?result.proposals:[])) if(!proposals.has(item.index)||(proposals.get(item.index).quantity==null&&item.quantity!=null)) proposals.set(item.index,item);
+  return {summary:t(results.map(result=>result.summary).filter(Boolean).join(' '),2500),proposals:[...proposals.values()].slice(0,300).filter(p=>
     Number.isInteger(p.index)&&p.index>=0&&p.index<rows.length).map(p=>({index:p.index,quantity:Number.isFinite(p.quantity)?p.quantity:null,
       price:Number.isSafeInteger(p.price)?p.price:null,evidence:t(p.evidence,600),confidence:t(p.confidence,30)}))};
 }

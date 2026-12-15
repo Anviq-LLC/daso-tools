@@ -8,6 +8,7 @@ import {checkLinkedExtras} from './linked-extras.mjs';
 import {checkApprovedLVDescriptions} from './approved-lv-descriptions.mjs';
 import {checkProjectContacts} from './project-contacts.mjs';
 import {checkDraftPersistence} from './report-drafts.mjs';
+import {checkNoRevenue} from './no-revenue.mjs';
 import {checkTimeRevenueDays} from './time-revenue-days.mjs';
 import {checkTimeReports} from './time-reports.mjs';
 import {checkCompanyAdjustments} from './company-adjustments.mjs';
@@ -187,6 +188,7 @@ try{
 
  const worker={Miniflare,script,sql};
  await checkDraftPersistence({call,state,business});
+ await checkNoRevenue({call,state});
  await checkCompanyAdjustments({call,state,upload,mf,headers,business,pdf,ui,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkTimeReports({call,state,upload,mf,headers,business,pdf,ui,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkTimeRevenueDays({call,state,business,pdf,ui,PDFDocument,setProjectId:x=>{projectId=x;}});
