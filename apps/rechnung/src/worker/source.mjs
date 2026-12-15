@@ -5,12 +5,13 @@ export const sources=env=>({PLAN:readOnly(env.PLAN),AUFMASS:readOnly(env.AUFMASS
 const parsed=result=>result.results.map(row=>JSON.parse(row.data));
 const ofProject=async(env,kind,projectId)=>parsed(await sources(env).AUFMASS.prepare('SELECT data FROM records WHERE kind=? AND project_id=?').bind(kind,projectId).all());
 
-export const reportsFor=(env,projectId)=>ofProject(env,'report',projectId);
+// Reports marked 0 € Umsatz are internal notes and never reach the Rechnungstool.
+export const reportsFor=async(env,projectId)=>(await ofProject(env,'report',projectId)).filter(report=>!report.noRevenue);
 export const filesFor=(env,projectId)=>ofProject(env,'file',projectId);
 
 export async function reportsThrough(env,end) {
   return parsed(await sources(env).AUFMASS.prepare("SELECT data FROM records WHERE kind='report'").all())
-    .filter(report=>report.state!=='draft' && report.id && report.date && (report.endDate || report.date)<=end)
+    .filter(report=>report.state!=='draft' && !report.noRevenue && report.id && report.date && (report.endDate || report.date)<=end)
     .sort((a,b)=>(a.endDate||a.date).localeCompare(b.endDate||b.date)||a.id.localeCompare(b.id));
 }
 
