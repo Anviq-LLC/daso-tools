@@ -1,4 +1,4 @@
-import {clientLines,sum,weekOf} from '../calc/model.mjs';
+import {addressList,clientLines,sum,weekOf} from '../calc/model.mjs';
 import {readOnly} from '../../../lohn/src/worker/auth.ts';
 
 export const sources=env=>({PLAN:readOnly(env.PLAN),AUFMASS:readOnly(env.AUFMASS)});
@@ -17,13 +17,25 @@ export async function reportsThrough(env,end) {
 
 export async function projectsFor(env) {
   const {PLAN,AUFMASS}=sources(env);
-  const [records,planning]=await Promise.all([
+  const [records,planning,pickedRows]=await Promise.all([
     AUFMASS.prepare("SELECT data FROM records WHERE kind='project'").all(),
     PLAN.prepare(`SELECT p.id,p.project_number,p.order_number,p.project_email,p.measurement_email,p.invoice_email,r.name AS foreman_name,u.email AS foreman_email
-      FROM projects p LEFT JOIN resources r ON r.id=p.foreman_id LEFT JOIN users u ON u.resource_id=p.foreman_id`).all()
+      FROM projects p LEFT JOIN resources r ON r.id=p.foreman_id LEFT JOIN users u ON u.resource_id=p.foreman_id`).all(),
+    PLAN.prepare(`SELECT p.id AS project_id,c.email FROM projects p JOIN json_each(p.measurement_contact_ids) j JOIN contacts c ON c.id=j.value AND c.customer_id=p.customer_id
+      WHERE c.email<>'' ORDER BY c.name`).all().catch(()=>({results:[]}))
   ]);
   const raw=parsed(records);
-  return {raw,projects:raw.map(project=>displayProject(project,planning.results))};
+  const rows=planning.results.map(row=>({...row,contact_emails:pickedRows.results.filter(item=>item.project_id===row.id).map(item=>item.email)}));
+  return {raw,projects:raw.map(project=>displayProject(project,rows))};
+}
+
+// Contacts ticked for Aufmaß in the Einteilung are the recipients; the project mail and the foreman get a copy.
+function recipients(project,p) {
+  const picked=addressList(p?.contact_emails?.join(';'));
+  if (!picked.length) return {to:p?.measurement_email || project.measurementEmail || p?.project_email || '', cc:project.cc || ''};
+  const seen=new Set(picked.map(mail=>mail.toLowerCase()));
+  const cc=addressList([project.cc,p?.project_email,p?.foreman_email].filter(Boolean).join(';')).filter(mail=>!seen.has(mail.toLowerCase()) && seen.add(mail.toLowerCase()));
+  return {to:picked.join(', '), cc:cc.join(', ')};
 }
 
 // Recipients and the foreman come from the Einteilung; the Aufmaß record is only the fallback.
@@ -33,9 +45,9 @@ export function displayProject(project,planning) {
     id:project.id, planId:project.planId ?? '', name:project.name || 'Projekt',
     number:project.number || p?.project_number || '', customer:project.customer || '',
     orderNumber:project.orderNumber || p?.order_number || '',
-    to:p?.measurement_email || project.measurementEmail || p?.project_email || '',
+    ...recipients(project,p),
     invoiceTo:p?.invoice_email || '',
-    cc:project.cc || '', contact:project.contact || '',
+    contact:project.contact || '',
     foremanEmail:p?.foreman_email || '', foremanName:p?.foreman_name || project.foremanName || ''
   };
 }
