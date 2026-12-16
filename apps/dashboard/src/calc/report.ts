@@ -155,7 +155,7 @@ export function buildMonth(i: MonthInput) {
     const people = hoursByProject.get(id) || 0;
     const revenue = own + sb;
     const direct = subCost + other + (i.showPersonnel ? people : 0);
-    return { id, label, ownRevenue: own, subRevenue: sb, revenue, subCost, subCostSource: manualSub > 0 ? 'manuell' : 'Aufmaß', subCostMissing: manualSub === 0 && missingCost, other, personnelEstimate: people, direct, before: revenue - direct, overhead: 0 as number | null, after: 0 as number | null };
+    return { id, label, ownRevenue: own, subRevenue: sb, revenue, subCost, subCostSource: manualSub > 0 ? 'manuell' : 'Aufmaß', subCostMissing: manualSub === 0 && missingCost, other, personnelEstimate: people, direct, before: (i.showPersonnel ? revenue : sb) - direct, overhead: 0 as number | null, after: 0 as number | null };
   }).sort((a, b) => b.revenue - a.revenue);
   const totalRev = sum(projects.map((p) => p.revenue));
   if (totalRev <= 0) {
@@ -175,7 +175,14 @@ export function buildMonth(i: MonthInput) {
     const personDays = sum([...new Set(rows.map((r) => r.day))].map((d) => sum([...rowsHeads(rows.filter((r) => r.day === d)).values()])));
     const revenue = sum(rows.map((r) => r.customer));
     const projs = [...new Set(rows.map((r) => r.projectId))];
-    const cost = sum(projs.map((id) => projects.find((p) => p.id === id)?.subCost ?? 0));
+    // A project can have several firms: each one carries only its own cost, or its revenue share of a manual project cost.
+    const cost = sum(projs.map((id) => {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return 0;
+      const mine = rows.filter((r) => r.projectId === id);
+      if (project.subCostSource === 'Aufmaß') return sum(mine.map((r) => r.cost ?? 0));
+      return project.subRevenue > 0 ? Math.round((project.subCost * sum(mine.map((r) => r.customer))) / project.subRevenue) : project.subCost;
+    }));
     return { firm, revenue, cost, profit: revenue - cost, personDays, perPersonDay: perHead(revenue, personDays), days: new Set(rows.map((r) => r.day)).size, projects: projs.length, hours: hoursOf(rows) };
   }).sort((a, b) => b.revenue - a.revenue);
 

@@ -161,3 +161,13 @@ test('absences of people who are not employees add no row', () => {
   const r = buildMonth(base({ absence: [{ day: '2026-03-02', resourceId: 'contractor', kind: 'vacation', review: false }] }));
   assert.deepEqual(r.employees.map((e) => e.id), []);
 });
+
+test('Gewinn zählt keinen Umsatz eigener Mitarbeiter ohne Personalkosten, Sub-Kosten bleiben je Firma getrennt', () => {
+  const row = (firm: string, customer: number, cost: number) => ({ day: '2026-03-02', projectId: 'p', label: 'p', firm, team: firm, reportId: firm, customer, cost, heads: 2, minutes: 480, binding: true, estimated: false });
+  const own = [empRow('2026-03-02', 'p', 50000)];
+  const hidden = buildMonth(base({ showPersonnel: false, emp: own, sub: [row('A', 20000, 12000), row('B', 10000, 9000)] }));
+  assert.equal(hidden.projects[0].before, 20000 + 10000 - 21000, 'own revenue stays out when personnel costs are not counted');
+  const shown = buildMonth(base({ showPersonnel: true, emp: own, sub: [row('A', 20000, 12000), row('B', 10000, 9000)] }));
+  assert.equal(shown.projects[0].before, 80000 - 21000);
+  assert.deepEqual(shown.subs.map((s) => [s.firm, s.cost, s.profit]), [['A', 12000, 8000], ['B', 9000, 1000]]);
+});
