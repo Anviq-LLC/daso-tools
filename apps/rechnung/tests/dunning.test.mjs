@@ -22,11 +22,11 @@ test('a paid invoice is never due, and a sent stage is not offered twice', () =>
 });
 
 test('rules fall back to defaults for bad input', () => {
-  assert.deepEqual(dunningRules({ dueDays: 30, firstAfter: -4, secondAfter: 'x' }), { dueDays: 30, reminderAfter: 7, firstAfter: 21, secondAfter: 35 });
+  assert.deepEqual(dunningRules({ dueDays: 30, firstAfter: -4, secondAfter: 'x' }), { dueDays: 30, reminderAfter: 7, firstAfter: 21, secondAfter: 35, auto: { reminder: false, first: false, second: false } });
 });
 
 import { buildOpenItems } from '../src/calc/open-items.mjs';
-import { DUNNING_DEFAULTS, DUNNING_TEXTS, fillText, letterDeadline } from '../src/calc/dunning.mjs';
+import { DUNNING_DEFAULTS, DUNNING_TEXTS, dunningFresh, fillText, letterDeadline } from '../src/calc/dunning.mjs';
 
 test('open items group billed invoices and list Aufmasse not yet invoiced', () => {
   const lines = [{ value: 100000 }];
@@ -43,4 +43,14 @@ test('open items group billed invoices and list Aufmasse not yet invoiced', () =
 test('a letter deadline never ends on a weekend or holiday', () => {
   assert.equal(letterDeadline('2026-12-18'), '2026-12-28');
   assert.match(fillText(DUNNING_TEXTS.first, { frist: '28.12.2026' }), /bis zum 28\.12\.2026/);
+});
+
+test('automatic sending only covers stages that began in the last 5 days', () => {
+  const rules = dunningRules({ auto: { reminder: true, second: 'x' } });
+  assert.deepEqual(rules.auto, { reminder: true, first: false, second: false });
+  assert.equal(dunningFresh({ next: 'reminder', daysOverdue: 7 }, rules), true);
+  assert.equal(dunningFresh({ next: 'reminder', daysOverdue: 12 }, rules), true);
+  assert.equal(dunningFresh({ next: 'reminder', daysOverdue: 13 }, rules), false);
+  assert.equal(dunningFresh({ next: 'second', daysOverdue: 90 }, rules), false);
+  assert.equal(dunningFresh({ next: null, daysOverdue: 3 }, rules), false);
 });

@@ -1,4 +1,5 @@
 import {onWorkday} from './review.mjs';
+const AFTER={reminder:'reminderAfter',first:'firstAfter',second:'secondAfter'};
 export const DUNNING_DEFAULTS={dueDays:14,reminderAfter:7,firstAfter:21,secondAfter:35};
 export const stageLabels={ok:'Nicht fällig',overdue:'Überfällig',reminder:'Zahlungserinnerung',first:'1. Mahnung',second:'2. Mahnung'};
 const rank=['ok','overdue','reminder','first','second'];
@@ -9,7 +10,7 @@ const addDays=(day,n)=>new Date(Date.parse(day)+n*dayMs).toISOString().slice(0,1
 export function dunningRules(input={}) {
   const rules={...DUNNING_DEFAULTS};
   for(const key of Object.keys(rules)) if(Number.isInteger(input[key])&&input[key]>=0&&input[key]<=365) rules[key]=input[key];
-  return rules;
+  return {...rules,auto:Object.fromEntries(Object.keys(AFTER).map(stage=>[stage,input.auto?.[stage]===true]))};
 }
 
 // Stage is counted from the due date. `next` is the stage to send now, null when it was already sent or nothing is due.
@@ -20,6 +21,9 @@ export function dunningStatus({date,open,today,rules=DUNNING_DEFAULTS,sent=[]}) 
   return {dueDate:due,daysOpen:days(date,today),daysOverdue:Math.max(0,late),stage,
     next:open>0&&rank.indexOf(stage)>=2&&rank.indexOf(stage)>last?stage:null};
 }
+
+// Automatic sending only covers a stage that began within the last 5 days, so switching it on never mails old overdue invoices.
+export const dunningFresh=({next,daysOverdue},rules)=>!!AFTER[next]&&daysOverdue-rules[AFTER[next]]<=5;
 
 const signature = '\n\nViele Grüße\nDaso Lüftungsbau GmbH';
 export const DUNNING_TEXTS = {

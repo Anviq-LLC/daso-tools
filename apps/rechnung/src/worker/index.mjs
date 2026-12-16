@@ -5,13 +5,13 @@ import {accessEmail,allowed} from './auth.mjs';
 import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
-import {dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
+import {dunningFresh,dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
-import {addWorkdays,fillTemplate,overdueReviews,reviewRules,reviewTexts} from '../calc/review.mjs';
+import {addWorkdays,fillTemplate,onWorkday,overdueReviews,reviewRules,reviewTexts} from '../calc/review.mjs';
 import {openSocket} from '../mail/sockets.mjs';
 import {checkSmtp} from '../mail/smtp.mjs';
 import {openImap} from '../mail/imap.mjs';
-import {readReplies,sendAndFile} from '../mail/mailbox.mjs';
+import {isSignatureFile,readReplies,sendAndFile} from '../mail/mailbox.mjs';
 import {open as unseal,seal} from '../mail/secret.mjs';
 import {PROVIDERS,askModel,listModels,readDocument} from '../mail/vision.mjs';
 
@@ -79,6 +79,8 @@ function documentResponse(body,name,type='application/pdf',download=false) {
   const disposition=(download?'attachment':'inline')+'; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded;
   return new Response(body,{headers:{'Content-Type':type,'Content-Disposition':disposition,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 }
+// Keeps the stored index so download links still point at the right file.
+const realFiles=files=>(files??[]).map((file,index)=>({...file,index})).filter(file=>!isSignatureFile(file));
 const partName=(packet,index)=>measurementFilename(packet,index,packet.parts.length);
 const subjectName=packet=>measurementSubject(packet);
 function publicPacket(packet,texts) {
@@ -89,7 +91,7 @@ function publicPacket(packet,texts) {
     rest.message=customerEmailBody(packet,texts?.send);
   }
   return {...rest,signedSheets:(signedSheets??[]).map(({reportId,name})=>({reportId,name})),parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
-    replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:(attachments??[]).map(({name,type,size},i)=>({name,type,size,index:i}))}))};
+    replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:realFiles(attachments).map(({name,type,size,index})=>({name,type,size,index}))}))};
 }
 function updateBatch(env,packet,state=packet.status) {
   const {id,projectId,status,createdAt,revision,...data}=packet;
@@ -595,6 +597,11 @@ async function sendReviewReminder(env,packet,actor,now=today()) {
   event(packet,'Erinnerung an Rücklauf versendet',actor,'weitere Frist bis '+deDate(until));
   return updateBatch(env,packet);
 }
+async function autoDunning(env,now=today()) {
+  if (onWorkday(now)!==now) return;
+  const {items,rules}=await openItems(env);
+  for (const item of items.filter(row=>row.next&&rules.auto[row.next]&&row.invoiceTo&&dunningFresh(row,rules)).slice(0,20)) await sendDunning(env,await record(env,item.id),{stage:item.next},'Automatik').catch(()=>{});
+}
 async function autoReminders(env) {
   const rows=(await all(env,"SELECT * FROM batches WHERE state='sent'")).map(parse);
   for (const item of overdueReviews(rows,today())) await sendReviewReminder(env,await record(env,item.id),'Automatik').catch(()=>{});
@@ -612,7 +619,7 @@ async function closingData(env,projectId) {
     const net=sum(packet.lines);
     const period=weekLabel(packet.fromWeek)+(packet.fromWeek===packet.toWeek?'':' bis '+weekLabel(packet.toWeek));
     const files=packet.parts.map((_,i)=>({name:partName(packet,i),path:'/api/packets/'+packet.id+'/parts/'+i}));
-    const proofs=(packet.replies??[]).flatMap(reply=>(reply.attachments??[]).map((attachment,i)=>({name:attachment.name,path:'/api/packets/'+packet.id+'/replies/'+encodeURIComponent(reply.id)+'/'+i})));
+    const proofs=(packet.replies??[]).flatMap(reply=>realFiles(reply.attachments).map(attachment=>({name:attachment.name,path:'/api/packets/'+packet.id+'/replies/'+encodeURIComponent(reply.id)+'/'+attachment.index})));
     return {id:packet.id,period,net,ref:packet.ref,files,proofs,
       invoice:packet.invoice?{reference:packet.invoice.reference,date:packet.invoice.date??packet.invoice.at.slice(0,10),
         amountConfirmed:packet.invoice.amount!=null,...invoiceAccount(packet.invoice,sum(invoiceLines(packet)))}:null};
@@ -746,7 +753,7 @@ async function api(request,env,actor) {
   if (p==='/api/settings'&&method==='PUT') {
     const input=await body();
     requireThat(['mail','dunning','dunningText','review','reviewText','vision'].includes(input.kind),'Diese Einstellung ist unbekannt.');
-    if(input.kind==='dunning') await setCfg(env,'dunning',dunningRules(Object.fromEntries(Object.entries(input.dunning??{}).map(([key,value])=>[key,Number(value)]))));
+    if(input.kind==='dunning') await setCfg(env,'dunning',dunningRules({...Object.fromEntries(Object.entries(input.dunning??{}).map(([key,value])=>[key,Number(value)])),auto:Object.fromEntries(['reminder','first','second'].map(stage=>[stage,input.dunning?.['auto_'+stage]==='on'||input.dunning?.['auto_'+stage]===true]))}));
     else if(input.kind==='review') await setCfg(env,'review',reviewRules({...input.review,auto:input.review?.auto===true||input.review?.auto==='on'}));
     else if(input.kind==='reviewText') await setCfg(env,'reviewText',reviewTexts(input.texts??{}));
     else if(input.kind==='dunningText') await setCfg(env,'dunningText',dunningTexts(input.texts??{}));
@@ -888,6 +895,7 @@ async scheduled(event,env,ctx){
   ctx.waitUntil((async()=>{
     if (nativeMail(mail)&&mail.imapHost) await syncMailbox(env,'Automatik').catch(()=>{});
     if (reviewRules(await cfg(env,'review')).auto&&mailReady(env,mail)) await autoReminders(env).catch(()=>{});
+    if (Object.values(dunningRules(await cfg(env,'dunning')).auto).some(Boolean)&&mailReady(env,mail)) await autoDunning(env).catch(()=>{});
   })());
 },
 async fetch(request,env){
