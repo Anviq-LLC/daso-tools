@@ -59,7 +59,8 @@ export function teamResult(reports:Report[],fallbackFactor=.9){
  // of other crews, while an incomplete subcontractor must never count as 0.
  const contractors=reports.flatMap(r=>crewReports(r,fallbackFactor)).filter(r=>r.teamWork),costs=contractors.map(reportCost),missingHours=costs.filter(c=>c===null).length;
  const cost=!costs.length||missingHours?null:costs.reduce<number>((sum,c)=>sum+c!,0);
- return{...value,cost,profit:cost===null||!reports.every(timePricingComplete)?null:value.employee-cost,missingHours};
+ // Profit exists for subcontractors only: their revenue minus their cost. Revenue of own employees never enters it.
+ return{...value,cost,profit:cost===null||!contractors.every(timePricingComplete)?null:reportTotals(contractors,fallbackFactor).employee-cost,missingHours};
 }
 export function dailyTeams(reports:Report[],fallbackFactor=.9){const days=new Map<string,{date:string;endDate:string;teams:Map<string,{team:string;reports:Report[]}>}>();for(const report of reports.flatMap(reportDays).flatMap(r=>crewReports(r,fallbackFactor))){const endDate=report.endDate||report.date,key=report.date+'|'+endDate,day=days.get(key)||{date:report.date,endDate,teams:new Map()},item=day.teams.get(report.team)||{team:report.team,reports:[]};item.reports.push(report);day.teams.set(report.team,item);days.set(key,day);}return [...days.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.endDate.localeCompare(a.endDate)).map(day=>({...day,teams:[...day.teams.values()].map(t=>({...t,...teamResult(t.reports,fallbackFactor)})).sort((a,b)=>a.team.localeCompare(b.team,'de',{numeric:true}))}));}
 export type RevenueCell={amount:number|null;complete:boolean;count:number};
@@ -90,7 +91,7 @@ export function dailyRevenue(reports:Report[],fallbackFactor=.9){
   }).sort((a,b)=>a.label.localeCompare(b.label,'de',{numeric:true}));
   const values=emptyRevenue();for(const team of teams)for(const kind of revenueKinds)values[kind]=addRevenue(values[kind],team.values[kind]);
   const total=revenueTotal(values),costRows=teams.flatMap(t=>t.accounting?[t.accounting]:[]),cost=costRows.length&&costRows.every(c=>c.cost!==null)?costRows.reduce((s,c)=>s+c.cost!,0):null;
-  const accounting=costRows.length?{cost,profit:cost===null||!total.complete||total.amount===null?null:total.amount-cost,missingHours:costRows.reduce((s,c)=>s+c.missingHours,0)}:undefined;
+  const accounting=costRows.length?{cost,profit:costRows.every(c=>c.profit!==null)?costRows.reduce((s,c)=>s+c.profit!,0):null,missingHours:costRows.reduce((s,c)=>s+c.missingHours,0)}:undefined;
   return{date:day.date,endDate:day.endDate,drafts:day.reports.some(r=>r.state==='draft'),summary:{values,total,accounting},teams,employees:[...employees.values()].map(row=>({...row,total:revenueTotal(row.values)})).sort((a,b)=>a.label.localeCompare(b.label,'de',{numeric:true}))};
  });
 }

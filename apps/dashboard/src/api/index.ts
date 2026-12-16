@@ -110,7 +110,7 @@ export default {
       if (url.pathname === '/api/revenue') return json(r.daily.map((d) => ({ day: d.day, ownEur: eur(d.own), subEur: eur(d.sub), totalEur: eur(d.total), ownHeads: d.ownHeads, ownPerHeadEur: eur(d.ownPerHead), subHeads: d.subHeads, subPerHeadEur: eur(d.subPerHead) })));
       if (url.pathname === '/api/subs') return json(r.subs.map((s) => ({ subcontractor: s.firm, revenueEur: eur(s.revenue), costEur: eur(s.cost), profitEur: eur(s.profit), personDays: s.personDays, hours: s.hours, perPersonDayEur: eur(s.perPersonDay) })));
       if (url.pathname === '/api/sub-teams') return json(r.subDays.map((d) => ({ subcontractor: d.firm, team: d.team, projectId: d.projectId, project: d.project, day: d.day, revenueEur: eur(d.revenue), costEur: eur(d.cost), persons: d.heads, hours: d.hours, perPersonEur: eur(d.perHead), estimated: d.estimated })));
-      return json(r.projects.map((p) => ({ projectId: p.id, project: p.label, ownRevenueEur: eur(p.ownRevenue), subRevenueEur: eur(p.subRevenue), sumRevenueEur: eur(p.revenue), subCostEur: eur(p.subCost), profitBeforeOverheadEur: eur(p.revenue - p.subCost - p.other), overheadShareEur: eur(p.overhead) })));
+      return json(r.projects.map((p) => ({ projectId: p.id, project: p.label, ownRevenueEur: eur(p.ownRevenue), subRevenueEur: eur(p.subRevenue), sumRevenueEur: eur(p.revenue), subCostEur: eur(p.subCost), profitBeforeOverheadEur: eur(p.before), overheadShareEur: eur(p.overhead) })));
     } catch (e) {
       return json({ error: (e as Error).message }, 400);
     }
