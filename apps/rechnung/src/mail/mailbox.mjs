@@ -5,6 +5,9 @@ import {buildMessage} from './message.mjs';
 
 const REFERENCE=/\[AV-[0-9A-F]{12}\]/gi;
 const FORMATS=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
+const SIGNATURE_NAME=/(^|[^a-z])(logo|facebook|instagram|linkedin|xing|twitter|youtube|tiktok|banner|siegel|icon|signatur|signature|avatar|profil)|^image\d{3}\.\w+$/i;
+// Logos, social icons and other signature images are not part of a customer return.
+export const isSignatureFile=({name='',type='',size=0,inline=false})=>type!=='application/pdf'&&(SIGNATURE_NAME.test(name)||size<20_000||inline&&size<100_000);
 const bytesToBase64=bytes=>{let out='';for(let i=0;i<bytes.length;i+=12288)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+12288)));return out;};
 
 export function projectFolders(base,sep,project) {
@@ -92,6 +95,7 @@ export async function readReplies({open,settings,password,batches}) {
       for (const part of item.mail.attachments??[]) {
         const content=new Uint8Array(part.content);
         if (!FORMATS.has(part.mimeType)||!content.length||content.length>Math.min(bytesLeft,10_000_000)) continue;
+        if (isSignatureFile({name:part.filename||'',type:part.mimeType,size:content.length,inline:!!part.related||part.disposition==='inline'})) continue;
         bytesLeft-=content.length;
         attachments.push({type:part.mimeType,name:part.filename||'Ruecklauf',content:bytesToBase64(content)});
       }

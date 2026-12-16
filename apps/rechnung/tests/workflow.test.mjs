@@ -190,7 +190,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     assert.equal((await get('/api/inbox','POST')).matched,0);
     incoming=[];
     const reply=new FormData();
-    reply.append('files',new Blob([new Uint8Array([0x89,0x50,0x4e,0x47])],{type:'image/png'}),'Foto.png');
+    reply.append('files',new Blob([Uint8Array.from({length:30000},(_,i)=>[0x89,0x50,0x4e,0x47][i]??0)],{type:'image/png'}),'Foto.png');
     assert.equal((await get('/api/invoice-recipients'))[p.id],'rechnung@example.test, zweite@example.test');
     const received=await get(base+'/replies','POST',reply);
     assert.equal(received.status,'received');
