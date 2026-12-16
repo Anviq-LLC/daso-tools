@@ -164,8 +164,8 @@ export function Year({ year, accounting, reports }: { year: number; accounting:M
         </table></div>
       </section>}
       {y&&<div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))' }}>
-        <section className="card"><h2>Sub-Ranking</h2><div className="scroll"><table><thead><tr><th>#</th><th>Nachunternehmer</th><th>Umsatz</th><th>Gewinn</th></tr></thead><tbody>
-          {y.subs.map((s, i) => <tr key={s.firm}><td>{i + 1}</td><td>{s.firm}</td><td>{money(s.revenue)}</td><td>{money(s.profit)}</td></tr>)}</tbody></table></div></section>
+        <section className="card"><h2>Sub-Ranking</h2><div className="scroll"><table><thead><tr><th>#</th><th>Nachunternehmer</th><th>Umsatz</th><th>Kosten</th><th>Gewinn</th></tr></thead><tbody>
+          {y.subs.map((s, i) => <tr key={s.firm}><td>{i + 1}</td><td>{s.firm}</td><td>{money(s.revenue)}</td><td>{money(s.cost)}</td><td>{money(s.profit)}</td></tr>)}</tbody></table></div></section>
         <section className="card">
           <h2>Projekte Top · Umsatz letzte 5 Wochen</h2>
           <small className="muted">{dateLabel(y.projectsRecent.from)} bis {dateLabel(y.projectsRecent.to)}</small>
