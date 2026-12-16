@@ -38,6 +38,18 @@ data=await state();
 data=await state();
 data=await state();assert.equal(data.reports.find(r=>r.id===id).parentReportId,parentId);assert.equal(business.reportTotals(data.reports).employee,103500);
  parent=data.reports.find(r=>r.id===parentId);data=await state();parent=data.reports.find(r=>r.id===parentId);await call('saveReport',{report:{...parent,date:'2026-10-20',endDate:'2026-10-20'}},400);
+ {
+  // Only Mehraufwand hours and no positions: the Aufmaß can still be finished once hours are attached.
+  const shellId=(await call('saveReport',{report:{date:'2026-10-21',endDate:'2026-10-21',team:person.code,employeeMembers:[{employeeId:person.id,name:person.firstName+' '+person.lastName,code:person.code,trial:false}],author:'Obermonteur',area:'EG',note:'nur Stunden',lines:[]}})).id;
+  await call('finalizeReport',{id:shellId},400);
+  const shell=(await state()).reports.find(r=>r.id===shellId),hours=linked.linkedExtraDraft(shell,project);
+  hours.timeSheet.entries=hours.timeSheet.entries.filter(e=>e.workerId===person.id).map(e=>({...e,start:'15:00',end:'16:00',pauseMinutes:0,task:'Mehraufwand: Anpassung',rates:{billingHourly:1,costHourly:1},billingHourlyOverride:1}));hours.timeSheet.factor=.01;
+  const hoursId=(await call('saveReport',{report:hours})).id;
+  await call('finalizeReport',{id:hoursId});await call('finalizeReport',{id:shellId});
+  const finished=(await state()).reports.find(r=>r.id===shellId);assert.equal(finished.state,'ready');assert.equal(finished.lines.length,0);
+  const after=await state(),packet=await pdf.makePacket(project,linked.reportBundle(finished,after.reports),[],after.company);assert((await PDFDocument.load(packet)).getPageCount()>=2,'hours-only Aufmaß still produces its PDF packet');
+  await call('deleteReport',{id:shellId,reason:'Testbericht'});
+ }
  // Deleting a Aufmaß archives its Mehraufwand with it; restoring brings both back, deleting for good removes both.
  {
   const before=(await state()).reports.length;
