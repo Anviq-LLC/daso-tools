@@ -6,7 +6,7 @@ import type {TeamMember,Project,ProjectTeam,ProjectEmployee,EmployeeDirectory,Po
 import {assignEmployeeCodes,TRIAL_EMPLOYEE_ID,findEmployee} from '@/lib/employees';
 import {addDirectoryEmployees,reconcilePlanEmployees} from '@/lib/employee-directory';
 import {remarkAdjustment,adjustedPrice,adjustmentMissing,percentRemark} from '@/lib/line-adjustments';
-import {reportKind,isTimeReport,canonicalTimeSheet,timeLines,timeReportBounds,timeReadiness,validateTimeRates,workMinutes,defaultTimeRates} from '@/lib/time-reports';
+import {reportKind,isTimeReport,canonicalTimeSheet,timeLines,timeReportBounds,timeReadiness,timeOverlaps,validateTimeRates,workMinutes,defaultTimeRates} from '@/lib/time-reports';
 import {contactText,validateProjectContacts} from '@/lib/project-contacts';
 import {manualPositionDetails,positionNumberKey} from '@/lib/manual-positions';
 import {approvedLVDescriptionChanges} from '@/lib/approved-lv-descriptions';
@@ -128,7 +128,7 @@ export async function POST(request:Request){try{
  }
  else if(['finalizeReport','deleteDraft'].includes(action)){
    const r=reportById(text(b.id));id=r.id;need(!b.updatedAt||r.updatedAt===b.updatedAt,'Aufmaß wurde zwischenzeitlich geändert.');
-   if(action==='finalizeReport'){need(r.state==='draft'&&(r.noRevenue?(r.note||'').trim():r.lines.length||data.reports.some(child=>child.parentReportId===r.id)),r.noRevenue?'Bitte eine Notiz eintragen, was gemacht wurde.':'Bitte mindestens eine Leistung eintragen.');let finalized=r;need(!measurementHoursIssues(r).length,measurementHoursIssues(r).join(' '));if(isTimeReport(r)){finalized={...r,timeSheet:canonicalTimeSheet(project,r,r)};finalized.lines=timeLines(finalized);need(!timeReadiness(finalized).length,timeReadiness(finalized).join(' '));}else need(!r.lines.some(adjustmentMissing),'Bitte den prozentualen Zu- oder Abschlag an jeder markierten Position eintragen (0 % ist zulässig).');puts.push({kind:'report',value:{...finalized,state:'ready',updatedAt:now}});}
+   if(action==='finalizeReport'){need(r.state==='draft'&&(r.noRevenue?(r.note||'').trim():r.lines.length||data.reports.some(child=>child.parentReportId===r.id)),r.noRevenue?'Bitte eine Notiz eintragen, was gemacht wurde.':'Bitte mindestens eine Leistung eintragen.');let finalized=r;need(!measurementHoursIssues(r).length,measurementHoursIssues(r).join(' '));if(isTimeReport(r)){finalized={...r,timeSheet:canonicalTimeSheet(project,r,r)};finalized.lines=timeLines(finalized);need(!timeReadiness(finalized).length,timeReadiness(finalized).join(' '));const doubled=timeOverlaps(finalized,data.reports);need(!doubled.length,doubled.join(' '));}else need(!r.lines.some(adjustmentMissing),'Bitte den prozentualen Zu- oder Abschlag an jeder markierten Position eintragen (0 % ist zulässig).');puts.push({kind:'report',value:{...finalized,state:'ready',updatedAt:now}});}
    if(action==='deleteDraft'){need(!data.reports.some(child=>child.parentReportId===r.id),'Bitte zuerst die verknüpften Mehraufwandberichte entfernen.');need(r.state==='draft','Nur unversandte Entwürfe können gelöscht werden.');need(!data.files.some(f=>f.reportId===r.id),'Bitte zuerst die Anlagen entfernen.');deletes.push(r.id);}
  }
  else if(action==='linkProject'){
