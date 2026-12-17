@@ -14,7 +14,7 @@ import {checkTimeReports} from './time-reports.mjs';
 import {checkCompanyAdjustments} from './company-adjustments.mjs';
 import {checkSharedEmployees} from './shared-employees.mjs';
 import {checkAttachmentStorage} from './attachment-storage.mjs';
-import {linkPlan} from './plan-seed.mjs';
+import {linkPlan,ensurePlanTables} from './plan-seed.mjs';
 import {checkProjectMerge} from './project-merge.mjs';
 
 const require=createRequire(import.meta.url),out='/tmp/aufmass-tests';
@@ -61,6 +61,8 @@ try{
  assert.equal((await mf.dispatchFetch('http://test/api/data')).status,400,'anonymous');
  for(const [uid,role] of [['foreman','Obermonteur'],['alex','Obermonteur'],['worker','Monteur']])await db.prepare('INSERT INTO records VALUES (?,?,?,?,?)').bind('access:'+uid+'@example.invalid','access','system',JSON.stringify({role,name:'Test'}),new Date().toISOString()).run();
  await plan.prepare('INSERT INTO users (id,email,name,access_role) VALUES (?,?,?,?)').bind('book','book@example.invalid','Buchhaltung','buchhaltung').run();
+ await ensurePlanTables(plan);
+ await plan.batch([['foreman','res-foreman'],['alex','res-alex'],['outsider','res-outsider']].map(([u,r])=>plan.prepare('INSERT INTO users (id,email,name,access_role,resource_id) VALUES (?,?,?,?,?)').bind(u,u+'@example.invalid',u,'obermonteur',r)));
  assert.equal((await mf.dispatchFetch('http://test/api/data',{headers:await as('worker@example.invalid')})).status,400,'Monteur has no access');
  assert.equal((await mf.dispatchFetch('http://test/api/data',{headers:await as('foreman@example.invalid')})).status,200,'Obermonteur reads');
  assert.equal((await mf.dispatchFetch('http://test/api/data',{headers:await as('book@example.invalid')})).status,200,'Buchhaltung reads');
@@ -194,9 +196,25 @@ try{
  await checkTimeRevenueDays({call,state,business,pdf,ui,PDFDocument,setProjectId:x=>{projectId=x;}});
  await checkProjectContacts({call,state,business,ui,setProjectId:x=>{projectId=x;}});
  await checkAttachmentStorage({call,state,mf,headers,pdf,PDFDocument,setProjectId:x=>{projectId=x;}});
+ await checkObermonteurScope({mf,plan,projectId,as,db});
  const archiveApi={fetch:async()=>mf.dispatchFetch('http://test/api/archive?project='+projectId,{headers}),post:async(action,id)=>mf.dispatchFetch('http://test/api/archive',{method:'POST',headers,body:JSON.stringify({projectId,id,action})})};
  await checkLinkedExtras({call,state,upload,business,pdf,PDFDocument,ui,setProjectId:x=>{projectId=x;},archive:archiveApi});
  await checkApprovedLVDescriptions({Miniflare,script:worker.script,sql,headers,project:p});
  await checkSharedEmployees({Miniflare,script:worker.script,sql,headers,project:p,ui,assignEmployeeCodes:(await import(out+'/modules/employees.js')).assignEmployeeCodes});
  await checkProjectMerge({call,state,upload,mf,db,plan,headers,setProjectId:x=>{projectId=x;}});
 }finally{await mf.dispose();}
+
+// An Obermonteur reaches only projects they lead or are scheduled on in Einteilung.
+async function checkObermonteurScope({mf,plan,projectId,as,db}){
+ const get=async(who,path)=>mf.dispatchFetch('http://test/api/'+path,{headers:await as(who+'@example.invalid')});
+ assert.equal((await get('foreman','data?project='+projectId)).status,200,'scheduled Obermonteur reads the project');
+ assert.equal((await get('outsider','data?project='+projectId)).status,400,'Obermonteur outside the project is refused');
+ const own=await(await get('foreman','data')).json(),other=await(await get('outsider','data')).json();
+ assert.ok(own.projects.length>0&&own.reports.length>0,'scheduled Obermonteur sees projects and reports');
+ assert.equal(other.projects.length+other.reports.length+other.files.length+other.positions.length,0,'outside Obermonteur sees none of them');
+ assert.equal((await get('outsider','archive?project='+projectId)).status,400,'archive is closed to outsiders');
+ const post=await mf.dispatchFetch('http://test/api/data',{method:'POST',headers:{'Content-Type':'application/json',...await as('outsider@example.invalid')},body:JSON.stringify({action:'saveReport',projectId})});
+ assert.equal(post.status,400,'writing into a foreign project is refused');
+ assert.match((await post.json()).error,/nicht als Obermonteur zugeordnet/);
+ assert.equal((await(await get('outsider','plan')).json()).projects.length,0,'the plan list is filtered too');
+}

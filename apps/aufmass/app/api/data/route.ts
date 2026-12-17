@@ -1,5 +1,6 @@
 import {db,bucket,readData,commit,createProject,readEmployeeDirectory} from '@/db/raw';
-import {actor,planner} from '@/lib/auth';
+import {actor,planner,identity} from '@/lib/auth';
+import {projectScope,scopeData,guardProjects} from '@/lib/project-access';
 import {weekOf,weekStart,defaultTemplate} from '@/lib/business';
 import {teamMembers} from '@/lib/team-members';
 import type {TeamMember,Project,ProjectTeam,ProjectEmployee,EmployeeDirectory,Position,Report,Line} from '@/lib/types';
@@ -62,9 +63,10 @@ async function mergePlan(source:Project,targetId:string){
  const kinds=Object.fromEntries(counts.map(c=>[c.kind,c.n]));
  return{target,teamsAdded,teamConflicts,planAction,master,duplicatePositions,impact:{reports:kinds.report||0,files:kinds.file||0,positions:kinds.position||0,deletedReports:kinds.deletedreport||0,other:counts.filter(c=>!['report','file','position','deletedreport'].includes(c.kind)).reduce((a,c)=>a+c.n,0)}};
 }
-export async function GET(request:Request){try{const user=await actor(request);await syncPlanProjects().catch(()=>{});const project=new URL(request.url).searchParams.get('project')||undefined;if(project)await purgeStaleDrafts(project,user).catch(()=>{});if(project)await purgeOldArchive(project).catch(()=>{});return Response.json(await readData(project),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'Daten konnten nicht geladen werden.'},{status:400});}}
+export async function GET(request:Request){try{const user=await actor(request);await syncPlanProjects().catch(()=>{});const project=new URL(request.url).searchParams.get('project')||undefined,scope=await projectScope(await identity(request));need(!scope||!project||scope.projects.has(project),'Dieses Projekt ist dir in der Einteilung nicht als Obermonteur zugeordnet.');if(project)await purgeStaleDrafts(project,user).catch(()=>{});if(project)await purgeOldArchive(project).catch(()=>{});return Response.json(scopeData(await readData(project),scope),{headers:{'Cache-Control':'no-store'}});}catch(e){return Response.json({error:e instanceof Error?e.message:'Daten konnten nicht geladen werden.'},{status:400});}}
 export async function POST(request:Request){try{
  const user=await actor(request);need(Number(request.headers.get('content-length')||0)<3_000_000,'Import ist zu groß. Bitte aufteilen.');const b=await request.json() as {action:string;projectId:string;project:Project;positions:Position[];report:Report;id:string;updatedAt:string;reason:string;note:string;week:string;amount:number;number:string;date:string;closureId:string;reference:string;reportIds:string[];versions:Record<string,string>;area:string;fileId:string;to:string;cc:string;subject:string;body:string;includeSummary:boolean};const action=text(b.action,50),now=new Date().toISOString();let projectId=text(b.projectId,100);
+ await guardProjects(await identity(request),b);
  if(action==='saveProject'&&!projectId){
   const planId=text(b.project?.planId,100);
   need(planId&&(await readPlan()).projects.some(m=>m.id===planId),'Projekte werden in der Einteilung angelegt.');

@@ -1,4 +1,4 @@
-import {absenceConflictSql,futureBookingsSql,germanDay} from '@/lib/booking-guards';
+import {absenceConflictSql,futureBookingsSql,germanDay,mayEndProject} from '@/lib/booking-guards';
 import { db, currentUser, dataVersion, bumpVersion, readNuFirms, readMitarbeiter, type CurrentUser } from '@/db/raw';
 import { employeeMirror } from '@/lib/employee-mirror';
 import { accessRoleLocked } from '@/lib/access-lock';
@@ -107,6 +107,7 @@ export async function POST(r:Request){const res=await handlePost(r);return res.h
 async function handlePost(r:Request){const user=await currentUser(r);if(!user)return out({error:'Nicht angemeldet.'},401);if(r.headers.get('origin')&&r.headers.get('origin')!==new URL(r.url).origin)return out({error:'Anfrage abgelehnt.'},403);try{const b=z.object({action:z.string()}).passthrough().parse(await r.json()),d=db();
 if(managementActions.has(b.action)&&(user.accessRole==='monteur'||user.accessRole==='buchhaltung'))return out({error:'Keine Berechtigung.'},403);
 if((b.action==='archiveResource'||b.action==='employee'||b.action==='decideVacation')&&user.accessRole!=='planer')return out({error:'Keine Berechtigung.'},403);
+if(b.action==='archiveProject'||b.action==='delete'&&b.kind==='project'){const lead=await d.prepare('SELECT foreman_id FROM projects WHERE id=?').bind(String(b.id||'')).first<{foreman_id:string|null}>();if(lead&&!mayEndProject(user.accessRole,user.resourceId,lead.foreman_id))return out({error:'Nur der zuständige Obermonteur oder ein Planer darf ein Projekt archivieren oder löschen.'},403)}
 const locked=await employeeGuard(d,b);if(locked)return locked;
 const auditLabel=logged.has(b.action)?await auditTarget(d,b):'';
 if(b.action==='user'||b.action==='deleteUser'){if(user.accessRole!=='planer')return out({error:'Keine Berechtigung.'},403);
