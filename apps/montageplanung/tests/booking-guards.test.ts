@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { absenceConflictSql, futureBookingsSql, germanDay } from '../lib/booking-guards';
+import { absenceConflictSql, futureBookingsSql, germanDay, mayEndProject } from '../lib/booking-guards';
 
 const db = new DatabaseSync(':memory:');
 db.exec(`CREATE TABLE assignments (id TEXT, resource_id TEXT, project_id TEXT, day TEXT, assignment_type TEXT);
@@ -20,3 +20,12 @@ test('a project booking over vacation or sick days is found, other days are free
   assert.deepEqual(one(absenceConflictSql(['m1'], '2026-12-16', '2026-12-18')), []);
   assert.equal(germanDay('2026-12-21'), '21.12.2026');
 });
+
+test('only the project Obermonteur or a planner may end a project', () => {
+  assert.equal(mayEndProject('planer', null, 'r1'), true)
+  assert.equal(mayEndProject('obermonteur', 'r1', 'r1'), true)
+  assert.equal(mayEndProject('obermonteur', 'r2', 'r1'), false)
+  assert.equal(mayEndProject('obermonteur', 'r1', null), false)
+  assert.equal(mayEndProject('obermonteur', null, null), false)
+  assert.equal(mayEndProject('monteur', 'r1', 'r1'), false)
+})

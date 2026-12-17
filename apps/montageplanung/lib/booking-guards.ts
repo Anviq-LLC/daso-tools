@@ -9,3 +9,7 @@ export const absenceConflictSql = (resourceIds: string[], start: string, end: st
 })
 
 export const germanDay = (day: string) => day.split('-').reverse().join('.')
+
+// Archiving or deleting a project is for its own Obermonteur and for planners.
+export const mayEndProject = (role: string, ownResourceId: string | null | undefined, foremanId: string | null | undefined) =>
+  role === 'planer' || (role === 'obermonteur' && !!ownResourceId && ownResourceId === foremanId)

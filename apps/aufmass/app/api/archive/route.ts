@@ -1,4 +1,5 @@
 import {identity,canPurge} from '@/lib/auth';
+import {requireProject} from '@/lib/project-access';
 import {db,bucket,commit} from '@/db/raw';
 import type {Report,StoredFile} from '@/lib/types';
 
@@ -10,9 +11,10 @@ const entries=async(project:string)=>((await db().prepare("SELECT id,data FROM r
 // Deleted Aufmaße stay here with their reason. They can be restored, or removed for good by a Planer or a person on the purge list.
 export async function GET(request:Request){
  try{
-  await identity(request);
+  const viewer=await identity(request);
   const project=new URL(request.url).searchParams.get('project')||'';
   if(!project)throw Error('Bitte ein Projekt auswählen.');
+  await requireProject(viewer,project);
   const archive=(await entries(project)).map(({id,value:v})=>({id,date:v.report.date,endDate:v.report.endDate,team:v.report.team,kind:v.report.kind||'measurement',area:v.report.area||'',state:v.report.state,reason:v.reason,user:v.user,at:v.at,files:v.files.length,withParent:v.withParent||''})).sort((a,b)=>b.at.localeCompare(a.at));
   return Response.json({archive},{headers:{'Cache-Control':'no-store'}});
  }catch(e){return fail(e);}
@@ -23,6 +25,7 @@ export async function POST(request:Request){
   const user=await identity(request);
   const b=await request.json() as {projectId?:string;id?:string;action?:string};
   if(!b.projectId||!b.id?.startsWith('deleted:'))throw Error('Eintrag nicht gefunden.');
+  await requireProject(user,b.projectId);
   const all=await entries(b.projectId),entry=all.find(e=>e.id===b.id);
   if(!entry)throw Error('Eintrag nicht gefunden.');
   const v=entry.value,family=all.filter(e=>e.id===entry.id||e.value.withParent===v.report.id);
