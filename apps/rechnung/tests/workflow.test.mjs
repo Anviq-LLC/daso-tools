@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -256,6 +257,39 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     const closing='/api/projects/p1/closing';
     const draft=await get(closing,'PUT',{reference:'SR-2026-001',invoiceDate:'2026-11-23',periodFrom:'2026-10-01',periodTo:'2026-11-21',additions:'001',positionOrder:'001'});
     assert.equal(draft.net,15525);
+    const summary=await req('/api/projects/p1/overview.pdf');
+    assert.equal(summary.status,200);
+    let shown='';
+    for(const [,stream] of Buffer.from(await summary.arrayBuffer()).toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+      let plain;try{plain=inflateSync(Buffer.from(stream,'latin1')).toString('latin1');}catch{continue;}
+      for(const [,hex] of plain.matchAll(/<([0-9A-F]+)>\s*Tj/g)) shown+=Buffer.from(hex,'hex').toString('latin1')+' ';
+    }
+    assert.match(shown,/Kumulierte/);
+    assert.doesNotMatch(shown.replaceAll('Musterrechnung',''),/rechnung/i);
+    const invoiced=await get(base);
+    const correction=(total,rows)=>{
+      const form=new FormData();
+      form.append('total',total);form.append('lines',JSON.stringify(rows));
+      form.append('files',new File([new Uint8Array([37,80,68,70])],'rechnung.pdf',{type:'application/pdf'}));
+      return form;
+    };
+    const unchanged=invoiced.lines.map(row=>({quantity:row.quantity,price:row.price}));
+    assert.equal((await req(base+'/correction','POST',correction('1,00',unchanged))).status,409);
+    const corrected2=await get(base+'/correction','POST',correction('34,50',unchanged.map(row=>({...row,quantity:1}))));
+    assert.equal(corrected2.packet.invoice.amount,3450);
+    assert.equal(corrected2.packet.invoice.correction.files[0].key,undefined);
+    assert.equal((await get('/api/projects/p1/closing')).net,12075);
+    assert.equal((await get(base+'/correction/undo','POST')).invoice.amount,8211);
+    const mailForm=new FormData();
+    mailForm.append('to','buchhaltung@kunde.example');
+    mailForm.append('file',new File([new Uint8Array([37,80,68,70])],'RE-1.pdf',{type:'application/pdf'}));
+    const mailed=await get(base+'/invoice-send','POST',mailForm);
+    assert.deepEqual(sent.to,['buchhaltung@kunde.example']);
+    assert.match(sent.subject,/Rechnung Musterrechnung/);
+    assert.doesNotMatch(sent.subject,/\[/);
+    assert.equal(mailed.invoice.sent.length,1);
+    assert.equal(mailed.invoice.files[0].key,undefined);
+    assert.equal((await get('/api/projects/p1/closing')).net,15525);
     assert.equal(draft.totals.paid,8011);
     assert.equal(draft.totals.open,0);
     assert.equal(draft.lines[0].addition,true);

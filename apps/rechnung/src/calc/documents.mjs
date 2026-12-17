@@ -1,6 +1,6 @@
 import {PDFArray, PDFDocument, PDFName, StandardFonts, rgb} from 'pdf-lib';
 import {zipSync,strToU8} from 'fflate';
-import {compareLines,euro,quantity,sum,weekLabel} from './model.mjs';
+import {compareLines,euro,quantity,sum,today,weekLabel} from './model.mjs';
 
 export const expiredSentence='Trotz vertraglicher Prüffrist und Nachfrist vom Kunden nicht bemängelt oder korrigiert zurückgesendet, somit für die Rechnung vollständig akzeptiert.';
 const signField=PDFName.of('DasoSign');
@@ -257,6 +257,22 @@ export async function closingPdf({project,draft,lines,net,totals,batches,pending
       ...b.proofs.map(file=>[b.ref+' · Rücklauf',file.name])]),
     [['Erfasste Aufmaßzusammenfassungen',String(batches.length)]],'Die aufgeführten Nachweise sind im Tool abrufbar und der endgültigen Abrechnung beizufügen.');
   const [result]=await assemble(cover,[positions,payments,proofs]);
+  return result;
+}
+
+// Cumulated project status for passing on. It is deliberately not worded as an invoice.
+export async function overviewPdf({project,lines,net,totals,batches}) {
+  const title='Kumulierte Übersicht', footer='Daso Lüftungsbau GmbH · Stand der erfassten Leistungen';
+  const info=[project.customer,project.orderNumber&&'Bestellung '+project.orderNumber,'Stand '+dateLabel(today())].filter(Boolean).join('  ·  ');
+  const positions=await tablePdf(title,project,info,
+    [['Position',100],['Menge',70],['Bezeichnung',330],['ME',50],['Einzelpreis netto',108],['Gesamtpreis netto',112]],
+    lines.map(r=>[r.number,quantity(r.quantity),(r.addition?'Nachtrag · ':'')+r.description,r.unit,euroText(r.price),euroText(r.value)]),
+    [['Leistungen netto',euroText(net)]],footer);
+  const booked=await tablePdf(title,project,'Belege und Zahlungsstand',
+    [['Beleg',145],['Zeitraum',120],['Betrag',110],['Zahlung',100],['Skonto',96],['Gutschrift',96],['Offen',104]],
+    batches.filter(b=>b.invoice).map(b=>{const i=b.invoice;return [i.reference+' · '+dateLabel(i.date),b.period,euroText(i.amount),euroText(i.paid),euroText(i.discount),euroText(i.credit),euroText(i.open)];}),
+    [['Zahlungen',euroText(totals.paid)],['Gutschriften',euroText(totals.credit)],['Offen',euroText(totals.open)]],footer);
+  const [result]=await assemble(positions,[booked]);
   return result;
 }
 

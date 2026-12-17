@@ -1,8 +1,8 @@
-import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx,splitPdf,stampExpired} from '../calc/documents.mjs';
+import {closingPdf,overviewPdf,invoiceCsv,invoicePdf,invoiceXlsx,splitPdf,stampExpired} from '../calc/documents.mjs';
 import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
-import {addressList,aggregate,clientLines,creditLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
+import {addressList,aggregate,clientLines,creditLines,customerEmailBody,isCreditPosition,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,similarSheets,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningFresh,dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
@@ -90,7 +90,11 @@ function publicPacket(packet,texts) {
     rest.subject=subjectName(packet);
     rest.message=customerEmailBody(packet,texts?.send);
   }
-  if(rest.invoice?.credits) rest.invoice={...rest.invoice,credits:rest.invoice.credits.map(({files,...credit})=>({...credit,files:files.map(({name,size})=>({name,size}))}))};
+  const names=files=>(files??[]).map(({name,size})=>({name,size}));
+  if(rest.invoice) rest.invoice={...rest.invoice,
+    ...rest.invoice.credits?{credits:rest.invoice.credits.map(credit=>({...credit,files:names(credit.files)}))}:{},
+    ...rest.invoice.files?{files:names(rest.invoice.files)}:{},
+    ...rest.invoice.correction?{correction:{...rest.invoice.correction,files:names(rest.invoice.correction.files)}}:{}};
   return {...rest,signedSheets:(signedSheets??[]).map(({reportId,name})=>({reportId,name})),parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
     replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:realFiles(attachments).map(({name,type,size,index})=>({name,type,size,index}))}))};
 }
@@ -668,14 +672,14 @@ async function readCreditFiles(env,files) {
     results.push(await readCreditDocument(settings,{attachment}).catch(error=>{throw serviceError(error);}));
   }
   const first=results.find(row=>row.number)??results[0];
-  const lines=results.flatMap(row=>row.lines??[]).filter(line=>Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)).slice(0,300)
+  const lines=results.flatMap(row=>row.lines??[]).filter(line=>Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)&&isCreditPosition(line)).slice(0,300)
     .map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Math.abs(line.quantity),price:Math.abs(line.price)}));
   return {number:t(first.number,60),date:/^\d{4}-\d{2}-\d{2}$/.test(first.date)?first.date:'',reference:t(first.reference,60).replace(/^(RE|Rechnung)\s*/i,''),
     total:Number.isSafeInteger(first.total)?Math.abs(first.total):null,lines,summary:t(results.map(row=>row.summary).filter(Boolean).join(' '),1500)};
 }
 async function saveCredit(env,request,actor) {
   const form=await request.formData(), packet=await record(env,t(form.get('packetId'),60));
-  requireThat(packet?.status==='billed'&&packet.invoice,'Bitte die Rechnung auswählen, zu der die Gutschrift gehört.',409);
+  requireThat(packet?.status==='billed'&&packet.invoice&&!packet.mergedInto,'Bitte die Rechnung auswählen, zu der die Gutschrift gehört.',409);
   const files=form.getAll('files');
   checkUploads(files,{max:5});
   const number=t(form.get('number'),60), day=optionalDate(form.get('date'),'Gutschriftsdatum'), amount=euroCents(form.get('amount')), note=t(form.get('note'),500);
@@ -686,7 +690,9 @@ async function saveCredit(env,request,actor) {
   requireThat(Array.isArray(lines)&&lines.length<=300,'Die Positionen sind ungültig.');
   lines=lines.map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Number(line.quantity),price:Number(line.price)}));
   requireThat(lines.every(line=>line.number&&line.quantity>0&&Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)&&line.price>=0),'Jede Position braucht Nummer, Menge und Einzelpreis.');
-  lines=lines.map(line=>({...line,value:Math.round(line.quantity*line.price)}));
+  // Unit and wording come from the invoiced position, so the cumulation nets against the same row.
+  const invoiced=new Map(invoiceLines(packet).map(line=>[line.number,line]));
+  lines=lines.map(line=>({...line,unit:invoiced.get(line.number)?.unit??line.unit,description:invoiced.get(line.number)?.description??line.description,value:Math.round(line.quantity*line.price)}));
   requireThat(!lines.length||Math.abs(sum(lines)-amount)<=lines.length,'Die Positionen ergeben '+euro(sum(lines))+', die Gutschrift lautet auf '+euro(amount)+'. Bitte angleichen.',409);
   const credits=packet.invoice.credits??=[];
   requireThat(!credits.some(row=>!row.voidedAt&&row.number===number),'Diese Gutschrift ist zu dieser Rechnung schon erfasst.',409);
@@ -694,6 +700,74 @@ async function saveCredit(env,request,actor) {
   for (const file of files) stored.push(await putFile(env,'gutschriften/'+packet.id+'/'+crypto.randomUUID(),file));
   credits.push({id:crypto.randomUUID(),number,date:day,amount,note,lines,files:stored,actor,at:stamp()});
   event(packet,'Gutschrift erfasst',actor,number+' · '+euro(amount)+(lines.length?' · '+lines.length+' Positionen':'')+(note?' · '+note:''));
+  return updateBatch(env,packet);
+}
+// Our own corrected invoice is compared with the positions billed so far; the difference feeds the cumulation.
+async function correctInvoice(env,packet,request,actor) {
+  requireThat(packet.status==='billed'&&packet.invoice&&!packet.mergedInto,'Bitte zuerst die ausgestellte Rechnung erfassen.',409);
+  const form=await request.formData(), files=form.getAll('files'), amount=euroCents(form.get('total'));
+  checkUploads(files,{max:1});
+  requireThat(Number.isSafeInteger(amount)&&amount>0,'Bitte die neue Rechnungssumme netto in Euro eingeben.');
+  const before=invoiceLines(packet);
+  let after, summary='';
+  if(form.get('lines')) {
+    let rows;
+    try {rows=JSON.parse(String(form.get('lines')));} catch {rows=null;}
+    requireThat(Array.isArray(rows)&&rows.length===before.length&&rows.every(row=>Number.isFinite(row.quantity)&&row.quantity>=0&&Number.isSafeInteger(row.price)&&row.price>=0),'Die Positionen sind ungültig.');
+    after=before.map((line,i)=>({...line,quantity:rows[i].quantity,price:rows[i].price}));
+  } else {
+    requireThat(files[0].size<=ocrLimit,'Der Scan ist für den Lesedienst zu groß (höchstens 14 MB).');
+    const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
+    requireThat(key,'Der Lesedienst ist noch nicht eingerichtet (Einstellungen).',409);
+    const attachment={name:files[0].name,type:fileType(files[0]),content:base64(new Uint8Array(await files[0].arrayBuffer()))};
+    const read=await readDocument({provider:vision.provider,key:await unseal(env,key),model:vision.model,baseUrl:vision.baseUrl},
+      {attachment,positions:before.map((line,index)=>({index,number:line.number,description:line.description,unit:line.unit,quantity:line.quantity,price:line.price}))}).catch(error=>{throw serviceError(error);});
+    const found=new Map((read.proposals??[]).map(row=>[row.index,row]));
+    after=before.map((line,i)=>({...line,quantity:Number.isFinite(found.get(i)?.quantity)?found.get(i).quantity:line.quantity,price:Number.isSafeInteger(found.get(i)?.price)?found.get(i).price:line.price}));
+    summary=t(read.summary,1500);
+  }
+  const changed=after.map((line,i)=>line.quantity!==before[i].quantity||line.price!==before[i].price);
+  after=after.map((line,i)=>changed[i]?{...line,value:Math.round(line.quantity*line.price)}:line);
+  if(Math.abs(sum(after)-amount)>after.length) {
+    requireThat(!form.get('lines'),'Die Positionen ergeben '+euro(sum(after))+', eingegeben ist '+euro(amount)+'. Bitte angleichen.',409);
+    return {applied:false,summary,total:amount,lines:after};
+  }
+  const old=packet.invoice.correction, stored=await putFile(env,'korrekturen/'+packet.id+'/'+crypto.randomUUID(),files[0]);
+  const previousAmount=old?old.previousAmount:packet.invoice.amount;
+  packet.invoice.correction={at:stamp(),actor,previousAmount,removed:before.filter((_,i)=>changed[i]),added:after.filter((_,i)=>changed[i]),files:[stored]};
+  packet.invoice.amount=amount;
+  event(packet,'Rechnung korrigiert',actor,euro(amount)+' · '+changed.filter(Boolean).length+' Positionen geändert');
+  return {applied:true,packet:publicPacket(await updateBatch(env,packet))};
+}
+function undoCorrection(env,packet,actor) {
+  const correction=packet.invoice?.correction;
+  requireThat(correction,'Zu dieser Rechnung gibt es keine Korrektur.',409);
+  packet.invoice.amount=correction.previousAmount;
+  delete packet.invoice.correction;
+  event(packet,'Rechnungskorrektur zurückgenommen',actor);
+  return updateBatch(env,packet);
+}
+// The invoice PDF comes from the accounting program; the tool only sends and keeps it.
+async function sendInvoice(env,packet,request,actor) {
+  requireThat(packet.status==='billed'&&packet.invoice&&!packet.mergedInto,'Bitte zuerst die ausgestellte Rechnung erfassen.',409);
+  const form=await request.formData(), upload=form.get('file'), invoice=packet.invoice;
+  const mail=await cfg(env,'mail');
+  requireThat(mailReady(env,mail)&&mail.sender,'Bitte zuerst Absender und Versand in den Einstellungen einrichten.',409);
+  const to=validateAddresses(String(form.get('to')??''),true);
+  let file=invoice.files?.at(-1);
+  if(upload instanceof File&&upload.size) {
+    checkUploads([upload],{images:false});
+    file={...await putFile(env,'rechnungen/'+packet.id+'/'+crypto.randomUUID(),upload),id:crypto.randomUUID()};
+    invoice.files=[...invoice.files??[],file];
+  }
+  requireThat(file,'Bitte die Rechnung als PDF auswählen.');
+  const subject='Daso Lüftungsbau GmbH - Rechnung '+invoice.reference+' '+packet.project.name;
+  const text=t(form.get('message'),4000)||'Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie unsere Rechnung '+invoice.reference+' zum Projekt '+packet.project.name+'.\n\nMit freundlichen Grüßen\nDaso Lüftungsbau GmbH';
+  const sent=invoice.sent??[];
+  const result=await deliver(env,mail,{key:packet.id+'-invoice-'+file.id+'-'+sent.length,to,cc:[],subject,text,attachments:[await serializedFile(env,file)],receipt:true,project:{id:packet.projectId,name:packet.project.name}});
+  requireThat(typeof result.messageId==='string','Der Maildienst hat keine Versandbestätigung geliefert.',502);
+  invoice.sent=[...sent,{at:stamp(),actor,to,file:file.name}];
+  event(packet,'Rechnung versendet',actor,to.join(', '));
   return updateBatch(env,packet);
 }
 function voidCredit(env,packet,input,actor) {
@@ -855,6 +929,13 @@ async function api(request,env,actor) {
   }
   if (p==='/api/inbox'&&method==='POST') return json(await syncMailbox(env,actor));
 
+  const overview=p.match(/^\/api\/projects\/([^/]+)\/overview\.pdf$/);
+  if(overview&&method==='GET') {
+    const projectId=decodeURIComponent(overview[1]);
+    requireThat(safeId(projectId),'Projekt nicht gefunden.',404);
+    const data=await closingData(env,projectId);
+    return documentResponse(await overviewPdf(data),'Kumulierte-Uebersicht-'+safeFilename(data.project.name)+'.pdf','application/pdf',download);
+  }
   const closing=p.match(/^\/api\/projects\/([^/]+)\/closing(\.pdf)?$/);
   if(closing) {
     const projectId=decodeURIComponent(closing[1]);
@@ -900,6 +981,11 @@ async function api(request,env,actor) {
     if(method==='POST'&&action==='payments') return json(publicPacket(await bookInvoice(env,packet,await body(),actor)));
     if(method==='POST'&&action==='ocr') return json(await ocrReply(env,packet,await body()));
     if(method==='POST'&&action==='credits/void') return json(publicPacket(await voidCredit(env,packet,await body(),actor)));
+    if(method==='POST'&&action==='correction') return json(await correctInvoice(env,packet,request,actor));
+    if(method==='POST'&&action==='correction/undo') return json(publicPacket(await undoCorrection(env,packet,actor)));
+    if(method==='POST'&&action==='invoice-send') return json(publicPacket(await sendInvoice(env,packet,request,actor)));
+    const invoiceFile=action.match(/^(invoice|correction)-files\/(\d+)$/);
+    if(method==='GET'&&invoiceFile) return fileObject(env,(invoiceFile[1]==='invoice'?packet.invoice?.files:packet.invoice?.correction?.files)?.[Number(invoiceFile[2])],download);
     const creditFile=action.match(/^credits\/([\w-]+)\/(\d+)$/);
     if(method==='GET'&&creditFile) return fileObject(env,packet.invoice?.credits?.find(row=>row.id===creditFile[1])?.files?.[Number(creditFile[2])],download);
     if(method==='DELETE'&&!action) {
