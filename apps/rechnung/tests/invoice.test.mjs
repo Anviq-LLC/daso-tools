@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { creditLines, invoiceLines, invoiceSpan } from '../src/calc/model.mjs';
+import { creditLines, isCreditPosition, invoiceLines, invoiceSpan } from '../src/calc/model.mjs';
 import { invoiceAccount } from '../src/calc/invoice-account.mjs';
 import { cumulativePdf, stampExpired } from '../src/calc/documents.mjs';
 import { receiptOf } from '../src/mail/mailbox.mjs';
@@ -139,4 +139,9 @@ test('a credit note lowers the open amount and the cumulated quantities, until i
   credit.voidedAt = '2026-12-17';
   assert.equal(invoiceAccount(packet.invoice, 1000).open, 1000);
   assert.deepEqual(creditLines(packet), []);
+});
+
+test('the lump sum line of a credit note is not taken as a position', () => {
+  assert.equal(isCreditPosition({ number: 'GU-201151', description: 'Rechnungskorrektur RE 201151' }), false);
+  assert.equal(isCreditPosition({ number: '01.02.003', description: 'Kanal' }), true);
 });

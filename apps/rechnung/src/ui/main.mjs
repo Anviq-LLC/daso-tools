@@ -13,8 +13,8 @@ import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmas
 const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
-  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null,credit:null,creditFiles:[]};
-const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['credits','Gutschrift'],['projects','Projekte'],['open','Offene Posten'],['settings','Einstellungen']];
+  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null,credit:null,creditFiles:[],correction:null};
+const tabs=[['measurements','Aufmaße'],['dispatch','Versand Aufmaße'],['invoices','Rechnungsvorbereitung'],['send-invoices','Versand Rechnung'],['credits','Gutschrift'],['projects','Projekte'],['open','Offene Posten'],['settings','Einstellungen']];
 const replyLimit=14_000_000;
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
@@ -137,7 +137,8 @@ function projectCards() {
       const account=invoiceAccount(p.invoice,sum(invoiceLines(p))), span=invoiceSpan(p);
       return [esc(p.invoice.reference),date(p.invoice.date??p.invoice.at),esc(rangeLabel(span)),euro(account.amount),euro(account.open),pill(account.status,account.status==='Bezahlt'?'ok':'warn')];
     });
-    return '<section class="panel block"><h2>'+esc(list[0].project.name)+'</h2><h3 class="space">Aufmaße versendet</h3>'+table(['Zeitraum','Nummer','Versendet','Wert','Status'],sent,'Noch nichts versendet.')+
+    const ready=list.some(p=>['approved','billed'].includes(p.status));
+    return '<section class="panel block"><div class="row spread"><h2>'+esc(list[0].project.name)+'</h2>'+(ready?link('Kumulierte Übersicht','/api/projects/'+encodeURIComponent(list[0].projectId)+'/overview.pdf?download=1','','download'):'<span class="small">Übersicht ab dem ersten freigegebenen Aufmaß</span>')+'</div><h3 class="space">Aufmaße versendet</h3>'+table(['Zeitraum','Nummer','Versendet','Wert','Status'],sent,'Noch nichts versendet.')+
       '<h3 class="space">Rechnungen</h3>'+table(['Rechnung','Datum','Zeitraum','Betrag','Offen','Status'],invoices,'Noch keine Rechnung.')+'</section>';
   }).join('');
   return shell('Projekte','Versendete Aufmaße und Rechnungen je Projekt mit Stand.')+
@@ -235,7 +236,7 @@ function invoiceDetail(p) {
     '<div class="row space">'+btn('PDF ansehen','preview','','data-url="'+pathFor(p,'invoice.pdf')+'" data-name="Rechnungsvorbereitung"')+
     link('PDF',pathFor(p,'invoice.pdf')+'?download=1','','download')+link('CSV',pathFor(p,'invoice.csv'),'','download')+link('Excel',pathFor(p,'invoice.xlsx'),'','download')+'</div>'+
     '<div class="table-wrap space"><table class="data-table"><thead><tr><th>Artikelnummer</th><th class="num">Menge</th><th>Bezeichnung</th><th>ME</th><th class="num">Einzelpreis</th><th class="num">Gesamtpreis</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th colspan="5">Rechnungswert netto</th><th class="num">'+esc(euro(sum(lines)))+'</th></tr></tfoot></table></div>'+
-    (p.status==='billed'?invoiceLedger(p):'<form data-form="billed" class="field-grid">'+field('Rechnungsnummer','note','','required')+
+    (p.status==='billed'?invoiceLedger(p)+correctionPanel(p):'<form data-form="billed" class="field-grid">'+field('Rechnungsnummer','note','','required')+
       field('Rechnungsdatum','date',today(),'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount','','placeholder="Optional · Aufmaß netto als Vorgabe"')+
       '<div class="wide"><button class="btn primary">Als abgerechnet markieren</button></div></form>')+'</section>';
 }
@@ -289,12 +290,12 @@ async function postCredit(fields,lines,files) {
   state.packets=state.packets.map(old=>old.id===saved.id?saved:old);state.credit=null;state.creditFiles=[];render();
 }
 function creditPage() {
-  const billed=state.packets.filter(p=>p.status==='billed'&&p.invoice), c=state.credit;
+  const billed=state.packets.filter(p=>p.status==='billed'&&p.invoice&&!p.mergedInto), c=state.credit;
   const read='<section class="panel block"><h2>Gutschrift einlesen</h2><p class="small space">PDF der Gutschrift aus dem Rechnungsprogramm. Passt alles eindeutig, wird sie sofort gebucht und die Zahlen im Projekt werden korrigiert. Hat sie nur eine Pauschalzeile, das Blatt mit den korrigierten Einzelpositionen als zweite Datei dazugeben.</p>'+
     '<form class="field-grid" data-form="credit-read"><label class="wide">Dateien (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+field('Kommentar (wird mit der Gutschrift abgelegt)','note','','maxlength="500"')+'<div class="wide"><button class="btn primary">Gutschrift auslesen und buchen</button></div></form></section>';
   let review='';
   if(c){
-    const match=billed.find(p=>p.invoice.reference===c.reference)?.id;
+    const found=billed.filter(p=>p.invoice.reference===c.reference), match=found.length===1?found[0].id:undefined;
     review='<section class="panel block"><h2>Gutschrift prüfen</h2>'+(c.summary?'<p class="small space">'+esc(c.summary)+'</p>':'')+
       (match?'':'<p class="note space error">'+esc(c.reference?'Zur Rechnung '+c.reference+' gibt es keine abgerechnete Rechnung im Tool. Bitte die Rechnung auswählen.':'Keine Rechnungsnummer erkannt. Bitte die Rechnung auswählen.')+'</p>')+
       '<form class="field-grid" data-form="credit-save"><label class="wide">Rechnung<select name="packetId" required><option value="">Bitte auswählen</option>'+
@@ -310,6 +311,30 @@ function creditPage() {
     rows.map(({p,row})=>'<tr><td>'+esc(p.invoice.reference)+'<div class="small">'+esc(p.project.name)+'</div></td><td>'+esc(row.number)+(row.note?'<div class="small">'+esc(row.note)+'</div>':'')+(row.voidedAt?'<div class="small">Storniert · '+esc(date(row.voidedAt))+'</div>':'')+'</td><td>'+esc(date(row.date))+'</td><td class="num">'+esc(euro(row.amount))+'</td><td>'+row.lines.length+'</td><td><div class="row">'+
       row.files.map((file,i)=>link(esc(file.name),downloadPath(pathFor(p,'credits/'+row.id+'/'+i)),'mini','download')).join('')+'</div></td><td>'+(row.voidedAt?'':btn('Stornieren','void-credit','mini','data-packet="'+p.id+'" data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':empty('Noch keine Gutschrift erfasst.'))+'</section>';
   return shell('Gutschrift','Gutschriften einlesen und gegen Rechnung und Kumulierung buchen.')+read+review+list;
+}
+function sendInvoicePage() {
+  const billed=state.packets.filter(p=>p.status==='billed'&&p.invoice&&!p.mergedInto);
+  const cards=billed.map(p=>{
+    const sent=p.invoice.sent??[], files=p.invoice.files??[];
+    return '<section class="panel block"><div class="row spread"><h2>'+esc(p.invoice.reference+' · '+p.project.name)+'</h2>'+pill(sent.length?'Versendet':'Noch nicht versendet',sent.length?'ok':'warn')+'</div>'+
+      sent.map(row=>'<p class="small">'+esc(date(row.at)+' an '+row.to.join(', ')+' · '+row.file)+'</p>').join('')+
+      (files.length?'<div class="row">'+files.map((f,i)=>link(esc(f.name),downloadPath(pathFor(p,'invoice-files/'+i)),'mini','download')).join('')+'</div>':'')+
+      '<form class="field-grid space" data-form="invoice-send" data-packet="'+p.id+'">'+field('An','to',state.invoiceTo[p.projectId]??'','required placeholder="E-Mail-Adresse"')+
+      '<label>Rechnung als PDF'+(files.length?' (leer = letzte Datei)':'')+'<input name="file" type="file" accept=".pdf"'+(files.length?'':' required')+'></label>'+
+      '<div class="wide">'+fieldText('Nachricht (leer = Standardtext)','message','','rows="3"')+'</div><div class="wide"><button class="btn primary">'+(sent.length?'Erneut senden':'Rechnung senden')+'</button></div></form></section>';
+  }).join('');
+  return shell('Versand Rechnung','Ausgestellte Rechnungen als PDF an den Kunden senden.')+(state.loading?empty('Rechnungen werden geladen …'):cards||empty('Noch keine abgerechneten Aufmaße. Erst unter Rechnungsvorbereitung als abgerechnet markieren.'));
+}
+function correctionPanel(p) {
+  const done=p.invoice.correction, pending=state.correction?.packetId===p.id?state.correction:null;
+  return '<section class="section"><h3>Rechnungssumme hat Abweichungen</h3>'+
+    (done?'<p class="small">'+esc('Korrigiert am '+date(done.at)+' · '+done.added.map(l=>l.number+': '+quantity(l.quantity)).join(', '))+'</p><div class="row">'+
+      done.files.map((f,i)=>link(esc(f.name),downloadPath(pathFor(p,'correction-files/'+i)),'mini','download')).join('')+btn('Korrektur zurücknehmen','undo-correction','mini','data-packet="'+p.id+'"')+'</div>':'')+
+    '<form class="field-grid" data-form="correction-read" data-packet="'+p.id+'">'+amountField('Neue Rechnungssumme netto in €','total',amountInput(pending?.total),'required')+
+    '<label>Unsere Rechnung einscannen (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"'+(pending?'':' required')+'></label>'+
+    (pending?'<div class="wide"><p class="small">'+esc('Die gelesenen Positionen ergeben '+euro(sum(pending.lines))+' statt '+euro(pending.total)+'. Bitte Mengen und Preise angleichen. '+pending.summary)+'</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th>Menge</th><th>Einzelpreis €</th></tr></thead><tbody>'+
+      pending.lines.map(l=>'<tr data-correction-line><td>'+esc(l.number)+'</td><td>'+esc(l.description)+'</td><td><input name="q" value="'+esc(String(l.quantity).replace('.',','))+'"></td><td><input name="p" value="'+esc(amountInput(l.price))+'"></td></tr>').join('')+'</tbody></table></div></div>':'')+
+    '<div class="wide"><button class="btn">'+(pending?'Korrektur übernehmen':'Einscannen und korrigieren')+'</button></div></form></section>';
 }
 function openPage() {
   const o=state.open;
@@ -365,7 +390,7 @@ function settingsPage() {
     '</div>';
 }
 function render() {
-  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():state.tab==='credits'?creditPage():state.tab==='projects'?projectCards():packetPage(state.tab);
+  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():state.tab==='credits'?creditPage():state.tab==='send-invoices'?sendInvoicePage():state.tab==='projects'?projectCards():packetPage(state.tab);
   app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
@@ -597,8 +622,11 @@ app.addEventListener('click',event=>{
   event.preventDefault();
   void run(async()=>{
     const {action,id,mode,url,name,kind,reply,index,project}=button.dataset,p=currentPacket();
-    if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;state.credit=null;state.creditFiles=[];await loadTab();}
+    if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;state.credit=null;state.creditFiles=[];state.correction=null;await loadTab();}
     if(action==='reload')await loadTab();
+    if(action==='undo-correction'&&confirm('Die Korrektur dieser Rechnung zurücknehmen?')){
+      await api('/api/packets/'+button.dataset.packet+'/correction/undo','POST');await loadTab(false);notify('Korrektur zurückgenommen.');
+    }
     if(action==='credit-discard'){state.credit=null;state.creditFiles=[];render();}
     if(action==='void-credit'&&confirm('Diese Gutschrift stornieren? Der offene Betrag und die Kumulierung gelten dann wieder ohne sie.')){
       await api('/api/packets/'+button.dataset.packet+'/credits/void','POST',{id});await loadTab(false);notify('Gutschrift storniert.');
@@ -728,12 +756,34 @@ app.addEventListener('submit',event=>{
       catch(error){await loadTab(false);throw error;}
     }
     if(tab==='reply')await uploadReply(p,form);
+    if(tab==='invoice-send'){
+      if(!confirm('Rechnung an '+data.to+' versenden?'))return;
+      notify('Versand wird ausgeführt …');
+      await api('/api/packets/'+form.dataset.packet+'/invoice-send','POST',new FormData(form));
+      await loadTab(false);notify('Rechnung versendet.');
+    }
+    if(tab==='correction-read'){
+      const id=form.dataset.packet, pending=state.correction?.packetId===id?state.correction:null, upload=new FormData();
+      const file=form.elements.files.files[0]??pending?.file;
+      upload.append('files',file);upload.append('total',data.total);
+      if(pending){
+        const value=(row,name)=>row.querySelector('[name='+name+']').value;
+        const lines=[...form.querySelectorAll('[data-correction-line]')].map(row=>({quantity:Number(value(row,'q').replace(',','.')),price:euroCents(value(row,'p'))}));
+        if(lines.some(line=>line.price===null||!Number.isFinite(line.quantity)))throw new Error('Bitte Mengen und Einzelpreise prüfen.');
+        upload.append('lines',JSON.stringify(lines));
+      }
+      notify(pending?'Korrektur wird gespeichert …':'Rechnung wird gelesen …');
+      const result=await api('/api/packets/'+id+'/correction','POST',upload);
+      if(result.applied){state.correction=null;applyPacket(result.packet);notify('Rechnung korrigiert, die Zahlen im Projekt sind angepasst.');}
+      else{state.correction={...result,packetId:id,file};render();notify('Die Summe passt noch nicht. Bitte die Positionen prüfen.',true);}
+    }
     if(tab==='credit-read'){
       const files=[...form.elements.files.files], upload=new FormData();
       files.forEach(file=>upload.append('files',file));
       notify('Gutschrift wird gelesen …');
-      const read=await api('/api/credits/read','POST',upload), packetId=state.packets.find(x=>x.status==='billed'&&x.invoice?.reference===read.reference)?.id;
-      const exact=read.number&&read.date&&read.total>0&&read.lines.length&&Math.abs(read.lines.reduce((n,l)=>n+Math.round(l.quantity*l.price),0)-read.total)<=read.lines.length;
+      const read=await api('/api/credits/read','POST',upload), found=state.packets.filter(x=>x.status==='billed'&&!x.mergedInto&&x.invoice?.reference===read.reference), invoiced=found.length===1?found[0]:null, packetId=invoiced?.id;
+      const known=new Set(invoiced?invoiceLines(invoiced).map(l=>l.number):[]);
+      const exact=read.number&&read.date&&read.total>0&&read.lines.length&&read.lines.every(l=>known.has(l.number))&&Math.abs(read.lines.reduce((n,l)=>n+Math.round(l.quantity*l.price),0)-read.total)<=read.lines.length;
       if(packetId&&exact){
         await postCredit({packetId,number:read.number,date:read.date,amount:amountInput(read.total),note:data.note||'Automatisch eingelesen'},read.lines,files);
         notify('Gutschrift '+read.number+' gebucht, die Zahlen im Projekt sind korrigiert.');

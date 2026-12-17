@@ -59,8 +59,13 @@ export function aggregate(lines) {
 }
 // Aufmaße merged into one invoice travel with the leading one.
 export const invoiceLines=packet=>packet.includes?.length?aggregate([packet,...packet.includes].flatMap(p=>p.lines)):packet.lines;
+// The lump sum line of a credit note names the corrected invoice; it is not a position.
+export const isCreditPosition=line=>!/^GU-/i.test(line.number??'')&&!/rechnungskorrektur/i.test(line.description??'');
 // Credited quantities count against the cumulation of the project.
-export const creditLines=packet=>(packet.invoice?.credits??[]).filter(row=>!row.voidedAt).flatMap(row=>row.lines.map(line=>({...line,quantity:-line.quantity,value:-line.value})));
+const negated=line=>({...line,quantity:-line.quantity,value:-line.value});
+// Everything booked after invoicing that changes the cumulated quantities: credit notes and a corrected invoice.
+export const creditLines=packet=>[...(packet.invoice?.credits??[]).filter(row=>!row.voidedAt).flatMap(row=>row.lines.map(negated)),
+  ...packet.invoice?.correction?[...packet.invoice.correction.removed.map(negated),...packet.invoice.correction.added]:[]];
 export function invoiceSpan(packet) {
   const all=[packet,...packet.includes??[]];
   return {fromWeek:all.map(p=>p.fromWeek).sort()[0],toWeek:all.map(p=>p.toWeek).sort().at(-1)};
