@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 export async function checkTimeRevenueDays({call,state,business,weeks,pdf,ui,PDFDocument,setProjectId}){
  const time=await import('/tmp/aufmass-tests/modules/time-reports.js'),drafts=await import('/tmp/aufmass-tests/modules/report-drafts.js');
+ {const sheet=(id,start,end,team='Team 2',state='ready')=>({id,projectId:'p',team,state,timeSheet:{entries:[{date:'2026-12-07',workerId:'w1',name:'Roman',code:'RK',start,end}]}});
+  assert.equal(time.timeOverlaps(sheet('b','07:00','17:45'),[sheet('a','07:00','17:45')]).length,1);
+  assert.equal(time.timeOverlaps(sheet('b','12:00','17:45'),[sheet('a','07:00','12:00')]).length,0);
+  assert.equal(time.timeOverlaps(sheet('b','07:00','17:45'),[sheet('a','07:00','17:45','Team 2','draft')]).length,0);
+  assert.equal(time.timeOverlaps(sheet('a','07:00','17:45'),[sheet('a','07:00','17:45')]).length,0);}
  const previous=await state(),snapshot=JSON.stringify(previous.reports),rates=time.defaultTimeRates();
  Object.assign(rates.fitter,{billingHourly:6000,allowanceBilling:0,costHourly:4500});Object.assign(rates.foreman,{billingHourly:7500,allowanceBilling:0,costHourly:5500});
  const projectId=(await call('saveProject',{projectId:'',project:{name:'Stundenumsatz und Tageszuordnung',number:'HOURS-FIX',factor:.9,deadlineDays:0,timeRates:rates}})).id;setProjectId(projectId);let data=await state(),project=data.projects.find(p=>p.id===projectId),people=project.employees.slice(0,2);
@@ -9,7 +14,7 @@ export async function checkTimeRevenueDays({call,state,business,weeks,pdf,ui,PDF
  const members=people.map(person=>({employeeId:person.id,trial:false}));
  const entry=(day,id=people[0].id,role='fitter')=>({id:'client-'+day+'-'+id,date:day,workerId:id,role,name:'fake',code:'XX',start:'08:00',end:'16:30',pauseMinutes:30,task:'Arbeiten '+day,allowanceQuantity:0,travelQuantity:0,overnightQuantity:0,billingHourlyOverride:1,allowanceBillingOverride:1,rates:{billingHourly:1,costHourly:1}});
  const input=(entries,kind='timesheet',mode='day')=>({kind,date:'2026-10-14',endDate:'2026-10-16',employeeMembers:members,teamWork:null,team:'FAKE',lines:[],timeSheet:{mode,anchorDate:entries[0].date,factor:0,entries}});
- const ownId=(await call('saveReport',{report:input([entry('2026-10-14')])})).id;data=await state();let own=data.reports.find(r=>r.id===ownId);
+ const ownId=(await call('saveReport',{report:input([{...entry('2026-10-14'),start:'00:00',end:'08:00',pauseMinutes:0}])})).id;data=await state();let own=data.reports.find(r=>r.id===ownId);
  assert.equal(own.timeSheet.factor,.9);assert.equal(own.timeSheet.entries[0].rates.costHourly,null);assert.equal(own.timeSheet.entries[0].rates.billingHourly,6000);assert.equal(own.timeSheet.entries[0].billingHourlyOverride,undefined);assert.equal(own.timeSheet.entries[0].billingHourlyBase,undefined);
  assert.deepEqual(business.teamResult([own]),{customer:48000,employee:43200,cost:null,profit:null,missingHours:0});assert.equal(business.employeeShares(own)[0].employee,43200);
  const ownHTML=ui.renderTime(project,own);assert(ownHTML.includes('Projektstundenverrechnungssatz'));assert(ownHTML.includes('54,00'));assert(ownHTML.includes('432,00'));assert(!ownHTML.includes('Kalkulatorische Personalkosten'));assert(!ownHTML.includes('interne Stundenkosten'));assert(!ownHTML.includes('45,00'));assert(!ownHTML.includes('Gewinn'));assert(!ownHTML.includes('aria-label="Abrechnungssatz je Stunde'));

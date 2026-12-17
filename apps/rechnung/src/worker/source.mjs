@@ -52,6 +52,35 @@ export function displayProject(project,planning) {
   };
 }
 
+// Time sheets that look like the same day entered twice: same day and nearly the same hours, with the same team, the same people or the same work text.
+export function similarSheets(rows) {
+  const clock=text=>/^([01]\d|2[0-3]):[0-5]\d$/.test(text)?Number(text.slice(0,2))*60+Number(text.slice(3)):null;
+  const days=report=>{
+    const map=new Map();
+    for(const entry of report.timeSheet?.entries??[]) {
+      const start=clock(entry.start), end=clock(entry.end);
+      if(start===null||end===null||end<=start) continue;
+      const day=map.get(entry.date)??{minutes:0,names:new Set(),tasks:new Set()};
+      day.minutes+=end-start-(Number(entry.pauseMinutes)||0);day.names.add(String(entry.name).toLowerCase());day.tasks.add(String(entry.task||'').trim().toLowerCase());
+      map.set(entry.date,day);
+    }
+    return map;
+  };
+  const sheets=rows.filter(row=>row.timeSheet?.entries?.length&&!row.parentReportId).map(row=>({row,days:days(row)}));
+  const result=new Map();
+  for(let i=0;i<sheets.length;i++) for(let j=i+1;j<sheets.length;j++) {
+    const a=sheets[i], b=sheets[j];
+    if(a.row.projectId!==b.row.projectId) continue;
+    for(const [date,x] of a.days) {
+      const y=b.days.get(date);
+      if(!y||Math.abs(x.minutes-y.minutes)>Math.max(x.minutes,y.minutes)*.1) continue;
+      const same=a.row.team&&a.row.team===b.row.team||[...x.names].every(name=>y.names.has(name))&&x.names.size===y.names.size||[...x.tasks].some(task=>task&&y.tasks.has(task));
+      if(!same) continue;
+      for(const [one,other] of [[a,b],[b,a]]) result.set(one.row.id,[...(result.get(one.row.id)??[]),{id:other.row.id,date,team:other.row.team||''}]);
+    }
+  }
+  return result;
+}
 export function displayReport(report) {
   const lines=clientLines(report);
   return {id:report.id,projectId:report.projectId,date:report.date,endDate:report.endDate || report.date,

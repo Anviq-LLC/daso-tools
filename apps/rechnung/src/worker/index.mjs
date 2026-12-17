@@ -3,7 +3,7 @@ import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-ext
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
 import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
-import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,sources} from './source.mjs';
+import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,similarSheets,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningFresh,dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
@@ -771,7 +771,8 @@ async function api(request,env,actor) {
     ]);
     const taken=new Map(busy.map(row=>[row.report_id,row])), marked=new Map(marks.map(row=>[row.report_id,row.state]));
     const signed=new Map((await signedFor(env)).map(item=>[item.reportId,{name:item.name,size:item.size,type:item.type}]));
-    const reports=reportRows.map(report=>({...displayReport(report),batchId:taken.get(report.id)?.batch_id??null,
+    const similar=similarSheets(reportRows);
+    const reports=reportRows.map(report=>({...displayReport(report),similar:similar.get(report.id)??[],batchId:taken.get(report.id)?.batch_id??null,
       batchState:taken.get(report.id)?.state??null,mark:marked.get(report.id)??null,signed:signed.get(report.id)??null}));
     return json({projects,reports,range});
   }

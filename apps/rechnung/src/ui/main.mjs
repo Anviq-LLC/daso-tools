@@ -94,7 +94,8 @@ function projectCard({p,reports}) {
       '<span class="file-icon">PDF</span><span class="report-info"><strong class="report-title">'+esc(typeLabel[r.kind]||'Aufmaß')+'</strong><span class="small">'+esc((r.date===r.endDate?date(r.date):date(r.date)+' bis '+date(r.endDate))+(r.team?' · '+r.team:''))+'</span></span><span class="money">'+esc(euro(r.cents))+'</span></span>'+
       '<span class="small">'+esc(r.area||r.lineCount+' Positionen')+'</span><span class="tag-list">'+
       (r.mark?pill(names[r.mark],'ok'):r.batchId?pill(names[r.batchState]||'Zusammengefasst','ok'):r.signed?pill('Vorab vom Kunden unterschrieben','signed'):'')+
-      (r.endDate<state.data.range.from?pill((canSelect(r)?'Offen aus ':'')+weekLabel(r.week),canSelect(r)?'warn':''):'')+'</span></label>'+
+      (r.endDate<state.data.range.from?pill((canSelect(r)?'Offen aus ':'')+weekLabel(r.week),canSelect(r)?'warn':''):'')+
+      (r.similar?.length?'<span title="'+esc('Gleicher Tag, fast gleiche Stunden wie: '+r.similar.map(s=>date(s.date)+(s.team?' · '+s.team:'')).join('; '))+'">'+pill('Mögliche Doppelerfassung','warn')+'</span>':'')+'</span></label>'+
       '<div class="row">'+reportActions(r,p)+'</div></article>').join('')+'</div>'+
     '<div class="project-foot row"><span class="small">'+pick.length+' ausgewählt · '+esc(euro(pick.reduce((n,r)=>n+r.cents,0)))+'</span>'+
     (pick.length?btn('Als versendet markieren','mark-selected','mini',projectAttr+' data-mode="sent"')+

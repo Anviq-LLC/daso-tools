@@ -69,6 +69,17 @@ export function timeReadiness(report:Report):string[]{
  for(const e of entries){const who=`${weekdayShort(e.date)} ${e.code}`;if(workMinutes(e)===null)issues.push(`${who}: Anfang, Ende und Pause prüfen.`);else if(billedMinutes(e)===null)issues.push(`${who}: Unterbrechung ist länger als die Arbeitszeit.`);else if(e.interruptionMinutes&&!e.interruptionNote?.trim())issues.push(`${who}: Notiz zur Unterbrechung fehlt.`);if(!e.task.trim())issues.push(`${who}: ausgeführte Arbeiten fehlen.`);if(!report.parentReportId&&timeWorkers(report).find(w=>w.id===e.workerId)?.contractorRate!==undefined&&e.rates?.costHourly==null)issues.push(`${who}: Nachunternehmerkostensatz im Team fehlt.`);if(e.rates?.billingHourly==null)issues.push(`${who}: Projektstundenverrechnungssatz für ${roleLabel(e.role)} fehlt.`);if(e.allowanceQuantity!==undefined){if(e.allowanceQuantity>0&&e.rates?.allowanceBilling==null)issues.push(`${who}: ${allowanceLabel} für die Abrechnung im Projekt fehlt.`);}else{if(e.travelQuantity>0&&e.rates?.travelBilling==null||e.overnightQuantity>0&&e.rates?.overnightBilling==null)issues.push(`${who}: gespeicherter Pauschalensatz im Projekt fehlt.`);}}
  return [...new Set(issues)];
 }
+// The same person cannot work in two finished sheets at the same time of day; that would bill the hours twice.
+export function timeOverlaps(report:Report,others:Report[]):string[]{
+ const clock=(s:string)=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.slice(0,2))*60+Number(s.slice(3)):null,issues:string[]=[];
+ if(report.parentReportId)return issues;
+ for(const other of others)if(other.id!==report.id&&other.projectId===report.projectId&&other.state==='ready'&&!other.parentReportId)for(const a of report.timeSheet?.entries||[])for(const b of other.timeSheet?.entries||[]){
+  if(a.date!==b.date||a.workerId!==b.workerId&&a.name.toLowerCase()!==b.name.toLowerCase())continue;
+  const s1=clock(a.start),e1=clock(a.end),s2=clock(b.start),e2=clock(b.end);
+  if(s1!==null&&e1!==null&&s2!==null&&e2!==null&&s1<e2&&s2<e1)issues.push(`${weekdayShort(a.date)} ${a.code}: ${a.name} ist am selben Tag zur selben Zeit schon in einem abgeschlossenen Stundenzettel (Team ${other.team}) eingetragen. Bitte dieses Aufmaß bearbeiten statt ein zweites anzulegen.`);
+ }
+ return [...new Set(issues)];
+}
 export function timePricingComplete(report:Report){return !isTimeReport(report)||!!report.timeSheet?.entries.length&&report.timeSheet.entries.every(e=>workMinutes(e)!==null&&e.rates?.billingHourly!=null&&(e.allowanceQuantity!==undefined?(!e.allowanceQuantity||e.rates?.allowanceBilling!=null):(!e.travelQuantity||e.rates?.travelBilling!=null)&&(!e.overnightQuantity||e.rates?.overnightBilling!=null)));}
 export function timeRevenueAvailable(report:Report){return !isTimeReport(report)||!!report.timeSheet?.entries.some(entry=>workMinutes(entry)!==null&&entry.rates?.billingHourly!=null||(entry.allowanceQuantity!==undefined?entry.allowanceQuantity>0&&entry.rates?.allowanceBilling!=null:entry.travelQuantity>0&&entry.rates?.travelBilling!=null||entry.overnightQuantity>0&&entry.rates?.overnightBilling!=null));}
 export function timeDayReport(report:Report,date:string){const day=reportDays(report).find(day=>day.date===date);if(!day)return null;return isTimeReport(day)&&day.timeSheet?{...day,date,endDate:date,timeSheet:{...day.timeSheet,mode:'day' as const,anchorDate:date}}:day;}
