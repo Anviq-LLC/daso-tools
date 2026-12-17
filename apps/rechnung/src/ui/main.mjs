@@ -5,7 +5,7 @@ import '@fontsource/ibm-plex-sans/latin-700.css';
 import './style.css';
 import {assemble,cumulativePdf,pageCount,sheetLabel,signedSheetPdf,splitPdf} from '../calc/documents.mjs';
 import {defaultMeasurementWeek,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,quantity,shiftDay,sum,today,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
-import {entryLabels,invoiceAccount} from '../calc/invoice-account.mjs';
+import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {addWorkdays} from '../calc/review.mjs';
 import {makeOverview,makePacket} from '../../../aufmass/lib/pdf.ts';
 import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
@@ -13,8 +13,8 @@ import {bundleFileName,reportBundle,reportSelectionBundle} from '../../../aufmas
 const initialWeek=defaultMeasurementWeek();
 const app=document.querySelector('#app'), preview=document.querySelector('#preview');
 const state={tab:'measurements',week:initialWeek,search:'',project:'',showHandled:false,loading:true,
-  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null};
-const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['projects','Projekte'],['open','Offene Posten'],['settings','Einstellungen']];
+  data:null,packets:[],invoiceTo:{},settings:null,selected:new Set(),limits:{},periods:{},focus:null,message:'',error:false,ocr:null,editRows:null,busy:false,closing:null,credit:null,creditFiles:[]};
+const tabs=[['measurements','Aufmaße'],['dispatch','Versand'],['invoices','Rechnungsvorbereitung'],['credits','Gutschrift'],['projects','Projekte'],['open','Offene Posten'],['settings','Einstellungen']];
 const replyLimit=14_000_000;
 const names={draft:'Entwurf',sending:'Versand läuft',sent:'Versendet',received:'Rücklauf prüfen',corrected:'Korrektur in Prüfung',approved:'Freigegeben',billed:'Abgerechnet'};
 const typeLabel={measurement:'Aufmaß',extra:'Mehraufwand',timesheet:'Stundenaufmaß'};
@@ -206,7 +206,7 @@ const amountField=(label,name,value='',extra='')=>field(label,name,value,'inputm
 function invoiceLedger(p) {
   const invoice=p.invoice, entries=invoice.entries??[], account=invoiceAccount(invoice,sum(invoiceLines(p)));
   const dated=invoice.date??invoice.at.slice(0,10);
-  const stats=[['Rechnungsbetrag',account.amount],['Bezahlt',account.paid],['Skonto',account.discount],['Sicherheit offen',account.held],['Offener Fehlbetrag',account.open]];
+  const stats=[['Rechnungsbetrag',account.amount],['Bezahlt',account.paid],['Skonto',account.discount],...(account.credit?[['Gutschrift',account.credit]]:[]),['Sicherheit offen',account.held],['Offener Fehlbetrag',account.open]];
   return '<section class="section"><div class="row spread"><h3>Rechnung '+esc(invoice.reference)+' · '+esc(date(dated))+'</h3>'+pill(account.status,account.status==='Bezahlt'?'ok':'warn')+'</div>'+
     '<div class="account-stats">'+stats.map(([label,cents])=>'<div><span class="small">'+label+'</span><strong>'+esc(euro(cents))+'</strong></div>').join('')+'</div>'+
     (invoice.amount==null?'<p class="small">Der angezeigte Rechnungsbetrag entspricht vorläufig dem Aufmaßwert netto. Ist auf der ausgestellten Rechnung ein anderer Zahlbetrag angegeben, übernimm ihn in die Rechnungsdaten.</p>':'')+
@@ -280,6 +280,37 @@ function securitySelect(label,name,val) {
   return '<label>'+label+'<select name="'+name+'"><option value="tls" '+(val!=='starttls'?'selected':'')+'>TLS</option><option value="starttls" '+(val==='starttls'?'selected':'')+'>STARTTLS</option></select></label>';
 }
 const stageClass={ok:'ok',overdue:'warn',reminder:'warn',first:'bad',second:'bad'};
+async function postCredit(fields,lines,files) {
+  const upload=new FormData();
+  for(const key of ['packetId','number','date','amount','note']) upload.append(key,fields[key]??'');
+  upload.append('lines',JSON.stringify(lines));
+  files.forEach(file=>upload.append('files',file));
+  const saved=await api('/api/credits','POST',upload);
+  state.packets=state.packets.map(old=>old.id===saved.id?saved:old);state.credit=null;state.creditFiles=[];render();
+}
+function creditPage() {
+  const billed=state.packets.filter(p=>p.status==='billed'&&p.invoice), c=state.credit;
+  const read='<section class="panel block"><h2>Gutschrift einlesen</h2><p class="small space">PDF der Gutschrift aus dem Rechnungsprogramm. Passt alles eindeutig, wird sie sofort gebucht und die Zahlen im Projekt werden korrigiert. Hat sie nur eine Pauschalzeile, das Blatt mit den korrigierten Einzelpositionen als zweite Datei dazugeben.</p>'+
+    '<form class="field-grid" data-form="credit-read"><label class="wide">Dateien (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+field('Kommentar (wird mit der Gutschrift abgelegt)','note','','maxlength="500"')+'<div class="wide"><button class="btn primary">Gutschrift auslesen und buchen</button></div></form></section>';
+  let review='';
+  if(c){
+    const match=billed.find(p=>p.invoice.reference===c.reference)?.id;
+    review='<section class="panel block"><h2>Gutschrift prüfen</h2>'+(c.summary?'<p class="small space">'+esc(c.summary)+'</p>':'')+
+      (match?'':'<p class="note space error">'+esc(c.reference?'Zur Rechnung '+c.reference+' gibt es keine abgerechnete Rechnung im Tool. Bitte die Rechnung auswählen.':'Keine Rechnungsnummer erkannt. Bitte die Rechnung auswählen.')+'</p>')+
+      '<form class="field-grid" data-form="credit-save"><label class="wide">Rechnung<select name="packetId" required><option value="">Bitte auswählen</option>'+
+      billed.map(p=>'<option value="'+p.id+'"'+(p.id===match?' selected':'')+'>'+esc(p.invoice.reference+' · '+p.project.name+' · '+rangeLabel(invoiceSpan(p)))+'</option>').join('')+'</select></label>'+
+      field('Gutschriftnummer','number',c.number,'required')+field('Datum','date',c.date,'type="date" required')+amountField('Betrag netto in €','amount',amountInput(c.total),'required')+field('Kommentar','note',c.note??'','maxlength="500"')+
+      '<div class="wide">'+(c.lines.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th>ME</th><th>Menge</th><th>Einzelpreis €</th></tr></thead><tbody>'+
+        c.lines.map(l=>'<tr data-credit-line><td><input name="n" value="'+esc(l.number)+'"></td><td><input name="d" value="'+esc(l.description)+'"></td><td><input name="u" value="'+esc(l.unit)+'"></td><td><input name="q" value="'+esc(String(l.quantity).replace('.',','))+'"></td><td><input name="p" value="'+esc(amountInput(l.price))+'"></td></tr>').join('')+'</tbody></table></div>'
+        :'<p class="small">Keine Einzelpositionen erkannt. Die Gutschrift mindert dann nur den offenen Betrag, die Kumulierung bleibt unverändert. Für die Mengenkorrektur bitte das Blatt mit den Einzelpositionen zusätzlich einlesen.</p>')+'</div>'+
+      '<div class="wide row"><button class="btn primary">Gutschrift buchen</button>'+btn('Verwerfen','credit-discard','mini')+'</div></form></section>';
+  }
+  const rows=billed.flatMap(p=>(p.invoice.credits??[]).map(row=>({p,row}))).sort((a,b)=>b.row.date.localeCompare(a.row.date));
+  const list='<section class="panel block"><h2>Erfasste Gutschriften</h2>'+(rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Rechnung</th><th>Gutschrift</th><th>Datum</th><th class="num">Betrag</th><th>Positionen</th><th>Dateien</th><th></th></tr></thead><tbody>'+
+    rows.map(({p,row})=>'<tr><td>'+esc(p.invoice.reference)+'<div class="small">'+esc(p.project.name)+'</div></td><td>'+esc(row.number)+(row.note?'<div class="small">'+esc(row.note)+'</div>':'')+(row.voidedAt?'<div class="small">Storniert · '+esc(date(row.voidedAt))+'</div>':'')+'</td><td>'+esc(date(row.date))+'</td><td class="num">'+esc(euro(row.amount))+'</td><td>'+row.lines.length+'</td><td><div class="row">'+
+      row.files.map((file,i)=>link(esc(file.name),downloadPath(pathFor(p,'credits/'+row.id+'/'+i)),'mini','download')).join('')+'</div></td><td>'+(row.voidedAt?'':btn('Stornieren','void-credit','mini','data-packet="'+p.id+'" data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':empty('Noch keine Gutschrift erfasst.'))+'</section>';
+  return shell('Gutschrift','Gutschriften einlesen und gegen Rechnung und Kumulierung buchen.')+read+review+list;
+}
 function openPage() {
   const o=state.open;
   if(state.loading||!o)return shell('Offene Posten','Offene Rechnungen je Kunde mit Mahnstufe.')+empty(state.loading?'Offene Posten werden geladen …':'Offene Posten konnten nicht geladen werden.');
@@ -334,7 +365,7 @@ function settingsPage() {
     '</div>';
 }
 function render() {
-  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():state.tab==='projects'?projectCards():packetPage(state.tab);
+  const content=state.tab==='measurements'?measurementPage():state.tab==='settings'?settingsPage():state.tab==='open'?openPage():state.tab==='credits'?creditPage():state.tab==='projects'?projectCards():packetPage(state.tab);
   app.innerHTML='<header class="site"><div class="mast"><div class="brand"><img src="/daso-logo.png" alt="Daso Lüftungsbau"><div><strong>Daso Lüftungsbau</strong><span>Rechnungstool</span></div></div><nav aria-label="Bereiche">'+
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
@@ -566,8 +597,12 @@ app.addEventListener('click',event=>{
   event.preventDefault();
   void run(async()=>{
     const {action,id,mode,url,name,kind,reply,index,project}=button.dataset,p=currentPacket();
-    if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;await loadTab();}
+    if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;state.credit=null;state.creditFiles=[];await loadTab();}
     if(action==='reload')await loadTab();
+    if(action==='credit-discard'){state.credit=null;state.creditFiles=[];render();}
+    if(action==='void-credit'&&confirm('Diese Gutschrift stornieren? Der offene Betrag und die Kumulierung gelten dann wieder ohne sie.')){
+      await api('/api/packets/'+button.dataset.packet+'/credits/void','POST',{id});await loadTab(false);notify('Gutschrift storniert.');
+    }
     if(action==='models'){
       const form=button.closest('form'), provider=form.elements.provider.value;
       notify('Modelle werden abgefragt …');
@@ -693,6 +728,23 @@ app.addEventListener('submit',event=>{
       catch(error){await loadTab(false);throw error;}
     }
     if(tab==='reply')await uploadReply(p,form);
+    if(tab==='credit-read'){
+      const files=[...form.elements.files.files], upload=new FormData();
+      files.forEach(file=>upload.append('files',file));
+      notify('Gutschrift wird gelesen …');
+      const read=await api('/api/credits/read','POST',upload), packetId=state.packets.find(x=>x.status==='billed'&&x.invoice?.reference===read.reference)?.id;
+      const exact=read.number&&read.date&&read.total>0&&read.lines.length&&Math.abs(read.lines.reduce((n,l)=>n+Math.round(l.quantity*l.price),0)-read.total)<=read.lines.length;
+      if(packetId&&exact){
+        await postCredit({packetId,number:read.number,date:read.date,amount:amountInput(read.total),note:data.note||'Automatisch eingelesen'},read.lines,files);
+        notify('Gutschrift '+read.number+' gebucht, die Zahlen im Projekt sind korrigiert.');
+      } else {state.credit={...read,note:data.note};state.creditFiles=files;render();notify('Bitte die gelesenen Werte prüfen, bevor die Gutschrift gebucht wird.');}
+    }
+    if(tab==='credit-save'){
+      const value=(row,name)=>row.querySelector('[name='+name+']').value;
+      const lines=[...form.querySelectorAll('[data-credit-line]')].map(row=>({number:value(row,'n'),description:value(row,'d'),unit:value(row,'u'),quantity:Number(value(row,'q').replace(',','.')),price:euroCents(value(row,'p'))}));
+      if(lines.some(line=>line.price===null||!Number.isFinite(line.quantity)))throw new Error('Bitte Mengen und Einzelpreise prüfen.');
+      await postCredit(data,lines,state.creditFiles);notify('Gutschrift gebucht.');
+    }
     if(tab==='forward')await status(p,'forward',data);
     if(tab==='correction')await status(p,event.submitter.value,{note:data.note,lines:collectCorrections()});
     if(tab==='billed')await status(p,'billed',data);

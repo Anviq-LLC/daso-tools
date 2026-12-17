@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { invoiceLines, invoiceSpan } from '../src/calc/model.mjs';
+import { creditLines, invoiceLines, invoiceSpan } from '../src/calc/model.mjs';
+import { invoiceAccount } from '../src/calc/invoice-account.mjs';
 import { cumulativePdf, stampExpired } from '../src/calc/documents.mjs';
 import { receiptOf } from '../src/mail/mailbox.mjs';
 
@@ -128,4 +129,14 @@ test('a scan above the reader limit is read in parts and the suggestions are mer
     assert.ok(sent.length >= 2 && sent.every(bytes => bytes <= 14_000_000), 'every part fits the reader');
     assert.deepEqual(result.proposals.map(p => [p.index, p.quantity]), [[0, 4], [1, 7]]);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test('a credit note lowers the open amount and the cumulated quantities, until it is voided', () => {
+  const credit = { amount: 300, lines: [line(3)] };
+  const packet = { invoice: { amount: 1000, credits: [credit] } };
+  assert.equal(invoiceAccount(packet.invoice, 1000).open, 700);
+  assert.deepEqual(creditLines(packet), [{ ...line(3), quantity: -3, value: -300 }]);
+  credit.voidedAt = '2026-12-17';
+  assert.equal(invoiceAccount(packet.invoice, 1000).open, 1000);
+  assert.deepEqual(creditLines(packet), []);
 });

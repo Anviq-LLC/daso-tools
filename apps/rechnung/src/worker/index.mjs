@@ -2,7 +2,7 @@ import {closingPdf,invoiceCsv,invoicePdf,invoiceXlsx,splitPdf,stampExpired} from
 import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-extras.ts';
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
-import {addressList,aggregate,clientLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
+import {addressList,aggregate,clientLines,creditLines,customerEmailBody,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
 import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,similarSheets,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningFresh,dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
@@ -13,7 +13,7 @@ import {checkSmtp} from '../mail/smtp.mjs';
 import {openImap} from '../mail/imap.mjs';
 import {isSignatureFile,readReplies,sendAndFile} from '../mail/mailbox.mjs';
 import {open as unseal,seal} from '../mail/secret.mjs';
-import {PROVIDERS,askModel,listModels,readDocument} from '../mail/vision.mjs';
+import {PROVIDERS,askModel,listModels,readCredit as readCreditDocument,readDocument} from '../mail/vision.mjs';
 
 const byteLimit=24_000_000;
 // Pay and cost figures the PDF export never prints; Büro staff must not receive them.
@@ -90,6 +90,7 @@ function publicPacket(packet,texts) {
     rest.subject=subjectName(packet);
     rest.message=customerEmailBody(packet,texts?.send);
   }
+  if(rest.invoice?.credits) rest.invoice={...rest.invoice,credits:rest.invoice.credits.map(({files,...credit})=>({...credit,files:files.map(({name,size})=>({name,size}))}))};
   return {...rest,signedSheets:(signedSheets??[]).map(({reportId,name})=>({reportId,name})),parts:parts.map(({size},i)=>({name:partName(packet,i),size,index:i})),deliveries:delivery?.messageIds?.length??0,
     replies:(replies??[]).map(({attachments,...reply})=>({...reply,attachments:realFiles(attachments).map(({name,type,size,index})=>({name,type,size,index}))}))};
 }
@@ -151,7 +152,7 @@ async function makeSelection(env,input) {
   requireThat(selected.size<=100,'Bitte höchstens 100 Aufmaße in einer Zusammenfassung verwenden.');
   const lines=aggregate(reports.flatMap(clientLines));
   requireThat(lines.length,'In den ausgewählten Aufmaßen fehlen abrechenbare Positionen.');
-  const prior=aggregate([...billedRows.map(parse).flatMap(b=>b.lines),...billedMarks.flatMap(b=>JSON.parse(b.lines))]);
+  const prior=aggregate([...billedRows.map(parse).flatMap(b=>[...b.lines,...creditLines(b)]),...billedMarks.flatMap(b=>JSON.parse(b.lines))]);
   const period=selectionPeriod(input,reports);
   const signed=(await signedFor(env,project.id)).filter(item=>selected.has(item.reportId));
   return {project,fromWeek:weekOf(period.fromDate),toWeek:weekOf(period.toDate),...period,reportIds:ids,reports:reports.map(displayReport),lines,prior,historyCount:billedRows.length+billedMarks.length,
@@ -614,7 +615,7 @@ async function closingData(env,projectId) {
   ]);
   const packets=batches.map(parse), included=packets.filter(packet=>['approved','billed'].includes(packet.status));
   requireThat(included.length,'Für dieses Projekt liegt noch kein freigegebenes Aufmaß vor.',404);
-  const lines=aggregate([...included.flatMap(packet=>packet.lines),...marks.flatMap(row=>JSON.parse(row.lines))]);
+  const lines=aggregate([...included.flatMap(packet=>[...packet.lines,...creditLines(packet)]),...marks.flatMap(row=>JSON.parse(row.lines))]);
   const batchesView=included.map(packet=>{
     const net=sum(packet.lines);
     const period=weekLabel(packet.fromWeek)+(packet.fromWeek===packet.toWeek?'':' bis '+weekLabel(packet.toWeek));
@@ -624,7 +625,7 @@ async function closingData(env,projectId) {
       invoice:packet.invoice?{reference:packet.invoice.reference,date:packet.invoice.date??packet.invoice.at.slice(0,10),
         amountConfirmed:packet.invoice.amount!=null,...invoiceAccount(packet.invoice,sum(invoiceLines(packet)))}:null};
   });
-  const totals={amount:0,paid:0,discount:0,held:0,open:0};
+  const totals={amount:0,paid:0,discount:0,credit:0,held:0,open:0};
   for(const batch of batchesView) if(batch.invoice) for(const key of Object.keys(totals)) totals[key]+=batch.invoice[key];
   const additions=new Set(String(draft.additions??'').split(/[\n;,]+/).map(value=>value.trim()).filter(Boolean));
   const order=new Map(String(draft.positionOrder??'').split(/[\n;,]+/).map(value=>value.trim()).filter(Boolean).map((value,i)=>[value,i]));
@@ -656,6 +657,52 @@ async function fileObject(env,meta,download) {
   return documentResponse(object.body,meta.name,meta.type||'application/pdf',download);
 }
 const ocrLimit=14_000_000;
+// A credit note is read by the AI, checked by a person and only then booked: it lowers the open amount and the cumulated quantities.
+async function readCreditFiles(env,files) {
+  const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
+  requireThat(key,'Der Lesedienst ist noch nicht eingerichtet (Einstellungen).',409);
+  const settings={provider:vision.provider,key:await unseal(env,key),model:vision.model,baseUrl:vision.baseUrl}, results=[];
+  for (const file of files) {
+    requireThat(file.size<=ocrLimit,'„'+file.name+'“ ist für den Lesedienst zu groß (höchstens 14 MB).');
+    const attachment={name:file.name,type:fileType(file),content:base64(new Uint8Array(await file.arrayBuffer()))};
+    results.push(await readCreditDocument(settings,{attachment}).catch(error=>{throw serviceError(error);}));
+  }
+  const first=results.find(row=>row.number)??results[0];
+  const lines=results.flatMap(row=>row.lines??[]).filter(line=>Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)).slice(0,300)
+    .map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Math.abs(line.quantity),price:Math.abs(line.price)}));
+  return {number:t(first.number,60),date:/^\d{4}-\d{2}-\d{2}$/.test(first.date)?first.date:'',reference:t(first.reference,60).replace(/^(RE|Rechnung)\s*/i,''),
+    total:Number.isSafeInteger(first.total)?Math.abs(first.total):null,lines,summary:t(results.map(row=>row.summary).filter(Boolean).join(' '),1500)};
+}
+async function saveCredit(env,request,actor) {
+  const form=await request.formData(), packet=await record(env,t(form.get('packetId'),60));
+  requireThat(packet?.status==='billed'&&packet.invoice,'Bitte die Rechnung auswählen, zu der die Gutschrift gehört.',409);
+  const files=form.getAll('files');
+  checkUploads(files,{max:5});
+  const number=t(form.get('number'),60), day=optionalDate(form.get('date'),'Gutschriftsdatum'), amount=euroCents(form.get('amount')), note=t(form.get('note'),500);
+  requireThat(number&&day,'Bitte Gutschriftnummer und Datum eingeben.');
+  requireThat(Number.isSafeInteger(amount)&&amount>0,'Bitte den Gutschriftsbetrag in Euro eingeben.');
+  let lines;
+  try {lines=JSON.parse(String(form.get('lines')||'[]'));} catch {lines=null;}
+  requireThat(Array.isArray(lines)&&lines.length<=300,'Die Positionen sind ungültig.');
+  lines=lines.map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Number(line.quantity),price:Number(line.price)}));
+  requireThat(lines.every(line=>line.number&&line.quantity>0&&Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)&&line.price>=0),'Jede Position braucht Nummer, Menge und Einzelpreis.');
+  lines=lines.map(line=>({...line,value:Math.round(line.quantity*line.price)}));
+  requireThat(!lines.length||Math.abs(sum(lines)-amount)<=lines.length,'Die Positionen ergeben '+euro(sum(lines))+', die Gutschrift lautet auf '+euro(amount)+'. Bitte angleichen.',409);
+  const credits=packet.invoice.credits??=[];
+  requireThat(!credits.some(row=>!row.voidedAt&&row.number===number),'Diese Gutschrift ist zu dieser Rechnung schon erfasst.',409);
+  const stored=[];
+  for (const file of files) stored.push(await putFile(env,'gutschriften/'+packet.id+'/'+crypto.randomUUID(),file));
+  credits.push({id:crypto.randomUUID(),number,date:day,amount,note,lines,files:stored,actor,at:stamp()});
+  event(packet,'Gutschrift erfasst',actor,number+' · '+euro(amount)+(lines.length?' · '+lines.length+' Positionen':'')+(note?' · '+note:''));
+  return updateBatch(env,packet);
+}
+function voidCredit(env,packet,input,actor) {
+  const credit=packet.invoice?.credits?.find(row=>row.id===input.id&&!row.voidedAt);
+  requireThat(credit,'Diese Gutschrift ist bereits storniert oder nicht vorhanden.',409);
+  Object.assign(credit,{voidedAt:stamp(),voidedBy:actor});
+  event(packet,'Gutschrift storniert',actor,credit.number);
+  return updateBatch(env,packet);
+}
 async function ocrReply(env,packet,input) {
   const reply=packet.replies?.find(r=>r.id===input.replyId);
   const attachment=reply?.attachments?.[Number(input.index)];
@@ -778,6 +825,12 @@ async function api(request,env,actor) {
   }
   if (p==='/api/report-marks'&&method==='POST') return markReports(env,await body(),actor);
   if (p==='/api/selection'&&method==='POST') return json(await makeSelection(env,await body()));
+  if (p==='/api/credits/read'&&method==='POST') {
+    const files=(await request.formData()).getAll('files');
+    checkUploads(files,{max:5});
+    return json(await readCreditFiles(env,files));
+  }
+  if (p==='/api/credits'&&method==='POST') return json(publicPacket(await saveCredit(env,request,actor)),201);
   // Read live so an address added in the Einteilung also shows on older invoices.
   if (p==='/api/invoice-recipients'&&method==='GET') return json(Object.fromEntries((await projectsFor(env)).projects.map(item=>[item.id,addressList(item.invoiceTo).join(', ')])));
   if (p==='/api/packets'&&method==='GET') {
@@ -846,6 +899,9 @@ async function api(request,env,actor) {
     if(method==='POST'&&action==='dunning') return json(publicPacket(await sendDunning(env,packet,await body(),actor)));
     if(method==='POST'&&action==='payments') return json(publicPacket(await bookInvoice(env,packet,await body(),actor)));
     if(method==='POST'&&action==='ocr') return json(await ocrReply(env,packet,await body()));
+    if(method==='POST'&&action==='credits/void') return json(publicPacket(await voidCredit(env,packet,await body(),actor)));
+    const creditFile=action.match(/^credits\/([\w-]+)\/(\d+)$/);
+    if(method==='GET'&&creditFile) return fileObject(env,packet.invoice?.credits?.find(row=>row.id===creditFile[1])?.files?.[Number(creditFile[2])],download);
     if(method==='DELETE'&&!action) {
       requireThat(packet.status==='draft','Nur Entwürfe können aufgelöst werden.',409);
       const result=await env.DB.prepare("DELETE FROM batches WHERE id=? AND state='draft' AND revision=?").bind(packet.id,packet.revision).run();

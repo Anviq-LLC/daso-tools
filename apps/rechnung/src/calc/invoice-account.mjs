@@ -13,8 +13,9 @@ export function invoiceAccount(invoice,net) {
   const totals={payment:0,discount:0,retention:0,release:0,shortfall:0};
   for(const entry of entries) totals[entry.type]+=entry.amount;
   const paid=totals.payment+totals.release;
+  const credit=(invoice?.credits??[]).filter(row=>!row.voidedAt).reduce((sum,row)=>sum+row.amount,0);
   const held=totals.retention-totals.release;
-  const open=amount-paid-totals.discount-held;
-  const status=open<0?'Guthaben':open>0?(paid?'Teilbezahlt':'Offen'):held>0?'Sicherheit offen':paid||totals.discount?'Bezahlt':'Offen';
-  return {amount,paid,held,open,discount:totals.discount,status};
+  const open=amount-paid-totals.discount-held-credit;
+  const status=open<0?'Guthaben':open>0?(paid?'Teilbezahlt':'Offen'):held>0?'Sicherheit offen':paid||totals.discount||credit?'Bezahlt':'Offen';
+  return {amount,paid,held,open,discount:totals.discount,credit,status};
 }

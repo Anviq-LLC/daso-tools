@@ -59,6 +59,8 @@ export function aggregate(lines) {
 }
 // Aufmaße merged into one invoice travel with the leading one.
 export const invoiceLines=packet=>packet.includes?.length?aggregate([packet,...packet.includes].flatMap(p=>p.lines)):packet.lines;
+// Credited quantities count against the cumulation of the project.
+export const creditLines=packet=>(packet.invoice?.credits??[]).filter(row=>!row.voidedAt).flatMap(row=>row.lines.map(line=>({...line,quantity:-line.quantity,value:-line.value})));
 export function invoiceSpan(packet) {
   const all=[packet,...packet.includes??[]];
   return {fromWeek:all.map(p=>p.fromWeek).sort()[0],toWeek:all.map(p=>p.toWeek).sort().at(-1)};
