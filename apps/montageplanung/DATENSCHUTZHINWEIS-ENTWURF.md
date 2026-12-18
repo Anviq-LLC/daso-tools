@@ -33,6 +33,11 @@ von Mitarbeitenden und Obermonteuren des Unternehmens genutzt und ist nicht
   fortlaufende Ortung statt.
 - Angaben zu Spesen-/Reisekostenabrechnung (z. B. gefahrene Kilometer,
   Verpflegungsmehraufwand), soweit von der/dem Mitarbeitenden eingetragen
+- Foto oder Scan des Führerscheins (Monteure und Obermonteure), ersatzweise
+  die Angabe, dass keiner vorliegt, abgegeben wurde oder verloren ist.
+  Zweck: Nachweis der Fahrberechtigung für Dienstfahrten. Einsehbar nur für
+  Planer und Buchhaltung sowie die jeweilige Person selbst. [Löschfrist und
+  Rechtsgrundlage vom Datenschutzbeauftragten prüfen lassen]
 - Von Planer/Obermonteur hinterlegte Projektunterlagen (LV, Verträge,
   Zeichnungen) – hiervon nicht betroffen sind personenbezogene Daten
   einzelner Mitarbeitender

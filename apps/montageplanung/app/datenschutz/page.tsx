@@ -40,6 +40,7 @@ export default function Datenschutz() {
             fortlaufende Ortung statt.
           </li>
           <li>Angaben zur Spesen-/Reisekostenabrechnung, soweit selbst eingetragen</li>
+          <li>Foto oder Scan des Führerscheins von Monteuren und Obermonteuren, ersatzweise die Angabe, dass keiner vorliegt, abgegeben wurde oder verloren ist</li>
         </ul>
 
         <h2>4. Zugriffsrechte innerhalb der Anwendung</h2>
@@ -53,7 +54,8 @@ export default function Datenschutz() {
             Mitarbeiterliste; bei Stempelzeiten und Spesenabrechnung nur die
             eigenen Daten.
           </li>
-          <li><b>Planer:</b> voller Zugriff auf alle Bereiche.</li>
+          <li><b>Planer:</b> voller Zugriff auf alle Bereiche, auch auf die hinterlegten Führerscheine.</li>
+          <li><b>Buchhaltung:</b> sieht zusätzlich die hinterlegten Führerscheine.</li>
         </ul>
 
         <h2>5. Rechtsgrundlage</h2>

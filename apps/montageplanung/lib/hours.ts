@@ -2,6 +2,11 @@ import { format } from 'date-fns';
 type P={resource_id:string;project_id:string|null;started:string;ended:string|null;pause:number|null};
 type A={resource_id:string;project_id:string|null;day:string;assignment_type:string};
 export const absentTypes=['vacation','unpaid','sick'];
+// Half working days (MM-TT) come from the Lohn settings; these are the defaults.
+export const DEFAULT_HALF_DAYS=['12-24','12-31'];
+export const vacationWeight=(day:string,halfDays:readonly string[]=DEFAULT_HALF_DAYS)=>halfDays.includes(day.slice(5))?0.5:1;
+// Vacation on a weekend or public holiday is no vacation; the day keeps its holiday credit instead.
+export const effectiveType=(type:string,day:string)=>{const wd=new Date(day+'T00:00:00').getDay();return type==='vacation'&&(wd===0||wd===6||holiday(day))?'':type};
 const hrs=(a:string,b:string,pause=0)=>Math.max(0,(Date.parse(b)-Date.parse(a))/3600000-pause/60);
 const hm=(s:string)=>format(new Date(s),'HH:mm');
 export const meal=(type:string,absenceHours:number)=>absentTypes.includes(type)?0:absenceHours>=24?28:absenceHours>=8?14:0;
@@ -19,9 +24,9 @@ export const fromHm=(s:string)=>{const t=s.trim();if(!t)return '';const m=/^(\d{
 
 // Derives one day of the timesheet from punches. Stamps without a project are travel;
 // absence runs from the first travel stamp to the last stamp-out of the day.
-export function dayInfo(assignments:A[],punches:P[],resourceId:string,day:string){
+export function dayInfo(assignments:A[],punches:P[],resourceId:string,day:string,halfDays:readonly string[]=DEFAULT_HALF_DAYS){
   const a=assignments.find(x=>x.resource_id===resourceId&&x.day===day);
-  const type=a?.assignment_type||'';
+  const type=effectiveType(a?.assignment_type||'',day);
   const ps=punches.filter(x=>x.resource_id===resourceId&&x.ended&&format(new Date(x.started),'yyyy-MM-dd')===day).sort((x,y)=>x.started.localeCompare(y.started));
   const travel=ps.filter(p=>!p.project_id),work=ps.filter(p=>p.project_id);
   const sum=(l:P[])=>l.reduce((n,p)=>n+hrs(p.started,p.ended!,p.pause||0),0);
@@ -39,6 +44,6 @@ export function dayInfo(assignments:A[],punches:P[],resourceId:string,day:string
     workStart:work.length?hm(work[0].started):'',
     workEnd:work.length?hm(work.reduce((m,p)=>p.ended!>m?p.ended!:m,'')):'',
     pause:work.some(p=>p.pause)?String(work.reduce((n,p)=>n+(p.pause||0),0)):'',
-    workHours:away?'8.00':credit?(8+sum(work)).toFixed(2):work.length?sum(work).toFixed(2):'',
+    workHours:away?(8*(type==='vacation'?vacationWeight(day,halfDays):1)).toFixed(2):credit?(8+sum(work)).toFixed(2):work.length?sum(work).toFixed(2):'',
   };
 }
