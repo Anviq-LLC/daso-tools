@@ -97,6 +97,28 @@ test('reads a reply that points at a sent message and files it', async () => {
   assert.ok(state.commands.some((c) => c.startsWith('UID COPY') || c.startsWith('UID ')));
 });
 
+const withPdf = enc.encode('From: Kunde <kunde@example.de>\r\nTo: aufmass@dasoluft.com\r\nSubject: Re: Aufmaß\r\nMessage-ID: <r2@example.de>\r\nIn-Reply-To: <av.k1@dasoluft.com>\r\nDate: Mon, 7 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="B"\r\n\r\n--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAnbei.\r\n--B\r\nContent-Type: application/pdf; name="korrektur.pdf"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="korrektur.pdf"\r\n\r\n' + btoa('%PDF-1.4 korrektur') + '\r\n--B--\r\n');
+const sentBatch = (knownReplies) => [{ id: 'b1', ref: 'AV-AAAAAAAAAAAA', project: { id: 'p1', name: 'Hauptstraße 5' }, messageIds: ['<av.k1@dasoluft.com>'], knownReplies }];
+const fetches = (state) => state.commands.filter((c) => c.startsWith('UID FETCH'));
+
+test('a new reply is matched from the head of the mail, the attachment is loaded in full afterwards', async () => {
+  const state = { commands: [], folders: new Set(), raw: withPdf };
+  const open = () => { const { client, server } = pair(); void imapServer(server, state); return client; };
+  const out = await readReplies({ open, settings, password: 'pw', batches: sentBatch([]) });
+  assert.equal(out.messages.length, 1);
+  assert.equal(out.messages[0].attachments.length, 1);
+  assert.equal(out.messages[0].attachments[0].name, 'korrektur.pdf');
+  assert.deepEqual(fetches(state).map((c) => /<0\.(\d+)>/.exec(c)?.[1]), ['65536', '16000000']);
+});
+
+test('a reply that is already stored is not downloaded again', async () => {
+  const state = { commands: [], folders: new Set(), raw: withPdf };
+  const open = () => { const { client, server } = pair(); void imapServer(server, state); return client; };
+  const out = await readReplies({ open, settings, password: 'pw', batches: sentBatch(['<r2@example.de>']) });
+  assert.equal(out.messages.length, 0);
+  assert.equal(fetches(state).length, 1);
+});
+
 test('passwords round-trip encrypted with a generated key', async () => {
   const files = new Map();
   const env = { BUCKET: { get: async (k) => (files.has(k) ? { text: async () => files.get(k) } : null), put: async (k, v) => { files.set(k, v); } } };

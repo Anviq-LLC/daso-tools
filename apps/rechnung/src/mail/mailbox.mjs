@@ -3,6 +3,7 @@ import {openImap} from './imap.mjs';
 import {sendSmtp} from './smtp.mjs';
 import {buildMessage} from './message.mjs';
 
+const HEAD_BYTES=65_536;
 const REFERENCE=/\[AV-[0-9A-F]{12}\]/gi;
 const FORMATS=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
 const SIGNATURE_NAME=/(^|[^a-z])(logo|facebook|instagram|linkedin|xing|twitter|youtube|tiktok|banner|siegel|icon|signatur|signature|avatar|profil)|^image\d{3}\.\w+$/i;
@@ -60,8 +61,9 @@ export async function readReplies({open,settings,password,batches}) {
     const since=new Date(Date.now()-45*864e5), months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     const uids=(await imap.search('SINCE '+since.getUTCDate()+'-'+months[since.getUTCMonth()]+'-'+since.getUTCFullYear())).slice(-30).reverse();
     const sep=await imap.separator(), targets=new Map(), found=[];
+    // Only the start of each mail is read to find the matching send; full mails (attachments) are loaded one at a time afterwards.
     for (const uid of uids) {
-      const raw=await imap.fetch(uid);
+      const raw=await imap.fetch(uid,HEAD_BYTES);
       if (!raw) continue;
       const mail=await PostalMime.parse(raw);
       const sender=(mail.from?.address||'').toLowerCase();
@@ -83,7 +85,7 @@ export async function readReplies({open,settings,password,batches}) {
       const id=mail.messageId||'imap:'+uid;
       const folders=projectFolders(base,sep,batch.project);
       if (!targets.has(folders.returned)) {await imap.ensure(folders.returned);targets.set(folders.returned,true);}
-      found.push({uid,batch,id,mail,sender,subject,text,references,folder:folders.returned});
+      found.push({uid,batch,id,date:mail.date,sender,subject,text,references,folder:folders.returned});
     }
     for (const item of found) {
       await imap.select(item.folder,true);
@@ -91,8 +93,8 @@ export async function readReplies({open,settings,password,batches}) {
       await imap.select(base,true);
       if (!copied) await imap.copy(item.uid,item.folder);
       if (item.batch.knownReplies.includes(item.id)) continue;
-      const attachments=[];
-      for (const part of item.mail.attachments??[]) {
+      const attachments=[], full=await imap.fetch(item.uid);
+      for (const part of full?(await PostalMime.parse(full)).attachments??[]:[]) {
         const content=new Uint8Array(part.content);
         if (!FORMATS.has(part.mimeType)||!content.length||content.length>Math.min(bytesLeft,10_000_000)) continue;
         if (isSignatureFile({name:part.filename||'',type:part.mimeType,size:content.length,inline:!!part.related||part.disposition==='inline'})) continue;
@@ -100,7 +102,7 @@ export async function readReplies({open,settings,password,batches}) {
         attachments.push({type:part.mimeType,name:part.filename||'Ruecklauf',content:bytesToBase64(content)});
       }
       messages.push({id:item.id,sender:item.sender,packetId:item.batch.id,subject:item.subject,references:item.references,attachments,
-        receivedAt:item.mail.date?new Date(item.mail.date).toISOString():new Date().toISOString(),text:item.text});
+        receivedAt:item.date?new Date(item.date).toISOString():new Date().toISOString(),text:item.text});
     }
   } finally {await imap.logout();}
   return {messages,unmatched};
