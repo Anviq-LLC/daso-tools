@@ -173,6 +173,7 @@ h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:
 
 /* Wide tables scroll with the page instead of inside their own box */
 @media (min-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); }
   .card:has(.year-months), .card:has(.sub-table-scroll) { overflow: visible; width: max-content; min-width: 100%; }
   .card:has(.year-months) > p, .card:has(.sub-table-scroll) > p { width: 0; min-width: 100%; }
   .scroll:has(> .year-months), .sub-table-scroll { overflow: visible; }
