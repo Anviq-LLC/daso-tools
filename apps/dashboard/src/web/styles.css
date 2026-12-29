@@ -170,3 +170,14 @@ svg text { fill: var(--muted); font-size: 10px; }
 h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:600;letter-spacing:1.8px;color:var(--accent);margin-bottom:9px}
 .sub-days th, .sub-days td { padding-left: 2px; padding-right: 2px; min-width: 0; }
 .sub-days td:first-child, .sub-days th:first-child { text-align: left; padding-right: 8px; }
+
+/* Wide tables scroll with the page instead of inside their own box */
+@media (min-width: 900px) {
+  .card:has(.year-months), .card:has(.sub-table-scroll) { overflow: visible; width: max-content; min-width: 100%; }
+  .card:has(.year-months) > p, .card:has(.sub-table-scroll) > p { width: 0; min-width: 100%; }
+  .scroll:has(> .year-months), .sub-table-scroll { overflow: visible; }
+  .year-revenue-scroll { overflow: visible; }
+  .year-revenue-scroll svg { min-width: 0; }
+}
+/* Keeps the header white when a wide table makes the page scroll sideways */
+.bar { box-shadow: 50vw -1px 0 var(--panel), 50vw 0 0 var(--line); }

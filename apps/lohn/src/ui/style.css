@@ -150,3 +150,5 @@ h1 + * { margin-top: 18px; }
 
 /* The wide payroll table scrolls with the page, not inside its own box */
 @media (min-width: 900px) { .payroll-page .scroll { overflow: visible; width: max-content; min-width: 100%; } }
+/* Keeps the header white when a wide table makes the page scroll sideways */
+.bar { box-shadow: 50vw -1px 0 var(--panel), 50vw 0 0 var(--line); }
