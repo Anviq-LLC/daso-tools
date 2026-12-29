@@ -188,3 +188,5 @@ h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:
   .card, .scroll, .sub-table-scroll, .year-revenue-scroll { overflow: visible; max-height: none; }
   .year-revenue-scroll svg { min-width: 0; }
 }
+/* Narrow windows: account and logout stay beside the logo, the tabs get their own row */
+@media (min-width: 851px) and (max-width: 1400px) { .bar { padding-top: 10px; row-gap: 0; } .brand { margin-right: auto; } .bar nav { order: 3; flex-basis: 100%; } .tab { min-height: 48px; } .who { margin-left: 0; } .logout.alone { margin-left: 0; } }

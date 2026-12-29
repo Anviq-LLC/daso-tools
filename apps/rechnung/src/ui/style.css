@@ -18,3 +18,5 @@ dialog{width:min(1140px,96vw);max-width:none;height:88dvh;max-height:88dvh;borde
 
 .project-foot input[type=date]{width:150px}.file-button{cursor:pointer;position:relative}.file-button input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;min-height:0;padding:0}.pill.signed{background:#ffe8e8;color:#b00020}
 .file-button{display:inline-flex}label.file-button{display:inline-flex;font-weight:500}
+/* Narrow windows: the tabs get their own row and wrap instead of scrolling */
+@media(max-width:1400px){.mast{flex-wrap:wrap;align-items:center;row-gap:0;padding-top:8px}.mast .brand{margin-right:auto}.mast nav{order:3;width:100%;flex-wrap:wrap;overflow:visible}.mast .tab{min-height:44px}}
