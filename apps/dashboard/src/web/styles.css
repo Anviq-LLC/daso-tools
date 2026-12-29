@@ -182,3 +182,9 @@ h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:
 }
 /* Keeps the header white when a wide table makes the page scroll sideways */
 .bar { box-shadow: 50vw -1px 0 var(--panel), 50vw 0 0 var(--line); }
+
+/* Paper cannot scroll, so tables print in full */
+@media print {
+  .card, .scroll, .sub-table-scroll, .year-revenue-scroll { overflow: visible; max-height: none; }
+  .year-revenue-scroll svg { min-width: 0; }
+}
