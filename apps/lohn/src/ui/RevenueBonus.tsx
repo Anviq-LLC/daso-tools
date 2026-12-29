@@ -26,7 +26,8 @@ export function RevenueBonus({ month, row, frozen, onDone }: {
   const saturday = row.lines.find(line => line.code === 'SAM');
   const baseLines = row.lines.filter(line => BASE_CODES.includes(line.code));
   const baseRest = displayedPay.base - baseLines.reduce((n, line) => n + line.cents, 0);
-  const nuBonus = row.lines.filter(line => line.code === 'NU').reduce((n, line) => n + line.cents, 0);
+  // A hand-set Bauleiterbonus replaces the calculated NU lines.
+  const nuBonus = pay.actual.bauleiter ?? row.lines.filter(line => line.code === 'NU').reduce((n, line) => n + line.cents, 0);
   const other = displayedPay.other - (saturday?.cents ?? 0) - nuBonus;
   const [amount, setAmount] = useState(correction ? fromCents(correction) : '');
   const [saving, setSaving] = useState(false);

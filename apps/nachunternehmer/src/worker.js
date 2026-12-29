@@ -115,10 +115,13 @@ async function saveRoster(request, env, email) {
   return json({ error: 'Gleichzeitig geändert. Bitte erneut speichern.' }, 409);
 }
 
+const foreignSite = (request) => {
+  const site = request.headers.get('sec-fetch-site'), origin = request.headers.get('origin');
+  return site ? site !== 'same-origin' && site !== 'none' : !!origin && origin !== new URL(request.url).origin;
+};
+
 // Single corrections from Datenqualität, without sending the whole state.
 async function saveAlias(request, env, email) {
-  const site = request.headers.get('sec-fetch-site'), origin = request.headers.get('origin');
-  if (site ? site !== 'same-origin' && site !== 'none' : origin && origin !== new URL(request.url).origin) return json({ error: 'Anfrage von einer fremden Seite abgelehnt.' }, 403);
   const body = await request.json().catch(() => null);
   if (!body) return json({ error: 'Ungültige Anfrage.' }, 400);
   for (let i = 0; i < 3; i++) {
@@ -157,6 +160,7 @@ export default {
       return json(directory((await loadState(env.DB)).state || {}));
     }
     if (!email) return json({ error: 'Bitte anmelden.' }, 401);
+    if (request.method !== 'GET' && foreignSite(request)) return json({ error: 'Anfrage von einer fremden Seite abgelehnt.' }, 403);
 
     if (path === '/api/ratings' && request.method === 'PUT') return saveRating(request, env, email);
     if (path === '/api/roster' && request.method === 'POST') return saveRoster(request, env, email);
@@ -205,7 +209,11 @@ export default {
       }
       if (request.method === 'GET') {
         const o = await env.BUCKET.get(key);
-        return o ? new Response(o.body, { headers: { 'Content-Type': o.httpMetadata?.contentType || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } }) : json({ error: 'Nicht gefunden.' }, 404);
+        if (!o) return json({ error: 'Nicht gefunden.' }, 404);
+        const type = o.httpMetadata?.contentType || 'application/octet-stream';
+        // Only PDFs and pictures open in the browser; anything else, HTML included, is downloaded.
+        const shown = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/i.test(type);
+        return new Response(o.body, { headers: { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(shown ? {} : { 'Content-Disposition': 'attachment' }) } });
       }
       if (request.method === 'DELETE') { await env.BUCKET.delete(key); return json({ ok: true }); }
     }

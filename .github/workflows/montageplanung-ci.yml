@@ -2,9 +2,9 @@ name: montageplanung-ci
 on:
   push:
     branches: [main]
-    paths: ['apps/montageplanung/**', 'apps/dashboard/src/calc/stamp.ts', '.github/workflows/montageplanung-ci.yml']
+    paths: ['apps/montageplanung/**', 'apps/dashboard/src/calc/holidays.ts', 'apps/dashboard/src/calc/stamp.ts', '.github/workflows/montageplanung-ci.yml']
   pull_request:
-    paths: ['apps/montageplanung/**', 'apps/dashboard/src/calc/stamp.ts', '.github/workflows/montageplanung-ci.yml']
+    paths: ['apps/montageplanung/**', 'apps/dashboard/src/calc/holidays.ts', 'apps/dashboard/src/calc/stamp.ts', '.github/workflows/montageplanung-ci.yml']
 jobs:
   test:
     runs-on: ubuntu-latest

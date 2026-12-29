@@ -177,3 +177,14 @@ test('a role sets every app grant at once and keeps the Einteilung role in step'
 });
 
 test.after(() => mf.dispose());
+
+test('a changed email address keeps the access rights and the Einteilung login', async () => {
+  const grants = async (email) => (await db.prepare('SELECT app, role FROM app_access WHERE email = ? ORDER BY app').bind(email).all()).results;
+  const before = await grants('max@example.test');
+  assert.ok(before.length);
+  const res = await call('paula@example.test', '/api/employees', { id: 'm1', name: 'Max Monteur', role: 'Monteur', email: 'max.neu@dasoluft.com' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await grants('max.neu@dasoluft.com'), before);
+  assert.deepEqual(await grants('max@example.test'), []);
+  assert.equal(await roleOf('max.neu@dasoluft.com'), 'monteur');
+});

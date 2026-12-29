@@ -1,6 +1,7 @@
 import { GROSS, MONTHLY_PAYROLL_HOURS, MONTHLY_REVENUE_BONUS, type Inputs } from '../calc/payroll.ts';
 // Loads one month from the three databases and runs the calculation.
 import { computeMonth, vacationUsed, DEFAULT_HALF_DAYS, DEFAULT_SETTINGS, type Adjustment, type NuAssign, type MonthResult, type Settings, type Terms, type ToolAccount } from '../calc/month.ts';
+import { countFromEarliest } from '../../../dashboard/src/calc/stamp.ts';
 import { computeDay, daysOfMonth, berlinDay, berlin, isOfficeRole, reportVacationDates, type Day } from '../import/plan.ts';
 import { importAufmass, parseRecords } from '../import/aufmass.ts';
 import { deEur } from '../calc/labels.ts';
@@ -39,7 +40,7 @@ export function sameGroup(a: Partial<Terms>, b: Partial<Terms>) {
 }
 
 async function applyVacationBalances(
-  result: MonthResult, past: Map<string, Map<string, Inputs>>, sources: PayrollSources, halfDays: string[],
+  result: MonthResult, past: Map<string, Map<string, Inputs>>, sources: PayrollSources, halfDays: string[], freeDays: string[],
 ) {
   const month = result.month;
   const year = month.slice(0, 4);
@@ -64,7 +65,7 @@ async function applyVacationBalances(
     const dates = [...(imported.get(row.resourceId) ?? [])];
     const used = periods.filter(period => period > since).reduce((total, period) => {
       const override = history.get(period)?.urlaub;
-      return total + (override === undefined ? dates.filter(day => day.startsWith(period)).reduce((n, day) => n + vacationUsed(day, halfDays), 0) : override);
+      return total + (override === undefined ? dates.filter(day => day.startsWith(period) && !freeDays.includes(day)).reduce((n, day) => n + vacationUsed(day, halfDays), 0) : override);
     }, 0);
     row.vacationBalanceBefore = left - used;
   }
@@ -124,14 +125,21 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
   for (const r of withDays) {
     days[r.id] = daysOfMonth(month).map(d => computeDay(r.id, d, assignments, punches, entries, holidays, now, officeIds.has(r.id)));
   }
-  for (const p of punches) {
-    if (!p.ended || !p.project_id) continue;
+  // Foreman cost follows the paid time: from 06:45 and at most 10 h a day unless a note gives the reason.
+  const noted = new Set(entries.filter((e) => /"notes":"\s*[^"\s]/.test(e.data)).map((e) => e.resource_id + '|' + e.day));
+  const used = new Map<string, number>();
+  for (const stamped of punches) {
+    if (!stamped.ended || !stamped.project_id) continue;
+    const p = countFromEarliest(stamped);
     const day = berlinDay(p.started);
     if (!day.startsWith(month)) continue;
-    const mins = Math.max(0, (Date.parse(p.ended) - Date.parse(p.started)) / 60000 - (p.pause || 0));
+    const key = p.resource_id + '|' + day, before = used.get(key) ?? 0;
+    const raw = Math.max(0, (Date.parse(p.ended!) - Date.parse(p.started)) / 60000 - (p.pause || 0));
+    const mins = noted.has(key) ? raw : Math.min(raw, Math.max(0, 600 - before));
+    used.set(key, before + mins);
     const mine = (foremanMinutes[p.resource_id] ||= {});
-    mine[p.project_id] = (mine[p.project_id] || 0) + mins;
-    const byDay = ((foremanDaily[p.resource_id] ??= {})[p.project_id] ??= {});
+    mine[stamped.project_id] = (mine[stamped.project_id] || 0) + mins;
+    const byDay = ((foremanDaily[p.resource_id] ??= {})[stamped.project_id] ??= {});
     byDay[day] = (byDay[day] ?? 0) + mins;
   }
 
@@ -187,7 +195,7 @@ export async function liveMonth(env: Env, month: string, sources: PayrollSources
 
   const projectNames = new Map(projects.map(p => [p.id, p.name]));
   const result = computeMonth({ month, settings, terms, days, projectNames, revenue, enteredRevenue: imp.enteredRevenue, asOf: now.day, nu: imp.nu, foremanMinutes, foremanDaily, otherNuCosts, nuAssign, adjustments: adj, tools, carryIn, revenueBonusOverrides, payrollInputs, importWarnings: warnings });
-  await applyVacationBalances(result, pastPayroll, sources, settings.halfDays);
+  await applyVacationBalances(result, pastPayroll, sources, settings.halfDays, settings.holidays);
   // A missing split in the Aufmaß must be visible, not a silent zero in the bonus.
   for (const row of result.rows) {
     const byProject = new Map<string, typeof imp.excluded>();

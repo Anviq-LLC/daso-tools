@@ -49,7 +49,8 @@ test('Prüfzeit überschritten, one invoice for two Aufmaße, and back again', a
   const sheet = await PDFDocument.create();
   sheet.addPage([842, 595]).node.set(PDFName.of('DasoSign'), sheet.context.obj([36, 200]));
   const files = new Map([['pakete/a/0', await sheet.save()]]);
-  const env = { DEV_IDENTITY: '1', DEV_EMAIL: 'buero@example.test', DB: { prepare }, AUFMASS: { prepare }, PLAN: { prepare }, MA_DB: { prepare }, BUCKET: {
+  const batch = async queries => { db.exec('BEGIN'); try { const done = []; for (const q of queries) done.push(await q.run()); db.exec('COMMIT'); return done; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  const env = { DEV_IDENTITY: '1', DEV_EMAIL: 'buero@example.test', DB: { prepare, batch }, AUFMASS: { prepare }, PLAN: { prepare }, MA_DB: { prepare }, BUCKET: {
     get: async key => (files.has(key) ? { arrayBuffer: async () => files.get(key) } : null),
     put: async (key, value) => { files.set(key, value); }, delete: async key => { files.delete(key); } } };
   const id = n => '00000000-0000-4000-8000-00000000000' + n;
@@ -75,6 +76,10 @@ test('Prüfzeit überschritten, one invoice for two Aufmaße, and back again', a
   assert.equal((await act(2, 'billed', { note: 'R-1' })).code, 409, 'members are billed through the leading Aufmaß');
   assert.equal((await act(1, 'billed', { note: 'R-1' })).status, 'billed');
   assert.equal(state(2), 'billed');
+  db.prepare("UPDATE batches SET data=json_set(data,'$.invoice.credits',json(?)) WHERE id=?").run('[{"amount":1,"lines":[]}]', id(1));
+  assert.equal((await act(1, 'unbill')).code, 409, 'a credit note has to be cancelled first');
+  assert.equal(state(2), 'billed');
+  db.prepare("UPDATE batches SET data=json_remove(data,'$.invoice.credits') WHERE id=?").run(id(1));
   await act(1, 'unbill');
   assert.equal(state(2), 'approved');
   assert.equal((await act(1, 'unmerge')).includes, undefined);

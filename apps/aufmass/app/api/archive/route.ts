@@ -37,7 +37,7 @@ export async function POST(request:Request){
    const restored=v.withParent?[entry]:family;
    for(const e of restored)if(await db().prepare("SELECT 1 AS n FROM records WHERE id = ? AND kind = 'report'").bind(e.value.report.id).first())throw Error('Dieses Aufmaß ist bereits vorhanden.');
    // Restored drafts get a fresh timestamp, otherwise the 24-hour clean-up would archive them again at once.
-   const puts=restored.flatMap(e=>[{kind:'report',value:{...e.value.report,updatedAt:now}},...e.value.files.map(f=>({kind:'file',value:f}))]);
+   const puts=restored.flatMap(e=>[{kind:'report',value:{...e.value.report,projectId:b.projectId,updatedAt:now}},...e.value.files.map(f=>({kind:'file',value:{...f,projectId:b.projectId}}))]);
    await commit(b.projectId,'restoreReport',user.email||user.name,puts,restored.map(e=>e.id),`${label} · wiederhergestellt`);
    return Response.json({ok:true,restored:restored.length});
   }

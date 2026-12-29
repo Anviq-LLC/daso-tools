@@ -14,7 +14,7 @@ export type BatchRow = { id: string; state: string; data: string };
 export function reportBillings(batches: BatchRow[], links: { report_id: string; batch_id: string }[], marks: { report_id: string }[]) {
   const packets = new Map(batches.map((b) => [b.id, { ...JSON.parse(b.data), id: b.id, status: b.state }]));
   const corrected = new Set<string>();
-  for (const p of packets.values()) if (p.originalLines) corrected.add(p.mergedInto ?? p.id);
+  for (const p of packets.values()) if (p.originalLines || p.invoice?.correction || p.invoice?.credits?.some((c: { voidedAt?: string }) => !c.voidedAt)) corrected.add(p.mergedInto ?? p.id);
   const state = (id: string): Billing => {
     const packet = packets.get(id);
     if (!packet || packet.status === 'draft' || packet.status === 'sending') return 'written';

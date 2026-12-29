@@ -25,7 +25,8 @@ export const fromHm=(s:string)=>{const t=s.trim();if(!t)return '';const m=/^(\d{
 
 // A forgotten punch stops after 12 h and counts 8 h.
 export const forgotten=(started:string,now:number)=>now-Date.parse(started)>=12*36e5;
-export const autoEnd=(started:string)=>new Date(Date.parse(countFromEarliest({started,ended:null}).started)+8*36e5).toISOString();
+// Travel counts from the stamp itself, site time from 06:45.
+export const autoEnd=(started:string,travel=false)=>new Date(Date.parse(travel?started:countFromEarliest({started,ended:null}).started)+8*36e5).toISOString();
 // Derives one day of the timesheet from punches. Stamps without a project are travel;
 // absence runs from the first travel stamp to the last stamp-out of the day.
 export function dayInfo(assignments:A[],punches:P[],resourceId:string,day:string,halfDays:readonly string[]=DEFAULT_HALF_DAYS){

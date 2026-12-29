@@ -7,7 +7,7 @@ export function missingRevenue(punches: Punch[], reports: Report[], planOf: Map<
   const found = new Map<string, { day: string; project_id: string }>();
   for (const p of punches) {
     if (!p.project_id || !p.ended || now - Date.parse(p.ended) < hours * 36e5) continue;
-    const day = p.started.slice(0, 10);
+    const day = new Date(p.started).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
     if (day < from) continue;
     const covered = reports.some((r) => planOf.get(r.projectId) === p.project_id && r.date <= day && day <= (r.endDate || r.date));
     if (!covered) found.set(day + '|' + p.project_id, { day, project_id: p.project_id });

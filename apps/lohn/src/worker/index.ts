@@ -76,7 +76,7 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
     const current = [mo, st.status, st.updated_at] as const;
     const sameMonthState = 'month = ? AND status = ? AND updated_at = ?';
     if (to === from + 1 && to <= 2) {
-      await env.DB.prepare('INSERT INTO months (month, status, updated_at) VALUES (?,?,?) ON CONFLICT(month) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at').bind(mo, b.to, now).run();
+      await env.DB.prepare('INSERT INTO months (month, status, updated_at) VALUES (?,?,?) ON CONFLICT(month) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at WHERE months.status = ?').bind(mo, b.to, now, st.status).run();
     } else if (to === 3 && from === 2) {
       const live = await liveMonth(env, mo, sources);
       const snapshot = JSON.stringify({ result: live.result, unchecked: live.unchecked, warnings: live.result.warnings });
@@ -160,6 +160,11 @@ async function route(request: Request, env: Env, url: URL, authenticate: typeof 
       const allowed = ['rates', 'tiers', 'holidays', 'halfDays', 'revenueReminderHours', 'absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct', 'equalSplit'];
       if (b.halfDays !== undefined && !(Array.isArray(b.halfDays) && b.halfDays.every((d) => typeof d === 'string' && /^\d{2}-\d{2}$/.test(d)))) throw new HttpError(400, 'Halbe Arbeitstage im Format MM-TT angeben.');
       if (b.revenueReminderHours !== undefined && !(Number.isInteger(b.revenueReminderHours) && (b.revenueReminderHours as number) >= 1 && (b.revenueReminderHours as number) <= 720)) throw new HttpError(400, 'Die Wartezeit für die Umsatz-Erinnerung muss zwischen 1 und 720 Stunden liegen.');
+      const amount = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+      if (['absenceThreshold', 'saturdayRate', 'nightPct', 'sundayPct', 'holidayPct'].some((k) => b[k] !== undefined && !amount(b[k]))) throw new HttpError(400, 'Beträge und Prozentsätze müssen Zahlen ab 0 sein.');
+      if (b.rates !== undefined && !(b.rates && typeof b.rates === 'object' && Object.values(b.rates).every(amount))) throw new HttpError(400, 'Die Stundenlöhne müssen Zahlen ab 0 sein.');
+      if (b.tiers !== undefined && !(Array.isArray(b.tiers) && b.tiers.every((t) => t && typeof t === 'object'))) throw new HttpError(400, 'Die Bonusstaffel ist ungültig.');
+      if (b.holidays !== undefined && !(Array.isArray(b.holidays) && b.holidays.every((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))) throw new HttpError(400, 'Freie Tage im Format JJJJ-MM-TT angeben.');
       const stmts = Object.entries(b).filter(([k]) => allowed.includes(k)).map(([k, v]) => env.DB.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(v)));
       if (stmts.length) await env.DB.batch(stmts);
       await log(env, who, 'Einstellungen geändert', Object.keys(b).join(', '));

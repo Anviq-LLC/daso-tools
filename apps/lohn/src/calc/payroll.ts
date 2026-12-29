@@ -82,7 +82,7 @@ export function summarizeEmployeePay(row: Row, inputs: Inputs = {}, openWorkdays
   const correction = monthlyBonus - calculatedBonus + sum(row, ['KORREKTUR']);
   const base = value(GROSS[0], row, inputs);
   const gross = brutto(row, inputs);
-  const actual = { base, bonus: calculatedBonus, correction, other: gross - base - calculatedBonus - correction, gross };
+  const actual = { base, bonus: calculatedBonus, correction, other: gross - base - calculatedBonus - correction, gross, bauleiter: value(GROSS[2], row, inputs) };
   const wageDays = inputs.grundgehalt === undefined ? openWorkdays : 0;
   const projectedBonus = inputs.umsatzbonus === undefined ? row.revenueBonus?.forecast?.projectedBonus : undefined;
   if (!wageDays && projectedBonus === undefined) return { actual, forecast: null };

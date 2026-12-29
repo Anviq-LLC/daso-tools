@@ -221,7 +221,7 @@ function invoiceLedger(p) {
       (row.voidedAt?'':btn('Stornieren','void-booking','mini','data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':'')+
     '<details class="details"><summary>Rechnungsdaten bearbeiten</summary><form data-form="invoice-details" class="field-grid">'+field('Rechnungsnummer','reference',invoice.reference,'required')+
       field('Rechnungsdatum','date',dated,'type="date" required')+amountField('Zahlbetrag laut Rechnung in €','amount',amountInput(invoice.amount))+
-      '<div class="wide row"><button class="btn">Speichern</button>'+(!entries.some(row=>!row.voidedAt)?btn('Abrechnungsmarkierung zurücknehmen','status','mini','data-mode="unbill"'):'')+'</div></form></details></section>';
+      '<div class="wide row"><button class="btn">Speichern</button>'+(!entries.some(row=>!row.voidedAt)&&!p.invoice.correction&&!p.invoice.credits?.some(row=>!row.voidedAt)?btn('Abrechnungsmarkierung zurücknehmen','status','mini','data-mode="unbill"'):'')+'</div></form></details></section>';
 }
 const invoiceRecipient=id=>'<p class="small">'+esc(state.invoiceTo[id]?'Rechnung an: '+state.invoiceTo[id]:'Keine Rechnungs-E-Mail in der Einteilung hinterlegt.')+'</p>';
 function invoiceDetail(p) {
@@ -302,9 +302,11 @@ function positionTable(lines,fixed,sumLabel) {
     lines.map((l,i)=>positionRow(l,i<fixed)).join('')+'</tbody></table></div><div class="row spread">'+btn('Position aus LV hinzufügen','add-position','mini')+'<strong>Summe Positionen: <span data-position-total>'+esc(euro(sum(lines.map(l=>({value:l.value??Math.round(l.quantity*l.price)})))))+'</span></strong></div>';
 }
 function readPositions(form) {
+  // A dot followed by three digits is a thousands separator, as in 1.250.
+  const amount=text=>Number((/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(text)?text.replaceAll('.',''):text).replace(',','.'));
   const rows=[...form.querySelectorAll('[data-position]')].map(row=>{
     const read=name=>row.querySelector('[name='+name+']').value.trim();
-    return {number:read('n'),description:read('d'),unit:read('u'),quantity:Number((read('q')||'0').replace(',','.')),price:euroCents(read('p')),value:euroCents(read('s'))};
+    return {number:read('n'),description:read('d'),unit:read('u'),quantity:amount(read('q')||'0'),price:euroCents(read('p')),value:euroCents(read('s'))};
   });
   if(rows.some(row=>row.price===null||row.value===null||!Number.isFinite(row.quantity)))throw new Error('Bitte Mengen, Preise und Summen prüfen.');
   return rows;
@@ -320,8 +322,8 @@ const positionPacket=form=>state.packets.find(p=>p.id===(form.dataset.packet||fo
 async function fillPositionList() {
   const list=app.querySelector('#lv-list'), p=list&&positionPacket(list.closest('form'));
   if(!p)return;
-  if(!lvCache.has(p.projectId))lvCache.set(p.projectId,await api('/api/lv?projectId='+encodeURIComponent(p.projectId)).catch(()=>[]));
-  list.innerHTML=lvCache.get(p.projectId).map(l=>'<option value="'+esc(l.number)+'">'+esc(l.description)+'</option>').join('');
+  if(!lvCache.has(p.projectId)){const found=await api('/api/lv?projectId='+encodeURIComponent(p.projectId)).catch(()=>null);if(found)lvCache.set(p.projectId,found);}
+  list.innerHTML=(lvCache.get(p.projectId)??[]).map(l=>'<option value="'+esc(l.number)+'">'+esc(l.description)+'</option>').join('');
 }
 app.addEventListener('change',event=>{
   if(event.target.name==='packetId')fillPositionList();
@@ -345,6 +347,11 @@ app.addEventListener('input',event=>{
     const quantity=Number(row.querySelector('[name=q]').value.replace(',','.')), price=euroCents(row.querySelector('[name=p]').value);
     if(Number.isFinite(quantity)&&price!==null)row.querySelector('[name=s]').value=amountInput(Math.round(quantity*price));
   }
+  // On a credit note the quantity follows a hand-set sum, so quantity and sum leave the cumulation together. 0 cuts the sum only.
+  if(event.target.name==='s'&&row.closest('[data-form="credit-save"]')) {
+    const field=row.querySelector('[name=q]'), price=euroCents(row.querySelector('[name=p]').value), cents=euroCents(event.target.value);
+    if(Number(field.value.replace(',','.'))>0&&price>0&&cents!==null)field.value=comma(Math.round(cents/price*10000)/10000);
+  }
   positionTotal(row.closest('form'));
 });
 function creditPage() {
@@ -359,7 +366,7 @@ function creditPage() {
       '<form class="field-grid" data-form="credit-save"><label class="wide">Rechnung<select name="packetId" required><option value="">Bitte auswählen</option>'+
       billed.map(p=>'<option value="'+p.id+'"'+(p.id===match?' selected':'')+'>'+esc(p.invoice.reference+' · '+p.project.name+' · '+rangeLabel(invoiceSpan(p)))+'</option>').join('')+'</select></label>'+
       field('Gutschriftnummer','number',c.number,'required')+field('Datum','date',c.date,'type="date" required')+amountField('Betrag netto in €','amount',amountInput(c.total),'required')+field('Kommentar','note',c.note??'','maxlength="500"')+
-      '<input type="hidden" name="replaceId" value="'+esc(c.replaceId??'')+'"><div class="wide">'+positionTable(c.lines,0,'Gekürzt')+'<p class="small">Ohne Positionen mindert die Gutschrift nur den offenen Betrag, die Kumulierung bleibt unverändert.</p></div>'+
+      '<input type="hidden" name="replaceId" value="'+esc(c.replaceId??'')+'"><div class="wide">'+positionTable(c.lines,0,'Gekürzt')+'<p class="small">Die Menge passt sich an die gekürzte Summe an. Soll nur der Preis gekürzt werden, zuerst die Menge auf 0 setzen. Ohne Positionen mindert die Gutschrift nur den offenen Betrag.</p></div>'+
       '<div class="wide row"><button class="btn primary">Gutschrift buchen</button>'+btn('Verwerfen','credit-discard','mini')+'</div></form></section>';
   }
   const rows=billed.flatMap(p=>(p.invoice.credits??[]).map(row=>({p,row}))).sort((a,b)=>b.row.date.localeCompare(a.row.date));
@@ -681,7 +688,7 @@ app.addEventListener('click',event=>{
     if(action==='tab'){state.tab=id;state.editRows=null;state.ocr=null;state.closing=null;state.credit=null;state.creditFiles=[];state.correction=null;await loadTab();}
     if(action==='reload')await loadTab();
     if(action==='undo-correction'&&confirm('Die Korrektur dieser Rechnung zurücknehmen?')){
-      await api('/api/packets/'+button.dataset.packet+'/correction/undo','POST');await loadTab(false);notify('Korrektur zurückgenommen.');
+      await api('/api/packets/'+button.dataset.packet+'/correction/undo','POST');state.correction=null;await loadTab(false);notify('Korrektur zurückgenommen.');
     }
     if(action==='add-position'){
       const form=button.closest('form');

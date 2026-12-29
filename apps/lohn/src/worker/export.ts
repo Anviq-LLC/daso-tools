@@ -5,7 +5,7 @@ const eur = (c: number) => (c / 100).toFixed(2).replace('.', ',');
 // A leading = + - @ would be run as a formula by Excel, so such cells get a quote in front.
 const cell = (v: string | number) => {
   let s = String(v);
-  if (/^[=+@]|^-(?!\d)/.test(s)) s = "'" + s;
+  if (/^[=+@\t\r]|^-(?!\d+([.,]\d+)?$)/.test(s)) s = "'" + s;
   return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
 

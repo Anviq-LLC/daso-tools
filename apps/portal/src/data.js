@@ -6,7 +6,7 @@ export async function lookup(env, email) {
   return { planUser, employee };
 }
 
-export const isoDay = (d) => d.toISOString().slice(0, 10);
+export const isoDay = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 export const addDays = (day, n) => isoDay(new Date(Date.parse(day) + n * 86400000));
 
 // Own Einteilung for the coming days (today included).

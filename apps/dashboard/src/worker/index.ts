@@ -327,7 +327,12 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     if (!diff.length) return reply({ changed: 0 });
     const fresh = pdfLines(rep);
     const stmts = [env.DB.prepare('UPDATE bwa_import SET report = ?, edited_at = ? WHERE id = ?').bind(JSON.stringify(rep), new Date().toISOString(), imp.id)];
-    for (const l of fresh) stmts.push(env.DB.prepare('UPDATE bwa_line SET cents = ? WHERE import_id = ? AND label = ?').bind(l.cents, imp.id, l.label));
+    // Rewritten as a whole, so a cleared value or a renamed row leaves no old amount behind. Chosen buckets stay.
+    const kept = new Map((await env.DB.prepare('SELECT label, bucket FROM bwa_line WHERE import_id = ?').bind(imp.id).all<{ label: string; bucket: string }>()).results.map((r) => [r.label, r.bucket]));
+    const rules = (await mappingRows(env)).rows;
+    stmts.push(env.DB.prepare('DELETE FROM bwa_line WHERE import_id = ?').bind(imp.id),
+      ...fresh.map((l) => env.DB.prepare('INSERT INTO bwa_line VALUES (?,?,?,?,?)').bind(imp.id, l.account, l.label, l.cents, kept.get(l.label) ?? (bucketOf(l, rules) || l.bucket || ''))),
+      env.DB.prepare("UPDATE bwa_import SET unmapped = (SELECT COUNT(*) FROM bwa_line WHERE import_id = ? AND bucket = '') WHERE id = ?").bind(imp.id, imp.id));
     await env.DB.batch(stmts);
     await log(env, who, 'bwa-edit', `bwa ${imp.period} v${imp.version}: ${diff.join('; ')}`.slice(0, 900));
     return reply({ changed: diff.length });

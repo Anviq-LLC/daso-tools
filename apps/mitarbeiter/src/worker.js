@@ -197,8 +197,22 @@ async function handle(env, who, request, path, url) {
     try { e = cleanEmployee(body, { creating: !body?.id }); } catch (err) { return fail(err.message, 400); }
     try {
       if (e.id) {
+        const before = await env.DB.prepare('SELECT lower(email) AS email FROM employees WHERE id = ?').bind(e.id).first();
         const done = await env.DB.prepare('UPDATE employees SET name = ?, role = ?, email = ?, updated_at = ? WHERE id = ?').bind(e.name, e.role, e.email, now, e.id).run();
         if (!done.meta.changes) return fail('Mitarbeiter nicht gefunden.', 404);
+        const from = before?.email, to = (e.email || '').toLowerCase();
+        if (from && from !== to) {
+          // Access rights belong to the person, so they follow the new address.
+          const granted = await env.DB.prepare('SELECT 1 AS ok FROM app_access WHERE email = ? LIMIT 1').bind(from).first();
+          await env.DB.batch(['app_access', 'person_roles'].flatMap((table) => to
+            ? [env.DB.prepare(`DELETE FROM ${table} WHERE email = ?`).bind(to), env.DB.prepare(`UPDATE ${table} SET email = ? WHERE email = ?`).bind(to, from)]
+            : [env.DB.prepare(`DELETE FROM ${table} WHERE email = ?`).bind(from)]));
+          if (to && env.PLAN) await env.PLAN.prepare('UPDATE users SET email = ? WHERE lower(email) = ?').bind(to, from).run();
+          if (granted) {
+            const notes = [await syncCloudflare(env, who, from, false), to ? await syncCloudflare(env, who, to, true) : ''];
+            return withNote(env, notes.filter(Boolean).join(' '));
+          }
+        }
       } else {
         await env.DB.prepare('INSERT INTO employees (id, name, role, email, updated_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), e.name, e.role, e.email, now).run();
       }
@@ -335,6 +349,11 @@ async function handle(env, who, request, path, url) {
   }
   if (path === '/api/employees/archive') {
     const who2 = body.archived ? await env.DB.prepare('SELECT lower(email) AS email FROM employees WHERE id = ?').bind(String(body.id || '')).first() : null;
+    if (body.archived && who2) {
+      if (who2.email === who.email) return fail('Der eigene Zugang kann nicht archiviert werden.', 400);
+      const planers = (await env.DB.prepare("SELECT email FROM app_access WHERE app = 'einteilung' AND role = 'planer'").all()).results.map((r) => r.email);
+      if (planers.includes(who2.email) && !planers.some((m) => m !== who2.email)) return fail('Der letzte Planer kann nicht entfernt werden.', 409);
+    }
     if (body.archived) await env.DB.prepare('DELETE FROM app_access WHERE email = (SELECT lower(email) FROM employees WHERE id = ?)').bind(String(body.id || '')).run();
     await env.DB.prepare('UPDATE employees SET archived_at = ?, updated_at = ? WHERE id = ?').bind(body.archived ? now : null, now, String(body.id || '')).run();
     return withNote(env, who2 ? await syncCloudflare(env, who, who2.email, false) : ''); 

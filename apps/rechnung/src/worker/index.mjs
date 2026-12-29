@@ -106,6 +106,14 @@ function updateBatch(env,packet,state=packet.status) {
       return {...packet,status:state,revision:revision+1};
     });
 }
+// All records change together or not at all, so a merged invoice never ends up half updated.
+async function updateBatches(env,items) {
+  const unchanged=items.map(([p])=>env.DB.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM batches WHERE id=? AND state=? AND revision=?) THEN 1 ELSE json('stale') END").bind(p.id,p.status,p.revision));
+  const writes=items.map(([{id,projectId,status,createdAt,revision,...data},state])=>env.DB.prepare('UPDATE batches SET state=?, data=?, revision=revision+1 WHERE id=?').bind(state,JSON.stringify(data),id));
+  try {await env.DB.batch([...unchanged,...writes]);}
+  catch(error) {requireThat(!/malformed JSON/i.test(String(error.message)),'Der Status des Aufmaßes wurde inzwischen geändert.',409);throw error;}
+  return items.map(([p,state])=>({...p,status:state,revision:p.revision+1}));
+}
 const requestRange=input=>{try{return rangeFor(input.fromWeek,input.toWeek);}catch(e){throw new UserError(e.message);}};
 async function sourceContext(env, range) {
   const [{projects},reportRows]=await Promise.all([projectsFor(env),reportsThrough(env,range.to)]);
@@ -425,9 +433,8 @@ async function mergeInvoice(env,packet,input,actor) {
   for (const member of members) {
     member.mergedInto=packet.id;
     event(member,'Mit '+packet.ref+' zu einer Rechnung zusammengeführt',actor);
-    await updateBatch(env,member);
   }
-  return updateBatch(env,packet);
+  return (await updateBatches(env,[packet,...members].map(p=>[p,p.status])))[0];
 }
 async function classify(env,packet,input,actor) {
   const action=input.action;
@@ -509,15 +516,17 @@ async function classify(env,packet,input,actor) {
     const reference=t(input.note,150);
     requireThat(action==='unbill'||reference,'Bitte die Rechnungsnummer eintragen.');
     requireThat(action!=='unbill'||!packet.invoice?.entries?.some(entry=>!entry.voidedAt),'Bitte zuerst aktive Buchungen zu dieser Rechnung stornieren.',409);
+    requireThat(action!=='unbill'||!(packet.invoice?.correction||packet.invoice?.credits?.some(row=>!row.voidedAt)),'Bitte zuerst die Gutschriften stornieren und die Rechnungskorrektur zurücknehmen.',409);
     packet.invoice=action==='billed'?{reference,at:stamp(),date:optionalDate(input.date,'Rechnungsdatum')||today(),amount:optionalAmount(input.amount)}:null;
     event(packet,action==='billed'?'Abrechnung dokumentiert':'Abrechnungsmarkierung zurückgenommen',actor,reference);
+    const next=action==='billed'?'billed':'approved', changed=[[packet,next]];
     for (const item of packet.includes??[]) {
       const member=await record(env,item.id);
       if (!member) continue;
       event(member,action==='billed'?'Mit gemeinsamer Rechnung abgerechnet':'Abrechnungsmarkierung zurückgenommen',actor,reference);
-      await updateBatch(env,member,action==='billed'?'billed':'approved');
+      changed.push([member,next]);
     }
-    return updateBatch(env,packet,action==='billed'?'billed':'approved');
+    return (await updateBatches(env,changed))[0];
   }
   throw new UserError('Die Aktion ist unbekannt.');
 }
