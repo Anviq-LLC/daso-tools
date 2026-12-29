@@ -172,7 +172,7 @@ export function computeMonth(input: {
       workMin += d.workMinutes;
       travelMin += d.travelMinutes;
       const weekday = dow(d.day) >= 1 && dow(d.day) <= 5;
-      const holidayOff = weekday && holidays.has(d.day) && !d.workMinutes;
+      const holidayOff = weekday && (holidays.has(d.day) || !!d.holidayLeave) && !d.workMinutes;
       if (!input.asOf || d.day <= input.asOf) {
         if (!d.absent) overview.worked += d.workMinutes;
         overview.travel += d.travelMinutes;
@@ -254,12 +254,12 @@ export function computeMonth(input: {
         note = HOURS_WITHOUT_REVENUE_HINT;
         w.push(`${d.day.split('-').reverse().join('.')}: ${note}`);
       }
-      else if (!t.office && d.stampCheckDue !== false && weekday && !d.absent && !d.workMinutes && !holidays.has(d.day)) { flag = 'gap'; note = 'Kein Eintrag'; }
+      else if (!t.office && d.stampCheckDue !== false && weekday && !d.absent && !d.workMinutes && !holidays.has(d.day) && !d.holidayLeave) { flag = 'gap'; note = 'Kein Eintrag'; }
       if (d.warnings.length) { flag = 'error'; note = [note, ...d.warnings].filter(Boolean).join(', '); }
       return {
         day: d.day, workMinutes: d.absent ? 0 : d.workMinutes,
         travelMinutes: t.foreman ? d.travelMinutes : undefined,
-        absence: d.absent ? ABSENCE[d.type] || d.type : '', payrollAbsence: d.reportAbsence, revenue: rev, flag, note,
+        absence: d.absent ? ABSENCE[d.type] || d.type : d.holidayLeave ? 'Feiertag' : '', payrollAbsence: d.reportAbsence, revenue: rev, flag, note,
         replacementRevenue: replacementByDay.get(d.day),
         projectedRevenue: remaining.has(d.day) ? prediction?.averageRevenue : undefined,
       };

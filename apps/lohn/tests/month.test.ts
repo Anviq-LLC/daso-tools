@@ -210,3 +210,11 @@ test('Arbeit zählt ab 6:45 Uhr, höchstens 10 h, Anfahrt bleibt unverändert', 
   assert.equal(long.workMinutes, 600);
   assert.deepEqual(long.warnings, ['Nicht ausgestempelt, automatisch mit 8 h beendet', 'Arbeitszeit auf 10 h begrenzt']);
 });
+
+test('Urlaub über Weihnachten ohne hinterlegte Feiertage: 25.12. wird als Feiertag bezahlt, nicht als Urlaub gezählt', () => {
+  const day = (d: string) => computeDay('r1', d, [{ resource_id: 'r1', project_id: null, day: d, assignment_type: 'vacation' }], [], [], new Set());
+  const [row] = computeMonth(base({ month: '2026-12', settings: DEFAULT_SETTINGS,
+    days: { r1: ['21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31'].map(d => day('2026-12-' + d)) } })).rows;
+  assert.equal(row.payrollAbsences?.vacation, 7);
+  assert.equal(row.lines.find(line => line.code === 'ABW')?.cents, 64 * 2037);
+});

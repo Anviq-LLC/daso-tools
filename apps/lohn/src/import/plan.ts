@@ -71,6 +71,7 @@ export type Day = {
   km: number;
   reportAbsence?: PayrollAbsence;
   absent: boolean;
+  holidayLeave?: boolean;
   halfAbsent: boolean;
   surcharge: { normal: number; night: number; sunday: number; holiday: number };
   warnings: string[];
@@ -91,6 +92,8 @@ export function computeDay(
   // Leave on a weekend or public holiday is no absence.
   const free = dow(day) % 6 === 0 || holidays.has(day) || !!holidaysRP(+day.slice(0, 4))[day];
   const type = free && ABSENT.includes(planned) ? '' : planned;
+  // It is still a paid public holiday, also when none are entered in the settings.
+  const holidayLeave = dow(day) % 6 !== 0 && free && (planned === 'vacation' || planned === 'sick');
   const ps = punches
     .filter((p) => p.resource_id === resourceId && p.ended && berlinDay(p.started) === day)
     .sort((x, y) => x.started.localeCompare(y.started));
@@ -158,7 +161,7 @@ export function computeDay(
     workMinutes: Math.round(workHours * 60), travelMinutes: Math.round(travelHours * 60),
     mealCents: Math.round(meal * 100), km: num(entry.kmOut) + num(entry.kmBack),
     reportAbsence: reportAbsence(type, entry.site),
-    absent: away, halfAbsent: false, surcharge, warnings, stampCheckDue,
+    absent: away, holidayLeave, halfAbsent: false, surcharge, warnings, stampCheckDue,
   };
 }
 
