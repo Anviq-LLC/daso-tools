@@ -3,6 +3,8 @@ import { api, dayLabel, download, money, monthLabel } from '../api.ts';
 import { projectWeek, shiftProjectDay } from '../../calc/project-dashboard.ts';
 import { subCalendarFirms, subCalendarMetrics, subCalendarWeeks, type SubCalendarDay } from '../../calc/sub-calendar.ts';
 import { PeriodCalendar } from '../PeriodCalendar.tsx';
+import { billingLabels, billingRank } from '../../calc/billing.ts';
+import { daysOf } from '../../calc/report.ts';
 
 const dates=new Intl.DateTimeFormat('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'});
 const headings=['Umsatz','Kosten','Gewinn','Personentage','Ø Tagessatz','Ø Kosten','Ø Gewinn','Tage','Projekte'];
@@ -58,6 +60,39 @@ function WeekDetails({rows,firm}:{rows:SubCalendarDay[];firm:string}){
   </div>;
 }
 
+function DayGrid({rows,firm,month,onMonth}:{rows:SubCalendarDay[];firm:string;month:string;onMonth:(month:string)=>void}){
+  const days=daysOf(month);
+  const teams=new Map<string,SubCalendarDay[]>();
+  for(const row of rows){
+    if(row.firm!==firm||!row.day.startsWith(month))continue;
+    const key=JSON.stringify([row.project,row.team]);
+    teams.set(key,[...(teams.get(key)??[]),row]);
+  }
+  return <section className="card">
+    <div className="row sub-calendar-header"><h2>{firm} · Tagesübersicht</h2><span className="spacer"/>
+      <label>Monat<input type="month" value={month} onChange={event=>event.target.value&&onMonth(event.target.value)}/></label></div>
+    {!teams.size?<p className="muted">Für {monthLabel(month)} liegen keine Aufmaße vor.</p>:<>
+      <div className="sub-table-scroll"><table className="cal sub-days">
+        <thead><tr><th scope="col">Projekt · Team</th>{days.map(day=><th scope="col" key={day}>{day.slice(8)}</th>)}<th scope="col">Summe</th></tr></thead>
+        <tbody>{[...teams].sort(([a],[b])=>a.localeCompare(b,'de',{numeric:true})).map(([key,list])=><tr key={key}>
+          <td>{list[0].project}<small className="muted year-figure-detail">{list[0].team}</small></td>
+          {days.map(day=>{
+            const booked=list.filter(row=>row.day===day);
+            const revenue=booked.reduce((total,row)=>total+row.revenue,0);
+            const state=billingRank.find(name=>booked.some(row=>row.billing===name));
+            const weekday=new Date(day+'T12:00:00Z').getUTCDay();
+            return <td key={day} className={weekday===0||weekday===6?'sat':undefined}>
+              {booked.length>0&&<span className={state&&'bill '+state} title={money(revenue)+(state?' · '+billingLabels[state]:'')}>{Math.round(revenue/100)} €</span>}
+            </td>;
+          })}
+          <td><strong>{money(list.reduce((total,row)=>total+row.revenue,0))}</strong></td>
+        </tr>)}</tbody>
+      </table></div>
+      <p className="muted legend">{billingRank.map(state=><span key={state} className={'bill '+state}>{billingLabels[state]}</span>)}</p>
+    </>}
+  </section>;
+}
+
 export function Subs({initialMonth}:{initialMonth:string}){
   const [year,setYear]=useState(initialMonth.slice(0,4));
   const [month,setMonth]=useState(initialMonth.slice(5));
@@ -78,7 +113,7 @@ export function Subs({initialMonth}:{initialMonth:string}){
   },[year,reload]);
 
   const firms=useMemo(()=>subCalendarFirms((rows??[]).filter(row=>!period||row.day.startsWith(period))),[rows,period]);
-  function chooseMonth(value:string){setMonth(value);setFirm(null);}
+  function chooseMonth(value:string){setMonth(value);}
   function chooseYear(year:string){setYear(year);setFirm(null);}
 
   return <>
@@ -111,5 +146,7 @@ export function Subs({initialMonth}:{initialMonth:string}){
         <p className="muted">Ø Tagessatz, Ø Kosten und Ø Gewinn beziehen sich jeweils auf einen Personentag. Kalenderwochen zeigen die Buchungen im gewählten Zeitraum.</p>
       </>}
     </section>
+    {firm&&rows&&<DayGrid rows={rows} firm={firm} month={year+'-'+(month||initialMonth.slice(5))}
+      onMonth={value=>{setYear(value.slice(0,4));setMonth(value.slice(5));}}/>}
   </>;
 }

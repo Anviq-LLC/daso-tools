@@ -107,6 +107,9 @@ svg text { fill: var(--muted); font-size: 10px; }
 .year-figure-detail { display: block; }
 .year-months tfoot { background: var(--head); font-weight: 600; }
 .year-months tfoot th { position: static; }
+.scroll:has(> .year-months) { max-height: none; }
+.year-months th, .year-months td { padding: 8px 7px; }
+.year-months thead th { white-space: normal; }
 .year-revenue { margin: 0 0 14px; }
 .year-revenue-legend { align-items: center; gap: 16px; margin: 0 0 8px; }
 .legend-forecast { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 5px); border: 1px solid var(--accent); }
@@ -165,3 +168,5 @@ svg text { fill: var(--muted); font-size: 10px; }
 @media (hover: none) { .dropzone .dz-desktop { display: none; } .dropzone .dz-touch { display: inline; } .dropzone { padding: 26px 14px; } }
 /* Same small violet page label as the other Daso apps */
 h1::before{content:"DASO · DASHBOARD";display:block;font-size:10px;font-weight:600;letter-spacing:1.8px;color:var(--accent);margin-bottom:9px}
+.sub-days th, .sub-days td { padding-left: 2px; padding-right: 2px; min-width: 0; }
+.sub-days td:first-child, .sub-days th:first-child { text-align: left; padding-right: 8px; }

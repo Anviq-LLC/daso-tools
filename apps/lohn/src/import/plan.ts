@@ -2,8 +2,10 @@
 // but always on Europe/Berlin days so a UTC worker buckets punches correctly.
 import { MANUAL_HOURS_HINT } from '../calc/labels.ts';
 import { surchargeMinutes } from '../calc/time.ts';
+import { holidaysRP } from '../../../dashboard/src/calc/holidays.ts';
+import { countFromEarliest } from '../../../dashboard/src/calc/stamp.ts';
 
-export type Punch = { resource_id: string; project_id: string | null; started: string; ended: string | null; pause: number | null };
+export type Punch = { resource_id: string; project_id: string | null; started: string; ended: string | null; pause: number | null; end_location?: string | null };
 export type Assignment = { resource_id: string; project_id: string | null; day: string; assignment_type: string };
 export type DayEntry = { resource_id: string; day: string; data: string };
 
@@ -85,14 +87,17 @@ export function computeDay(
   office = false,
 ): Day {
   const a = assignments.find((x) => x.resource_id === resourceId && x.day === day);
-  const type = a?.assignment_type || '';
+  const planned = a?.assignment_type || '';
+  // Leave on a weekend or public holiday is no absence.
+  const free = dow(day) % 6 === 0 || holidays.has(day) || !!holidaysRP(+day.slice(0, 4))[day];
+  const type = free && ABSENT.includes(planned) ? '' : planned;
   const ps = punches
     .filter((p) => p.resource_id === resourceId && p.ended && berlinDay(p.started) === day)
     .sort((x, y) => x.started.localeCompare(y.started));
   const plannedOffice = isOfficeRole(type);
   const officeDay = office || plannedOffice;
   const travel = officeDay ? [] : ps.filter(p => !p.project_id);
-  const work = officeDay ? ps : ps.filter(p => p.project_id);
+  const work = officeDay ? ps : ps.filter(p => p.project_id).map(countFromEarliest);
   const sum = (l: Punch[]) => l.reduce((n, p) => n + hrs(p.started, p.ended!, p.pause || 0), 0);
   const lastEnd = ps.reduce((m, p) => (p.ended! > m ? p.ended! : m), '');
   const away = ABSENT.includes(type);
@@ -105,7 +110,10 @@ export function computeDay(
     travelHours: travel.length ? sum(travel) : 0,
   };
   const pick = (k: keyof typeof base) => (entry[k] !== undefined && entry[k] !== '' ? num(entry[k]) : base[k]);
-  const absence = pick('absence'), workHours = pick('workHours'), travelHours = pick('travelHours');
+  const absence = pick('absence'), travelHours = pick('travelHours');
+  // Same limit as the timesheet: 10 h a day unless a note gives the reason.
+  const capped = !away && pick('workHours') > 10 && !String(entry.notes ?? '').trim();
+  const workHours = capped ? 10 : pick('workHours');
   const mealOverride = entry.meal !== undefined && entry.meal !== '' && !isNaN(Number(entry.meal));
   const meal = mealOverride ? Number(entry.meal) : mealFor(type, absence);
 
@@ -129,10 +137,12 @@ export function computeDay(
     if (stamped && Math.abs(stamped - workHours * 60) > 1) {
       const f = (workHours * 60) / stamped;
       for (const k of Object.keys(surcharge) as (keyof typeof surcharge)[]) surcharge[k] = Math.round(surcharge[k] * f);
-      warnings.push(MANUAL_HOURS_HINT);
+      if (!capped || (entry.workHours !== undefined && entry.workHours !== '')) warnings.push(MANUAL_HOURS_HINT);
     }
     if (!stamped && workHours > 0) surcharge.normal = Math.round(workHours * 60);
   }
+  if (ps.some(p => p.end_location?.includes('"auto"'))) warnings.push('Nicht ausgestempelt, automatisch mit 8 h beendet');
+  if (capped) warnings.push('Arbeitszeit auf 10 h begrenzt');
   const stampCheckDue = day < now.day || (day === now.day && now.time >= '20:00');
   if (stampCheckDue) {
     const open = punches.some(p => p.resource_id === resourceId && !p.ended && berlinDay(p.started) === day);

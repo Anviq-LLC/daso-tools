@@ -11,8 +11,8 @@ import { MONTHLY_PAYROLL_HOURS, summarizeEmployeePay, type Inputs } from './payr
 
 // Days listed as MM-TT count as half a working day for vacation. Editable in the settings.
 export const DEFAULT_HALF_DAYS = ['12-24', '12-31'];
-// Leave on a public holiday costs no vacation.
-export const vacationUsed = (day: string, halfDays?: readonly string[]) => (holidaysRP(+day.slice(0, 4))[day] ? 0 : vacationWeight(day, halfDays));
+// Leave on a weekend or public holiday costs no vacation.
+export const vacationUsed = (day: string, halfDays?: readonly string[]) => (dow(day) % 6 === 0 || holidaysRP(+day.slice(0, 4))[day] ? 0 : vacationWeight(day, halfDays));
 export const vacationWeight = (day: string, halfDays: readonly string[] = DEFAULT_HALF_DAYS) => (halfDays.includes(day.slice(5)) ? 0.5 : 1);
 
 export type Terms = {
@@ -166,7 +166,8 @@ export function computeMonth(input: {
     for (const d of days) {
       km += d.km;
       spesen += d.mealCents;
-      if (d.reportAbsence) payrollAbsences[d.reportAbsence] += d.reportAbsence === 'vacation' ? vacationUsed(d.day, s.halfDays) : 1;
+      const regularDay = dow(d.day) >= 1 && dow(d.day) <= 5 && !holidays.has(d.day) && !holidaysRP(+d.day.slice(0, 4))[d.day];
+      if (d.reportAbsence && regularDay) payrollAbsences[d.reportAbsence] += d.reportAbsence === 'vacation' ? vacationUsed(d.day, s.halfDays) : 1;
       for (const k of Object.keys(cat) as (keyof typeof cat)[]) cat[k] += d.surcharge[k];
       workMin += d.workMinutes;
       travelMin += d.travelMinutes;

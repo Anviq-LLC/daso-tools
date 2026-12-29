@@ -215,7 +215,7 @@ export async function subCalendar(env: Env, year: number) {
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
   const f = await loadFacts(env, months);
   const s = await loadSettings(env);
-  return subCalendarDays(months.flatMap((m) => monthInput(f, m, s, false).sub), String(year));
+  return subCalendarDays(months.flatMap((m) => monthInput(f, m, s, false).sub), String(year), await billingByReport(env));
 }
 
 // Today's staffing from the planning tables, project start, revenue so far and the stored order value.

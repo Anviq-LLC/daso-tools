@@ -283,33 +283,89 @@ function securitySelect(label,name,val) {
 const stageClass={ok:'ok',overdue:'warn',reminder:'warn',first:'bad',second:'bad'};
 async function postCredit(fields,lines,files) {
   const upload=new FormData();
-  for(const key of ['packetId','number','date','amount','note']) upload.append(key,fields[key]??'');
+  for(const key of ['packetId','number','date','amount','note','replaceId']) upload.append(key,fields[key]??'');
   upload.append('lines',JSON.stringify(lines));
   files.forEach(file=>upload.append('files',file));
   const saved=await api('/api/credits','POST',upload);
   state.packets=state.packets.map(old=>old.id===saved.id?saved:old);state.credit=null;state.creditFiles=[];render();
 }
+const comma=value=>String(value).replace('.',',');
+function positionRow(l,fixed) {
+  const cell=(name,value,label,extra='')=>'<td><input name="'+name+'" aria-label="'+label+'" value="'+esc(value)+'"'+extra+'></td>';
+  const locked=fixed?' readonly':'';
+  return '<tr data-position'+(fixed?' data-fixed':'')+'>'+cell('n',l.number??'','Position',locked+(fixed?'':' list="lv-list" placeholder="Aus LV wählen"'))+cell('d',l.description??'','Bezeichnung',locked)+cell('u',l.unit??'','Einheit',locked)+
+    cell('q',comma(l.quantity??''),'Menge',' inputmode="decimal"')+cell('p',amountInput(l.price),'Einzelpreis',' inputmode="decimal"')+cell('s',amountInput(l.value??Math.round((l.quantity||0)*(l.price||0))),'Summe',' inputmode="decimal"')+
+    '<td>'+(fixed?'':btn('Entfernen','remove-position','mini'))+'</td></tr>';
+}
+function positionTable(lines,fixed,sumLabel) {
+  return '<datalist id="lv-list"></datalist><div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th>ME</th><th>Menge</th><th>Einzelpreis €</th><th>'+sumLabel+' €</th><th></th></tr></thead><tbody>'+
+    lines.map((l,i)=>positionRow(l,i<fixed)).join('')+'</tbody></table></div><div class="row spread">'+btn('Position aus LV hinzufügen','add-position','mini')+'<strong>Summe Positionen: <span data-position-total>'+esc(euro(sum(lines.map(l=>({value:l.value??Math.round(l.quantity*l.price)})))))+'</span></strong></div>';
+}
+function readPositions(form) {
+  const rows=[...form.querySelectorAll('[data-position]')].map(row=>{
+    const read=name=>row.querySelector('[name='+name+']').value.trim();
+    return {number:read('n'),description:read('d'),unit:read('u'),quantity:Number((read('q')||'0').replace(',','.')),price:euroCents(read('p')),value:euroCents(read('s'))};
+  });
+  if(rows.some(row=>row.price===null||row.value===null||!Number.isFinite(row.quantity)))throw new Error('Bitte Mengen, Preise und Summen prüfen.');
+  return rows;
+}
+// The positions of an invoice as they stand, including an earlier correction.
+function correctedPositions(p) {
+  const done=p.invoice.correction;
+  if(done?.lines)return done.lines;
+  return invoiceLines(p).map(l=>{const i=done?.removed.findIndex(r=>r.number===l.number&&r.unit===l.unit&&r.price===l.price)??-1;return i<0?l:done.added[i];});
+}
+const lvCache=new Map();
+const positionPacket=form=>state.packets.find(p=>p.id===(form.dataset.packet||form.elements.packetId?.value));
+async function fillPositionList() {
+  const list=app.querySelector('#lv-list'), p=list&&positionPacket(list.closest('form'));
+  if(!p)return;
+  if(!lvCache.has(p.projectId))lvCache.set(p.projectId,await api('/api/lv?projectId='+encodeURIComponent(p.projectId)).catch(()=>[]));
+  list.innerHTML=lvCache.get(p.projectId).map(l=>'<option value="'+esc(l.number)+'">'+esc(l.description)+'</option>').join('');
+}
+app.addEventListener('change',event=>{
+  if(event.target.name==='packetId')fillPositionList();
+  const row=event.target.name==='n'&&event.target.closest('[data-position]');
+  if(!row)return;
+  const p=positionPacket(row.closest('form')), number=event.target.value.trim();
+  // The invoiced price wins over the LV price, so the cumulation nets against the same row.
+  const found=p&&(invoiceLines(p).find(l=>l.number===number)??lvCache.get(p.projectId)?.find(l=>l.number===number));
+  if(!found)return;
+  for(const [name,value] of [['d',found.description],['u',found.unit],['p',amountInput(found.price)]])row.querySelector('[name='+name+']').value=value;
+  row.querySelector('[name=p]').dispatchEvent(new Event('input',{bubbles:true}));
+});
+function positionTotal(form) {
+  const cents=[...form.querySelectorAll('[data-position] [name=s]')].reduce((total,input)=>total+(euroCents(input.value)||0),0);
+  form.querySelector('[data-position-total]').textContent=euro(cents);
+}
+app.addEventListener('input',event=>{
+  const row=event.target.closest('[data-position]');
+  if(!row)return;
+  if(['q','p'].includes(event.target.name)) {
+    const quantity=Number(row.querySelector('[name=q]').value.replace(',','.')), price=euroCents(row.querySelector('[name=p]').value);
+    if(Number.isFinite(quantity)&&price!==null)row.querySelector('[name=s]').value=amountInput(Math.round(quantity*price));
+  }
+  positionTotal(row.closest('form'));
+});
 function creditPage() {
   const billed=state.packets.filter(p=>p.status==='billed'&&p.invoice&&!p.mergedInto), c=state.credit;
-  const read='<section class="panel block"><h2>Gutschrift einlesen</h2><p class="small space">PDF der Gutschrift aus dem Rechnungsprogramm. Passt alles eindeutig, wird sie sofort gebucht und die Zahlen im Projekt werden korrigiert. Hat sie nur eine Pauschalzeile, das Blatt mit den korrigierten Einzelpositionen als zweite Datei dazugeben.</p>'+
-    '<form class="field-grid" data-form="credit-read"><label class="wide">Dateien (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+field('Kommentar (wird mit der Gutschrift abgelegt)','note','','maxlength="500"')+'<div class="wide"><button class="btn primary">Gutschrift auslesen und buchen</button></div></form></section>';
+  const read='<section class="panel block"><h2>Gutschrift einlesen</h2><p class="small space">PDF der Gutschrift aus dem Rechnungsprogramm. Die gelesenen Werte werden zum Prüfen und Bearbeiten angezeigt, gebucht wird erst danach. Hat sie nur eine Pauschalzeile, das Blatt mit den korrigierten Einzelpositionen als zweite Datei dazugeben.</p>'+
+    '<form class="field-grid" data-form="credit-read"><label class="wide">Dateien (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple required></label>'+field('Kommentar (wird mit der Gutschrift abgelegt)','note','','maxlength="500"')+'<div class="wide"><button class="btn primary">Gutschrift auslesen</button></div></form></section>';
   let review='';
   if(c){
-    const found=billed.filter(p=>p.invoice.reference===c.reference), match=found.length===1?found[0].id:undefined;
-    review='<section class="panel block"><h2>Gutschrift prüfen</h2>'+(c.summary?'<p class="small space">'+esc(c.summary)+'</p>':'')+
+    const found=billed.filter(p=>c.packetId?p.id===c.packetId:p.invoice.reference===c.reference), match=found.length===1?found[0].id:undefined;
+    review='<section class="panel block"><h2>'+(c.replaceId?'Gutschrift bearbeiten':'Gutschrift prüfen')+'</h2>'+(c.summary?'<p class="small space">'+esc(c.summary)+'</p>':'')+
       (match?'':'<p class="note space error">'+esc(c.reference?'Zur Rechnung '+c.reference+' gibt es keine abgerechnete Rechnung im Tool. Bitte die Rechnung auswählen.':'Keine Rechnungsnummer erkannt. Bitte die Rechnung auswählen.')+'</p>')+
       '<form class="field-grid" data-form="credit-save"><label class="wide">Rechnung<select name="packetId" required><option value="">Bitte auswählen</option>'+
       billed.map(p=>'<option value="'+p.id+'"'+(p.id===match?' selected':'')+'>'+esc(p.invoice.reference+' · '+p.project.name+' · '+rangeLabel(invoiceSpan(p)))+'</option>').join('')+'</select></label>'+
       field('Gutschriftnummer','number',c.number,'required')+field('Datum','date',c.date,'type="date" required')+amountField('Betrag netto in €','amount',amountInput(c.total),'required')+field('Kommentar','note',c.note??'','maxlength="500"')+
-      '<div class="wide">'+(c.lines.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th>ME</th><th>Menge</th><th>Einzelpreis €</th></tr></thead><tbody>'+
-        c.lines.map(l=>'<tr data-credit-line><td><input name="n" value="'+esc(l.number)+'"></td><td><input name="d" value="'+esc(l.description)+'"></td><td><input name="u" value="'+esc(l.unit)+'"></td><td><input name="q" value="'+esc(String(l.quantity).replace('.',','))+'"></td><td><input name="p" value="'+esc(amountInput(l.price))+'"></td></tr>').join('')+'</tbody></table></div>'
-        :'<p class="small">Keine Einzelpositionen erkannt. Die Gutschrift mindert dann nur den offenen Betrag, die Kumulierung bleibt unverändert. Für die Mengenkorrektur bitte das Blatt mit den Einzelpositionen zusätzlich einlesen.</p>')+'</div>'+
+      '<input type="hidden" name="replaceId" value="'+esc(c.replaceId??'')+'"><div class="wide">'+positionTable(c.lines,0,'Gekürzt')+'<p class="small">Ohne Positionen mindert die Gutschrift nur den offenen Betrag, die Kumulierung bleibt unverändert.</p></div>'+
       '<div class="wide row"><button class="btn primary">Gutschrift buchen</button>'+btn('Verwerfen','credit-discard','mini')+'</div></form></section>';
   }
   const rows=billed.flatMap(p=>(p.invoice.credits??[]).map(row=>({p,row}))).sort((a,b)=>b.row.date.localeCompare(a.row.date));
   const list='<section class="panel block"><h2>Erfasste Gutschriften</h2>'+(rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Rechnung</th><th>Gutschrift</th><th>Datum</th><th class="num">Betrag</th><th>Positionen</th><th>Dateien</th><th></th></tr></thead><tbody>'+
-    rows.map(({p,row})=>'<tr><td>'+esc(p.invoice.reference)+'<div class="small">'+esc(p.project.name)+'</div></td><td>'+esc(row.number)+(row.note?'<div class="small">'+esc(row.note)+'</div>':'')+(row.voidedAt?'<div class="small">Storniert · '+esc(date(row.voidedAt))+'</div>':'')+'</td><td>'+esc(date(row.date))+'</td><td class="num">'+esc(euro(row.amount))+'</td><td>'+row.lines.length+'</td><td><div class="row">'+
-      row.files.map((file,i)=>link(esc(file.name),downloadPath(pathFor(p,'credits/'+row.id+'/'+i)),'mini','download')).join('')+'</div></td><td>'+(row.voidedAt?'':btn('Stornieren','void-credit','mini','data-packet="'+p.id+'" data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':empty('Noch keine Gutschrift erfasst.'))+'</section>';
+    rows.map(({p,row})=>'<tr><td>'+esc(p.invoice.reference)+'<div class="small">'+esc(p.project.name)+'</div></td><td>'+esc(row.number)+(row.note?'<div class="small">'+esc(row.note)+'</div>':'')+(row.voidedAt?'<div class="small">'+(row.replaced?'Ersetzt':'Storniert')+' · '+esc(date(row.voidedAt))+'</div>':'')+'</td><td>'+esc(date(row.date))+'</td><td class="num">'+esc(euro(row.amount))+'</td><td>'+row.lines.length+'</td><td><div class="row">'+
+      row.files.map((file,i)=>link(esc(file.name),downloadPath(pathFor(p,'credits/'+row.id+'/'+i)),'mini','download')).join('')+'</div></td><td>'+(row.voidedAt?'':btn('Bearbeiten','edit-credit','mini','data-packet="'+p.id+'" data-id="'+esc(row.id)+'"')+btn('Stornieren','void-credit','mini','data-packet="'+p.id+'" data-id="'+esc(row.id)+'"'))+'</td></tr>').join('')+'</tbody></table></div>':empty('Noch keine Gutschrift erfasst.'))+'</section>';
   return shell('Gutschrift','Gutschriften einlesen und gegen Rechnung und Kumulierung buchen.')+read+review+list;
 }
 function sendInvoicePage() {
@@ -332,9 +388,8 @@ function correctionPanel(p) {
       done.files.map((f,i)=>link(esc(f.name),downloadPath(pathFor(p,'correction-files/'+i)),'mini','download')).join('')+btn('Korrektur zurücknehmen','undo-correction','mini','data-packet="'+p.id+'"')+'</div>':'')+
     '<form class="field-grid" data-form="correction-read" data-packet="'+p.id+'">'+amountField('Neue Rechnungssumme netto in €','total',amountInput(pending?.total),'required')+
     '<label>Unsere Rechnung einscannen (PDF oder Foto)<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"'+(pending?'':' required')+'></label>'+
-    (pending?'<div class="wide"><p class="small">'+esc('Die gelesenen Positionen ergeben '+euro(sum(pending.lines))+' statt '+euro(pending.total)+'. Bitte Mengen und Preise angleichen. '+pending.summary)+'</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Position</th><th>Bezeichnung</th><th>Menge</th><th>Einzelpreis €</th></tr></thead><tbody>'+
-      pending.lines.map(l=>'<tr data-correction-line><td>'+esc(l.number)+'</td><td>'+esc(l.description)+'</td><td><input name="q" value="'+esc(String(l.quantity).replace('.',','))+'"></td><td><input name="p" value="'+esc(amountInput(l.price))+'"></td></tr>').join('')+'</tbody></table></div></div>':'')+
-    '<div class="wide"><button class="btn">'+(pending?'Korrektur übernehmen':'Einscannen und korrigieren')+'</button></div></form></section>';
+    (pending?'<div class="wide"><p class="small">'+esc('Bitte die Positionen prüfen. '+(pending.summary??''))+'</p>'+positionTable(pending.lines,invoiceLines(p).length,'Neue Summe')+'</div>':'')+
+    '<div class="wide row"><button class="btn'+(pending?' primary':'')+'">'+(pending?'Korrektur übernehmen':'Einscannen und prüfen')+'</button>'+(pending?'':btn('Positionen ohne Scan bearbeiten','edit-correction','mini','data-packet="'+p.id+'"'))+'</div></form></section>';
 }
 function openPage() {
   const o=state.open;
@@ -395,6 +450,7 @@ function render() {
     tabs.map(([id,label])=>'<button type="button" class="tab '+(state.tab===id?'active':'')+'" data-action="tab" data-id="'+id+'"'+(state.tab===id?' aria-current="page"':'')+'>'+label+'</button>').join('')+
     '</nav><a class="logout" href="/cdn-cgi/access/logout">Abmelden</a></div></header><main><div id="message" role="status" class="'+(state.message?'note space '+(state.error?'error':'success'):'hidden')+'">'+esc(state.message)+'</div>'+content+'</main>';
   for(const input of app.querySelectorAll('[name=reviewDays]'))showReviewDue(input);
+  fillPositionList();
 }
 async function loadTab(clear=true) {
   if(clear)notify('');
@@ -627,6 +683,19 @@ app.addEventListener('click',event=>{
     if(action==='undo-correction'&&confirm('Die Korrektur dieser Rechnung zurücknehmen?')){
       await api('/api/packets/'+button.dataset.packet+'/correction/undo','POST');await loadTab(false);notify('Korrektur zurückgenommen.');
     }
+    if(action==='add-position'){
+      const form=button.closest('form');
+      form.querySelector('tbody').insertAdjacentHTML('beforeend',positionRow({},false));
+    }
+    if(action==='remove-position'){const form=button.closest('form');button.closest('tr').remove();positionTotal(form);}
+    if(action==='edit-correction'){
+      const p=state.packets.find(x=>x.id===button.dataset.packet);
+      state.correction={packetId:p.id,lines:correctedPositions(p),total:p.invoice.amount};render();
+    }
+    if(action==='edit-credit'){
+      const p=state.packets.find(x=>x.id===button.dataset.packet), row=p.invoice.credits.find(x=>x.id===id);
+      state.credit={...row,packetId:p.id,replaceId:row.id,total:row.amount};state.creditFiles=[];render();
+    }
     if(action==='credit-discard'){state.credit=null;state.creditFiles=[];render();}
     if(action==='void-credit'&&confirm('Diese Gutschrift stornieren? Der offene Betrag und die Kumulierung gelten dann wieder ohne sie.')){
       await api('/api/packets/'+button.dataset.packet+'/credits/void','POST',{id});await loadTab(false);notify('Gutschrift storniert.');
@@ -736,7 +805,7 @@ app.addEventListener('input',event=>{
   if(el.dataset.period)state.periods[el.dataset.project]={...state.periods[el.dataset.project],[el.dataset.period]:el.value};
   if(el.matches('[data-field]'))showTotals();
   if(el.name==='reviewDays')showReviewDue(el);
-  if(el.name==='q'){
+  if(el.name==='q'&&!el.closest('[data-position]')){
     const position=el.selectionStart;
     state.search=el.value;state.selected.clear();render();
     const input=document.querySelector('input[name=q]');
@@ -765,34 +834,22 @@ app.addEventListener('submit',event=>{
     if(tab==='correction-read'){
       const id=form.dataset.packet, pending=state.correction?.packetId===id?state.correction:null, upload=new FormData();
       const file=form.elements.files.files[0]??pending?.file;
-      upload.append('files',file);upload.append('total',data.total);
-      if(pending){
-        const value=(row,name)=>row.querySelector('[name='+name+']').value;
-        const lines=[...form.querySelectorAll('[data-correction-line]')].map(row=>({quantity:Number(value(row,'q').replace(',','.')),price:euroCents(value(row,'p'))}));
-        if(lines.some(line=>line.price===null||!Number.isFinite(line.quantity)))throw new Error('Bitte Mengen und Einzelpreise prüfen.');
-        upload.append('lines',JSON.stringify(lines));
-      }
+      if(file)upload.append('files',file);upload.append('total',data.total);
+      if(pending)upload.append('lines',JSON.stringify(readPositions(form)));
       notify(pending?'Korrektur wird gespeichert …':'Rechnung wird gelesen …');
       const result=await api('/api/packets/'+id+'/correction','POST',upload);
       if(result.applied){state.correction=null;applyPacket(result.packet);notify('Rechnung korrigiert, die Zahlen im Projekt sind angepasst.');}
-      else{state.correction={...result,packetId:id,file};render();notify('Die Summe passt noch nicht. Bitte die Positionen prüfen.',true);}
+      else{state.correction={...result,packetId:id,file};render();notify('Bitte die gelesenen Positionen prüfen und übernehmen.');}
     }
     if(tab==='credit-read'){
       const files=[...form.elements.files.files], upload=new FormData();
       files.forEach(file=>upload.append('files',file));
       notify('Gutschrift wird gelesen …');
-      const read=await api('/api/credits/read','POST',upload), found=state.packets.filter(x=>x.status==='billed'&&!x.mergedInto&&x.invoice?.reference===read.reference), invoiced=found.length===1?found[0]:null, packetId=invoiced?.id;
-      const known=new Set(invoiced?invoiceLines(invoiced).map(l=>l.number):[]);
-      const exact=read.number&&read.date&&read.total>0&&read.lines.length&&read.lines.every(l=>known.has(l.number))&&Math.abs(read.lines.reduce((n,l)=>n+Math.round(l.quantity*l.price),0)-read.total)<=read.lines.length;
-      if(packetId&&exact){
-        await postCredit({packetId,number:read.number,date:read.date,amount:amountInput(read.total),note:data.note||'Automatisch eingelesen'},read.lines,files);
-        notify('Gutschrift '+read.number+' gebucht, die Zahlen im Projekt sind korrigiert.');
-      } else {state.credit={...read,note:data.note};state.creditFiles=files;render();notify('Bitte die gelesenen Werte prüfen, bevor die Gutschrift gebucht wird.');}
+      const read=await api('/api/credits/read','POST',upload);
+      state.credit={...read,note:data.note};state.creditFiles=files;render();notify('Bitte die gelesenen Werte prüfen, bevor die Gutschrift gebucht wird.');
     }
     if(tab==='credit-save'){
-      const value=(row,name)=>row.querySelector('[name='+name+']').value;
-      const lines=[...form.querySelectorAll('[data-credit-line]')].map(row=>({number:value(row,'n'),description:value(row,'d'),unit:value(row,'u'),quantity:Number(value(row,'q').replace(',','.')),price:euroCents(value(row,'p'))}));
-      if(lines.some(line=>line.price===null||!Number.isFinite(line.quantity)))throw new Error('Bitte Mengen und Einzelpreise prüfen.');
+      const lines=readPositions(form);
       await postCredit(data,lines,state.creditFiles);notify('Gutschrift gebucht.');
     }
     if(tab==='forward')await status(p,'forward',data);

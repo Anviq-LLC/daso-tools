@@ -189,3 +189,24 @@ test('Mitarbeiterübersicht trennt Arbeitszeit und Anfahrt und verwendet echte A
   assert.deepEqual(row.warnings, []);
   assert.equal(row.metrics.revenue, computeMonth(base({ days: { r1: days } })).rows[0].metrics.revenue);
 });
+
+test('Urlaub, Krank und unbezahlt zählen am Wochenende und an Feiertagen nicht', () => {
+  const day = (d: string, assignment_type: string) => computeDay('r1', d,
+    [{ resource_id: 'r1', project_id: null, day: d, assignment_type }], [], [], new Set());
+  const [row] = computeMonth(base({ month: '2026-11', days: { r1: [
+    day('2026-11-06', 'vacation'), day('2026-11-07', 'vacation'), day('2026-11-08', 'vacation'),
+    day('2026-11-07', 'sick'), day('2026-11-08', 'unpaid'), day('2026-11-09', 'sick')] } })).rows;
+  assert.deepEqual(row.payrollAbsences, { vacation: 1, unpaid: 0, sick: 1 });
+});
+
+test('Arbeit zählt ab 6:45 Uhr, höchstens 10 h, Anfahrt bleibt unverändert', () => {
+  const punch = (project_id: string | null, started: string, ended: string, end_location?: string) =>
+    ({ resource_id: 'r1', project_id, started, ended, pause: 0, end_location });
+  const early = computeDay('r1', '2026-12-16', [], [punch(null, '2026-12-16T04:00:00Z', '2026-12-16T05:00:00Z'),
+    punch('p', '2026-12-16T05:00:00Z', '2026-12-16T14:45:00Z')], [], new Set());
+  assert.equal(early.workMinutes, 9 * 60);
+  assert.equal(early.travelMinutes, 60);
+  const long = computeDay('r1', '2026-12-16', [], [punch('p', '2026-12-16T06:00:00Z', '2026-12-16T18:00:00Z', '{"auto":true}')], [], new Set());
+  assert.equal(long.workMinutes, 600);
+  assert.deepEqual(long.warnings, ['Nicht ausgestempelt, automatisch mit 8 h beendet', 'Arbeitszeit auf 10 h begrenzt']);
+});

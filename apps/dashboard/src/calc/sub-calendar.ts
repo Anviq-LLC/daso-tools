@@ -1,3 +1,4 @@
+import { billingRank, type Billing } from './billing.ts';
 import type { SubFact } from './extract.ts';
 import { projectWeek } from './project-dashboard.ts';
 import { perHead } from './rules.ts';
@@ -5,7 +6,7 @@ import { perHead } from './rules.ts';
 type Basis = NonNullable<SubFact['basis']>;
 export type SubCalendarDay = {
   firm:string; projectId:string; project:string; team:string; day:string; basis:Basis;
-  revenue:number; cost:number|null; heads:number|null; estimated:boolean;
+  revenue:number; cost:number|null; heads:number|null; estimated:boolean; billing?:Billing;
 };
 
 function grouped<T>(rows:T[],key:(row:T)=>string){
@@ -22,14 +23,15 @@ function grouped<T>(rows:T[],key:(row:T)=>string){
 const sum=(values:number[])=>values.reduce((total,value)=>total+value,0);
 const deploymentKey=(row:SubCalendarDay)=>JSON.stringify([row.day,row.projectId,row.team]);
 
-export function subCalendarDays(facts:SubFact[],year:string){
+export function subCalendarDays(facts:SubFact[],year:string,billing?:Map<string,Billing>|null){
   const rows=facts.filter(row=>row.binding&&row.day.startsWith(year+'-'));
   return [...grouped(rows,row=>JSON.stringify([row.firm,row.projectId,row.team,row.day,row.basis??'performance'])).values()]
     .map((group):SubCalendarDay=>{
       const row=group[0];
+      const state=billing?billingRank[Math.min(...group.map(item=>billingRank.indexOf(billing.get(item.reportId)??'written')))]:undefined;
       return {firm:row.firm,projectId:row.projectId,project:row.label,team:row.team,day:row.day,basis:row.basis??'performance',
         revenue:sum(group.map(item=>item.customer)),cost:group.some(item=>item.cost===null)?null:sum(group.map(item=>item.cost??0)),
-        heads:Math.max(...group.map(item=>item.heads??0))||null,estimated:group.some(item=>item.estimated)};
+        heads:Math.max(...group.map(item=>item.heads??0))||null,estimated:group.some(item=>item.estimated),...(state&&{billing:state})};
     }).sort((a,b)=>a.day.localeCompare(b.day));
 }
 

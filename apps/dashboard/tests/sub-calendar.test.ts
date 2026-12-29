@@ -53,3 +53,10 @@ test('Eigenständige Stundenzettel und verknüpfter Mehraufwand bleiben getrennt
     ['hourly',1,480,40000,20000],['performance',1,480,40000,0],
   ]);
 });
+
+test('a sub day shows its least advanced Aufmaß',()=>{
+  const base:SubFact={firm:'Alpha',team:'A',projectId:'p',label:'Halle',day:'2026-11-02',reportId:'a',
+    customer:1,cost:0,heads:1,minutes:null,binding:true,estimated:false,basis:'performance'};
+  const [day]=subCalendarDays([base,{...base,reportId:'b'}],'2026',new Map([['a','paid'],['b','sent']]));
+  assert.equal(day.billing,'sent');
+});

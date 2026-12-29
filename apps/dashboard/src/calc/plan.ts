@@ -1,4 +1,6 @@
 // Hours and absences from the Montageplanung tables, bucketed on Europe/Berlin days.
+import { countFromEarliest } from './stamp.ts';
+import { holidaysRP } from './holidays.ts';
 export type Punch = { resource_id: string; project_id: string | null; started: string; ended: string | null; pause: number | null };
 export type Assignment = { resource_id: string; project_id: string | null; day: string; assignment_type: string; count?: number | null };
 export type HoursFact = { day: string; resourceId: string; projectId: string; minutes: number; travel: boolean; open: boolean };
@@ -23,7 +25,8 @@ export const berlinDay = (iso: string) => fmt.format(new Date(iso));
 // A shift over midnight is counted on its start day; the source has no split either.
 export function hoursFacts(punches: Punch[], month: string|null): HoursFact[] {
   const out: HoursFact[] = [];
-  for (const p of punches) {
+  for (const stamped of punches) {
+    const p = stamped.project_id ? countFromEarliest(stamped) : stamped;
     const day = berlinDay(p.started);
     if (month!==null&&!day.startsWith(month)) continue;
     const open = !p.ended;
@@ -43,6 +46,8 @@ export function absenceFacts(rows: Assignment[], month: string|null): AbsenceFac
   for (const list of byKey.values()) {
     const away = list.find((a) => a.assignment_type in ABSENCE_KINDS);
     if (!away) continue;
+    const weekday = new Date(away.day + 'T12:00:00Z').getUTCDay();
+    if (weekday % 6 === 0 || holidaysRP(+away.day.slice(0, 4))[away.day]) continue;
     out.push({ day: away.day, resourceId: away.resource_id, kind: away.assignment_type, review: list.some((a) => a.project_id && a.assignment_type === 'project') });
   }
   return out;

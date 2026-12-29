@@ -83,3 +83,12 @@ test('dayInfo ignores open punches and other employees', () => {
   );
   assert.equal(info.workHours, '');
 });
+
+test('site time counts from 06:45 and a forgotten punch ends after 8 h', async () => {
+  const { dayInfo, autoEnd, forgotten } = await import('../lib/hours');
+  const punch = { resource_id: 'r', project_id: 'p', started: '2026-12-16T05:00:00.000Z', ended: '2026-12-16T14:45:00.000Z', pause: 0 };
+  assert.equal(dayInfo([], [punch], 'r', '2026-12-16').workHours, '9.00');
+  assert.equal(autoEnd(punch.started), '2026-12-16T13:45:00.000Z');
+  assert.equal(forgotten(punch.started, Date.parse('2026-12-16T16:59:00Z')), false);
+  assert.equal(forgotten(punch.started, Date.parse('2026-12-16T17:00:00Z')), true);
+});

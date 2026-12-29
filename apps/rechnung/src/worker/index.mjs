@@ -3,7 +3,7 @@ import {bundleIssue,reportSelectionBundle} from '../../../aufmass/lib/linked-ext
 import {COMPANY_ID,defaultCompany} from '../../../aufmass/lib/company.ts';
 import {accessEmail,allowed} from './auth.mjs';
 import {addressList,aggregate,clientLines,creditLines,customerEmailBody,isCreditPosition,downloadName,euro,imapMailbox,invoiceLines,invoiceSpan,measurementFilename,measurementSubject,rangeFor,safeFilename,sum,today,validAddress,weekLabel,weekOf,weekStart} from '../calc/model.mjs';
-import {displayReport,filesFor,projectsFor,reportsFor,reportsThrough,similarSheets,sources} from './source.mjs';
+import {positionsFor,displayReport,filesFor,projectsFor,reportsFor,reportsThrough,similarSheets,sources} from './source.mjs';
 import {entryLabels,euroCents,invoiceAccount} from '../calc/invoice-account.mjs';
 import {dunningFresh,dunningRules,dunningTexts,fillText,letterDeadline,stageLabels} from '../calc/dunning.mjs';
 import {buildOpenItems} from '../calc/open-items.mjs';
@@ -661,6 +661,9 @@ async function fileObject(env,meta,download) {
   return documentResponse(object.body,meta.name,meta.type||'application/pdf',download);
 }
 const ocrLimit=14_000_000;
+// The sum of a position can be set by hand, for example when only part of its price was cut.
+const rowValue=row=>Number.isSafeInteger(row.value)?row.value:Math.round(row.quantity*row.price);
+const validRow=row=>Number.isFinite(row.quantity)&&row.quantity>=0&&Number.isSafeInteger(row.price)&&row.price>=0&&(row.value===undefined||Number.isSafeInteger(row.value)&&row.value>=0);
 // A credit note is read by the AI, checked by a person and only then booked: it lowers the open amount and the cumulated quantities.
 async function readCreditFiles(env,files) {
   const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
@@ -674,47 +677,56 @@ async function readCreditFiles(env,files) {
   const first=results.find(row=>row.number)??results[0];
   const lines=results.flatMap(row=>row.lines??[]).filter(line=>Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)&&isCreditPosition(line)).slice(0,300)
     .map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Math.abs(line.quantity),price:Math.abs(line.price)}));
-  return {number:t(first.number,60),date:/^\d{4}-\d{2}-\d{2}$/.test(first.date)?first.date:'',reference:t(first.reference,60).replace(/^(RE|Rechnung)\s*/i,''),
+  return {number:t(first.number,60),date:/^\d{4}-\d{2}-\d{2}$/.test(first.date)?first.date:'',reference:t(first.reference,60).replace(/^(RE|Rechnung)\s+/i,''),
     total:Number.isSafeInteger(first.total)?Math.abs(first.total):null,lines,summary:t(results.map(row=>row.summary).filter(Boolean).join(' '),1500)};
 }
 async function saveCredit(env,request,actor) {
   const form=await request.formData(), packet=await record(env,t(form.get('packetId'),60));
   requireThat(packet?.status==='billed'&&packet.invoice&&!packet.mergedInto,'Bitte die Rechnung auswählen, zu der die Gutschrift gehört.',409);
+  const credits=packet.invoice.credits??=[], replaceId=t(form.get('replaceId'),60);
+  const replaced=replaceId?credits.find(row=>row.id===replaceId&&!row.voidedAt):null;
+  requireThat(!replaceId||replaced,'Diese Gutschrift wurde inzwischen geändert.',409);
   const files=form.getAll('files');
-  checkUploads(files,{max:5});
+  if(files.length||!replaced) checkUploads(files,{max:5});
   const number=t(form.get('number'),60), day=optionalDate(form.get('date'),'Gutschriftsdatum'), amount=euroCents(form.get('amount')), note=t(form.get('note'),500);
   requireThat(number&&day,'Bitte Gutschriftnummer und Datum eingeben.');
   requireThat(Number.isSafeInteger(amount)&&amount>0,'Bitte den Gutschriftsbetrag in Euro eingeben.');
   let lines;
   try {lines=JSON.parse(String(form.get('lines')||'[]'));} catch {lines=null;}
   requireThat(Array.isArray(lines)&&lines.length<=300,'Die Positionen sind ungültig.');
-  lines=lines.map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Number(line.quantity),price:Number(line.price)}));
-  requireThat(lines.every(line=>line.number&&line.quantity>0&&Number.isFinite(line.quantity)&&Number.isSafeInteger(line.price)&&line.price>=0),'Jede Position braucht Nummer, Menge und Einzelpreis.');
+  lines=lines.map(line=>({number:t(line.number,40),description:t(line.description,300),unit:t(line.unit,20),quantity:Number(line.quantity),price:Number(line.price),value:line.value}));
+  requireThat(lines.every(line=>line.number&&validRow(line)&&(line.quantity>0||line.value>0)),'Jede Position braucht Nummer, Menge und Einzelpreis.');
   // Unit and wording come from the invoiced position, so the cumulation nets against the same row.
   const invoiced=new Map(invoiceLines(packet).map(line=>[line.number,line]));
-  lines=lines.map(line=>({...line,unit:invoiced.get(line.number)?.unit??line.unit,description:invoiced.get(line.number)?.description??line.description,value:Math.round(line.quantity*line.price)}));
+  lines=lines.map(line=>({...line,unit:invoiced.get(line.number)?.unit??line.unit,description:invoiced.get(line.number)?.description??line.description,value:rowValue(line)}));
   requireThat(!lines.length||Math.abs(sum(lines)-amount)<=lines.length,'Die Positionen ergeben '+euro(sum(lines))+', die Gutschrift lautet auf '+euro(amount)+'. Bitte angleichen.',409);
-  const credits=packet.invoice.credits??=[];
-  requireThat(!credits.some(row=>!row.voidedAt&&row.number===number),'Diese Gutschrift ist zu dieser Rechnung schon erfasst.',409);
-  const stored=[];
+  requireThat(!credits.some(row=>!row.voidedAt&&row!==replaced&&row.number===number),'Diese Gutschrift ist zu dieser Rechnung schon erfasst.',409);
+  const stored=files.length?[]:replaced.files;
   for (const file of files) stored.push(await putFile(env,'gutschriften/'+packet.id+'/'+crypto.randomUUID(),file));
+  if(replaced) Object.assign(replaced,{voidedAt:stamp(),voidedBy:actor,replaced:true});
   credits.push({id:crypto.randomUUID(),number,date:day,amount,note,lines,files:stored,actor,at:stamp()});
-  event(packet,'Gutschrift erfasst',actor,number+' · '+euro(amount)+(lines.length?' · '+lines.length+' Positionen':'')+(note?' · '+note:''));
+  event(packet,replaced?'Gutschrift bearbeitet':'Gutschrift erfasst',actor,number+' · '+euro(amount)+(lines.length?' · '+lines.length+' Positionen':'')+(note?' · '+note:''));
   return updateBatch(env,packet);
 }
 // Our own corrected invoice is compared with the positions billed so far; the difference feeds the cumulation.
 async function correctInvoice(env,packet,request,actor) {
   requireThat(packet.status==='billed'&&packet.invoice&&!packet.mergedInto,'Bitte zuerst die ausgestellte Rechnung erfassen.',409);
   const form=await request.formData(), files=form.getAll('files'), amount=euroCents(form.get('total'));
-  checkUploads(files,{max:1});
+  if(files.length||!form.get('lines')) checkUploads(files,{max:1});
   requireThat(Number.isSafeInteger(amount)&&amount>0,'Bitte die neue Rechnungssumme netto in Euro eingeben.');
   const before=invoiceLines(packet);
   let after, summary='';
   if(form.get('lines')) {
     let rows;
     try {rows=JSON.parse(String(form.get('lines')));} catch {rows=null;}
-    requireThat(Array.isArray(rows)&&rows.length===before.length&&rows.every(row=>Number.isFinite(row.quantity)&&row.quantity>=0&&Number.isSafeInteger(row.price)&&row.price>=0),'Die Positionen sind ungültig.');
-    after=before.map((line,i)=>({...line,quantity:rows[i].quantity,price:rows[i].price}));
+    requireThat(Array.isArray(rows)&&rows.length>=before.length&&rows.length<=300&&rows.every(validRow),'Die Positionen sind ungültig.');
+    // Rows past the invoiced ones are positions picked from the LV.
+    after=rows.map((row,i)=>{
+      const base=before[i]??{number:t(row.number,40),description:t(row.description,300),unit:t(row.unit,20)};
+      requireThat(base.number,'Jede Position braucht eine Nummer.');
+      const value=rowValue(row);
+      return before[i]&&row.quantity===base.quantity&&row.price===base.price&&(row.value===undefined||value===base.value)?base:{...base,quantity:row.quantity,price:row.price,value};
+    }).filter((line,i)=>i<before.length||line.value>0||line.quantity>0);
   } else {
     requireThat(files[0].size<=ocrLimit,'Der Scan ist für den Lesedienst zu groß (höchstens 14 MB).');
     const vision=await cfg(env,'vision'), key=vision.keys?.[vision.provider];
@@ -726,15 +738,13 @@ async function correctInvoice(env,packet,request,actor) {
     after=before.map((line,i)=>({...line,quantity:Number.isFinite(found.get(i)?.quantity)?found.get(i).quantity:line.quantity,price:Number.isSafeInteger(found.get(i)?.price)?found.get(i).price:line.price}));
     summary=t(read.summary,1500);
   }
-  const changed=after.map((line,i)=>line.quantity!==before[i].quantity||line.price!==before[i].price);
-  after=after.map((line,i)=>changed[i]?{...line,value:Math.round(line.quantity*line.price)}:line);
-  if(Math.abs(sum(after)-amount)>after.length) {
-    requireThat(!form.get('lines'),'Die Positionen ergeben '+euro(sum(after))+', eingegeben ist '+euro(amount)+'. Bitte angleichen.',409);
-    return {applied:false,summary,total:amount,lines:after};
-  }
-  const old=packet.invoice.correction, stored=await putFile(env,'korrekturen/'+packet.id+'/'+crypto.randomUUID(),files[0]);
+  // A scan is only a proposal; nothing is booked before someone has checked the positions.
+  if(!form.get('lines')) return {applied:false,summary,total:amount,lines:after.map((line,i)=>line.quantity===before[i].quantity&&line.price===before[i].price?line:{...line,value:rowValue({quantity:line.quantity,price:line.price})})};
+  const changed=after.map((line,i)=>line!==before[i]);
+  requireThat(Math.abs(sum(after)-amount)<=after.length,'Die Positionen ergeben '+euro(sum(after))+', eingegeben ist '+euro(amount)+'. Bitte angleichen.',409);
+  const old=packet.invoice.correction, stored=files.length?[await putFile(env,'korrekturen/'+packet.id+'/'+crypto.randomUUID(),files[0])]:old?.files??[];
   const previousAmount=old?old.previousAmount:packet.invoice.amount;
-  packet.invoice.correction={at:stamp(),actor,previousAmount,removed:before.filter((_,i)=>changed[i]),added:after.filter((_,i)=>changed[i]),files:[stored]};
+  packet.invoice.correction={at:stamp(),actor,previousAmount,removed:before.filter((_,i)=>changed[i]),added:after.filter((_,i)=>changed[i]),lines:after,files:stored};
   packet.invoice.amount=amount;
   event(packet,'Rechnung korrigiert',actor,euro(amount)+' · '+changed.filter(Boolean).length+' Positionen geändert');
   return {applied:true,packet:publicPacket(await updateBatch(env,packet))};
@@ -899,6 +909,7 @@ async function api(request,env,actor) {
   }
   if (p==='/api/report-marks'&&method==='POST') return markReports(env,await body(),actor);
   if (p==='/api/selection'&&method==='POST') return json(await makeSelection(env,await body()));
+  if (p==='/api/lv'&&method==='GET') return json(await positionsFor(env,t(url.searchParams.get('projectId'),60)));
   if (p==='/api/credits/read'&&method==='POST') {
     const files=(await request.formData()).getAll('files');
     checkUploads(files,{max:5});

@@ -55,7 +55,7 @@ export function databaseSources(env: Env): PayrollSources {
       const [resources, days, punches, projects, records] = await Promise.all([
         employees(),
         planDays({ from: first, to: last }),
-        plan.prepare('SELECT resource_id, project_id, started, ended, pause FROM punches WHERE started >= ? AND started <= ?').bind(punchFrom, punchTo).all<Punch>(),
+        plan.prepare('SELECT resource_id, project_id, started, ended, pause, end_location FROM punches WHERE started >= ? AND started <= ?').bind(punchFrom, punchTo).all<Punch>(),
         plan.prepare('SELECT id, name, foreman_id FROM projects').all<PlanProject>(),
         aufmass.prepare("SELECT id, kind, data FROM records WHERE kind = 'project' OR (kind = 'report' AND json_extract(data, '$.date') <= ? AND COALESCE(json_extract(data, '$.endDate'), json_extract(data, '$.date')) >= ?)").bind(reportTo, reportFrom).all<Record_>(),
       ]);

@@ -147,3 +147,6 @@ tfoot td, tfoot th { border-top: 2px solid var(--line); font-weight: 700; }
 h1 + * { margin-top: 18px; }
 .tab { transition: none; }
 .toolbar + * { margin-top: 18px; }
+
+/* The wide payroll table scrolls with the page, not inside its own box */
+@media (min-width: 900px) { .payroll-page .scroll { overflow: visible; width: max-content; min-width: 100%; } }

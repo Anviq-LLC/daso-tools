@@ -8,7 +8,7 @@ type CalculatedTier = ReturnType<typeof progressiveBonusTiers>[number];
 const tierCalculation = (tier: CalculatedTier) => <>
   <span className="muted">{eur(tier.eligible)} × {tier.rate} % = </span><strong>{eur(tier.cents)}</strong>
 </>;
-
+const BASE_CODES = ['FIX', 'LOHN', 'ZUS_NIGHT', 'ZUS_SUNDAY', 'ZUS_HOLIDAY', 'ABW', 'ANF'];
 
 export function RevenueBonus({ month, row, frozen, onDone }: {
   month: string; row: Row; frozen: boolean; onDone: () => Promise<void>;
@@ -24,7 +24,10 @@ export function RevenueBonus({ month, row, frozen, onDone }: {
   const override = detail?.override;
   const { saturdayRevenue } = row.metrics;
   const saturday = row.lines.find(line => line.code === 'SAM');
-  const other = displayedPay.other - (saturday?.cents ?? 0);
+  const baseLines = row.lines.filter(line => BASE_CODES.includes(line.code));
+  const baseRest = displayedPay.base - baseLines.reduce((n, line) => n + line.cents, 0);
+  const nuBonus = row.lines.filter(line => line.code === 'NU').reduce((n, line) => n + line.cents, 0);
+  const other = displayedPay.other - (saturday?.cents ?? 0) - nuBonus;
   const [amount, setAmount] = useState(correction ? fromCents(correction) : '');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -64,11 +67,17 @@ export function RevenueBonus({ month, row, frozen, onDone }: {
               {grossForecast.wageDays} {grossForecast.wageDays === 1 ? 'offener Arbeitstag' : 'offene Arbeitstage'} × {FORECAST_HOURS_PER_DAY} Std.
             </div>}
           </th><td className="num">{eur(displayedPay.base)}</td></tr>
+          {baseLines.length > 0 && baseLines.map(line => <tr key={line.code}><th scope="row" className="muted">
+            {line.label}{line.note && <span className="bonus-calculation-note"> · {line.note}</span>}
+          </th><td className="num muted">{eur(line.cents)}</td></tr>)}
+          {baseLines.length > 0 && baseRest !== 0 && <tr><th scope="row" className="muted">{grossForecast?.wageDays ? 'Prognose offene Arbeitstage' : 'Manuelle Anpassung'}</th>
+            <td className="num muted">{eur(baseRest)}</td></tr>}
           <tr><th scope="row">Umsatzbonus{grossForecast?.bonusProjected ? ' (Prognose Bonus)' : ''}</th>
             <td className="num">{eur(displayedPay.bonus)}</td></tr>
           {saturday && <tr><th scope="row">Samstagsbonus
             <div className="muted bonus-calculation-note">{saturday.note}</div>
           </th><td className="num">{eur(saturday.cents)}</td></tr>}
+          {nuBonus !== 0 && <tr><th scope="row">NU-Bonus gesamt</th><td className="num">{eur(nuBonus)}</td></tr>}
           <tr><th scope="row">Korrektur Umsatzbonus Vormonat</th><td className="num">
             {frozen ? eur(correction) : <>
               <span className="employee-print-hide"><input aria-label="Korrektur Umsatzbonus Vormonat" className="amt" inputMode="decimal" disabled={saving}

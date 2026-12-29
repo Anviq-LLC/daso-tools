@@ -40,6 +40,9 @@ export function employeeCalendarRows(input:{
     day.minutes=(day.minutes??0)+row.minutes;
     day.hoursSource='stamp';
   }
+  // Stamped days count at most 10 h unless a note gives the reason.
+  const noted=new Set(input.manual.filter(row=>String((typeof row.data==='string'?row.data:JSON.stringify(row.data))).match(/"notes":"[^"]/)).map(row=>row.resource_id+'|'+row.day));
+  for(const [id,days] of people)for(const day of days.values())if(day.minutes!==null&&!noted.has(id+'|'+day.day))day.minutes=Math.min(day.minutes,600);
   for(const row of input.manual){
     if(!resources.has(row.resource_id)||!inPeriod(row.day))continue;
     const entry=readPlanDayEntry(row);

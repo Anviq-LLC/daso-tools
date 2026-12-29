@@ -267,6 +267,8 @@ function EmployeeCalendar({ row, month, days, frozen, onCopy }: {
         {showTravel && <td className="num">{hours(totalTravel)}</td>}
         <td colSpan={2} className="num">{totalSaturday ? 'Regulärer Umsatz' : 'Umsatz'}{replacement ? ' inkl. Ersatz' : ''}</td>
         <td className="num">{eur(totalRevenue + replacement)}</td></tr>
+        {!!replacement && <tr><th scope="row" colSpan={showTravel ? 6 : 4} className="num">Umsatz ohne Ersatz</th>
+          <td className="num">{eur(totalRevenue)}</td></tr>}
         {!!totalSaturday && <tr><th scope="row" colSpan={showTravel ? 6 : 4} className="num">Samstagsumsatz</th>
           <td className="num">{eur(totalSaturday)}</td></tr>}
         {!!totalProjected && <tr><th scope="row" colSpan={showTravel ? 6 : 4} className="num">Prognose Monatsende inkl. Ersatz</th>

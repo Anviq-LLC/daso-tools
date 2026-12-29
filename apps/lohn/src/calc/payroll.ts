@@ -2,6 +2,7 @@
 import type { Row } from './month.ts';
 import { hoursPay } from './bonus.ts';
 import { dow } from '../import/plan.ts';
+import { holidaysRP } from '../../../dashboard/src/calc/holidays.ts';
 
 export type Inputs = Record<string, number>;
 export const ANNUAL_ALLOWANCE_LIMITS = { notfall: 60_000, werkzeugGeld: 80_000 };
@@ -30,7 +31,7 @@ export function payrollAbsenceList(rows: Row[], category: typeof PAYROLL_ABSENCE
       : day.absence === category.legacy);
     const workdays = [...new Set(days.map(({ day }) => day))].filter(day => {
       const weekday = dow(day);
-      return weekday >= 1 && weekday <= 5;
+      return weekday >= 1 && weekday <= 5 && !holidaysRP(+day.slice(0, 4))[day];
     }).sort();
     if (!workdays.length) return [];
     const ranges: { from: string; to: string }[] = [];

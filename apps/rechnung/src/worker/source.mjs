@@ -7,6 +7,9 @@ const ofProject=async(env,kind,projectId)=>parsed(await sources(env).AUFMASS.pre
 
 // Reports marked 0 € Umsatz are internal notes and never reach the Rechnungstool.
 export const reportsFor=async(env,projectId)=>(await ofProject(env,'report',projectId)).filter(report=>!report.noRevenue);
+export const positionsFor=async(env,projectId)=>(await ofProject(env,'position',projectId))
+  .map(row=>({number:String(row.number??''),description:String(row.description??''),unit:String(row.unit??''),price:row.price}))
+  .sort((a,b)=>a.number.localeCompare(b.number,'de',{numeric:true}));
 export const filesFor=(env,projectId)=>ofProject(env,'file',projectId);
 
 export async function reportsThrough(env,end) {

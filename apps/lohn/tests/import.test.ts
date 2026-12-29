@@ -12,11 +12,11 @@ test('punch after midnight Berlin belongs to the Berlin day, summer and winter',
 const punch = (project: string | null, a: string, b: string, pause = 0) => ({ resource_id: 'r1', project_id: project, started: a, ended: b, pause });
 
 test('work day from punches with night minutes in Berlin time', () => {
-  // 05:00-13:00 Berlin (winter): 1 night hour, 7 normal hours
-  const d = computeDay('r1', '2027-01-11', [], [punch('p1', '2027-01-11T04:00:00Z', '2027-01-11T12:00:00Z')], [], new Set());
+  // 03:00-11:00 Berlin (winter): 3 night hours, 5 normal hours
+  const d = computeDay('r1', '2027-01-11', [], [punch('p1', '2027-01-11T02:00:00Z', '2027-01-11T10:00:00Z')], [], new Set());
   assert.equal(d.workMinutes, 480);
-  assert.equal(d.surcharge.night, 60);
-  assert.equal(d.surcharge.normal, 420);
+  assert.equal(d.surcharge.night, 180);
+  assert.equal(d.surcharge.normal, 300);
 });
 
 test('absence day counts 8 h and no meal; entry override wins', () => {
