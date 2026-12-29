@@ -136,9 +136,14 @@ test('NU bonus goes to the foreman by default', () => {
   assert.ok(!/Kostensatz/.test(noRate.warnings.join()));
 });
 
-test('missing holidays warn', () => {
-  const res = computeMonth(base({ settings: DEFAULT_SETTINGS }));
-  assert.match(res.warnings.join(), /Feiertage/);
+test('Feiertage in Rheinland-Pfalz gelten ohne Eintrag, unbezahlter Urlaub bleibt unbezahlt', () => {
+  const day = (assignment_type: string) => computeDay('r1', '2026-12-25',
+    assignment_type ? [{ resource_id: 'r1', project_id: null, day: '2026-12-25', assignment_type }] : [], [], [], new Set());
+  const pay = (assignment_type: string) => computeMonth(base({ month: '2026-12', settings: DEFAULT_SETTINGS,
+    days: { r1: [day(assignment_type)] } })).rows[0].lines.find(line => line.code === 'ABW')?.cents;
+  assert.equal(pay(''), 8 * 2037);
+  assert.equal(pay('vacation'), 8 * 2037);
+  assert.equal(pay('unpaid'), undefined);
 });
 
 test('weekend absence is not paid as a workday', () => {

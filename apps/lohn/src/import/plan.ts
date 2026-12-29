@@ -71,7 +71,7 @@ export type Day = {
   km: number;
   reportAbsence?: PayrollAbsence;
   absent: boolean;
-  holidayLeave?: boolean;
+  unpaidLeave?: boolean;
   halfAbsent: boolean;
   surcharge: { normal: number; night: number; sunday: number; holiday: number };
   warnings: string[];
@@ -90,10 +90,11 @@ export function computeDay(
   const a = assignments.find((x) => x.resource_id === resourceId && x.day === day);
   const planned = a?.assignment_type || '';
   // Leave on a weekend or public holiday is no absence.
-  const free = dow(day) % 6 === 0 || holidays.has(day) || !!holidaysRP(+day.slice(0, 4))[day];
+  // Rheinland-Pfalz holidays always apply, the settings only add further days. A night shift can end in the next year.
+  const year = +day.slice(0, 4);
+  const daysOff = new Set([...holidays, ...Object.keys(holidaysRP(year)), ...Object.keys(holidaysRP(year + 1))]);
+  const free = dow(day) % 6 === 0 || daysOff.has(day);
   const type = free && ABSENT.includes(planned) ? '' : planned;
-  // It is still a paid public holiday, also when none are entered in the settings.
-  const holidayLeave = dow(day) % 6 !== 0 && free && (planned === 'vacation' || planned === 'sick');
   const ps = punches
     .filter((p) => p.resource_id === resourceId && p.ended && berlinDay(p.started) === day)
     .sort((x, y) => x.started.localeCompare(y.started));
@@ -124,7 +125,7 @@ export function computeDay(
   const surcharge = { normal: 0, night: 0, sunday: 0, holiday: 0 };
   if (!away) {
     for (const p of work) {
-      const s = surchargeMinutes(berlin(p.started).local, berlin(p.ended!).local, holidays);
+      const s = surchargeMinutes(berlin(p.started).local, berlin(p.ended!).local, daysOff);
       const total = s.normal + s.night + s.sunday + s.holiday;
       const net = Math.max(0, total - (p.pause || 0));
       // The pause is taken out of normal time first so surcharge minutes are never invented.
@@ -149,7 +150,7 @@ export function computeDay(
   const stampCheckDue = day < now.day || (day === now.day && now.time >= '20:00');
   if (stampCheckDue) {
     const open = punches.some(p => p.resource_id === resourceId && !p.ended && berlinDay(p.started) === day);
-    const plannedWork = (plannedOffice || (type === 'project' && !!a?.project_id)) && !holidays.has(day);
+    const plannedWork = (plannedOffice || (type === 'project' && !!a?.project_id)) && !daysOff.has(day);
     if (open) warnings.push('Offene Stempelung');
     else if (!away && !work.length && (plannedWork || workHours > 0)) {
       warnings.push(plannedWork ? 'Keine Stempelung für den geplanten Einsatz' : 'Keine Arbeitsstempelung');
@@ -161,7 +162,7 @@ export function computeDay(
     workMinutes: Math.round(workHours * 60), travelMinutes: Math.round(travelHours * 60),
     mealCents: Math.round(meal * 100), km: num(entry.kmOut) + num(entry.kmBack),
     reportAbsence: reportAbsence(type, entry.site),
-    absent: away, holidayLeave, halfAbsent: false, surcharge, warnings, stampCheckDue,
+    absent: away, unpaidLeave: planned === 'unpaid', halfAbsent: false, surcharge, warnings, stampCheckDue,
   };
 }
 

@@ -146,7 +146,8 @@ export function SettingsPage() {
         <fieldset><legend>Halbe Arbeitstage (Urlaub zählt 0,5)</legend>
           <textarea aria-label="Halbe Arbeitstage" rows={3} value={halfDays} onChange={(e) => setHalfDays(e.target.value)} placeholder="12-24" />
         </fieldset>
-        <fieldset><legend>Feiertage</legend>
+        <fieldset><legend>Zusätzliche freie Tage</legend>
+          <p className="muted">Die Feiertage in Rheinland-Pfalz gelten automatisch.</p>
           <textarea aria-label="Feiertage" rows={12} value={holidays} onChange={(e) => setHolidays(e.target.value)} placeholder="2027-01-01" />
         </fieldset>
       </div>
