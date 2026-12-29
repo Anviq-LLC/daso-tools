@@ -218,6 +218,8 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     assert.equal(issued.status,'billed');
     assert.equal(issued.invoice.amount,8211);
     assert.equal(euroCents('3,01'),301);
+    assert.equal(euroCents('7.475,00'),747500);
+    assert.equal(euroCents('1.000'),null);
     assert.equal(euroCents('3,010'),null);
     const book=(type,amount,note='',id=crypto.randomUUID())=>get(base+'/payments','POST',{action:'book',type,amount,note,id,date:'2026-11-21'});
     const reference=crypto.randomUUID();

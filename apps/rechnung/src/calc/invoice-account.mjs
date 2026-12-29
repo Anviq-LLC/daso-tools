@@ -1,7 +1,8 @@
 export const entryLabels={payment:'Zahlungseingang',discount:'Skonto',retention:'Sicherheitseinbehalt',release:'Auszahlung Sicherheit',shortfall:'Fehlbetrag gemeldet'};
 
 export function euroCents(value) {
-  const text=String(value??'').trim();
+  // German thousands dots are fine when the cents are written with a comma.
+  const text=String(value??'').trim().replace(/^\d{1,3}(\.\d{3})+(?=,)/,whole=>whole.replaceAll('.',''));
   if(!/^\d{1,10}([.,]\d{1,2})?$/.test(text)) return null;
   const [whole,fraction='']=text.split(/[.,]/);
   return Number(whole)*100+Number(fraction.padEnd(2,'0'));
