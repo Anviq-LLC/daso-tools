@@ -14,9 +14,9 @@ test('each Aufmaß gets the state of its packet, merged ones that of the leading
     batch('lead', 'billed', { invoice: invoice(true), includes: [] }),
     batch('member', 'billed', { mergedInto: 'lead', originalLines: [line] }),
     batch('clean', 'billed', { invoice: invoice(true) }),
-  ], ['draft', 'open', 'lead', 'member', 'clean'].map((id) => ({ report_id: 'r-' + id, batch_id: id })), [{ report_id: 'marked' }]);
+  ], ['draft', 'open', 'lead', 'member', 'clean'].map((id) => ({ report_id: 'r-' + id, batch_id: id })), [{ report_id: 'marked', state: 'sent' }, { report_id: 'marked-billed', state: 'billed' }]);
   assert.deepEqual(Object.fromEntries(states), {
-    'r-draft': 'written', 'r-open': 'sent', 'r-lead': 'corrected', 'r-member': 'corrected', 'r-clean': 'paid', marked: 'sent',
+    'r-draft': 'written', 'r-open': 'invoiced', 'r-lead': 'corrected', 'r-member': 'corrected', 'r-clean': 'paid', marked: 'sent', 'marked-billed': 'invoiced',
   });
 });
 

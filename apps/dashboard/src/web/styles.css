@@ -82,6 +82,7 @@ svg text { fill: var(--muted); font-size: 10px; }
 .bill { display: inline-block; color: var(--ink); padding: 1px 5px; border-radius: 5px; white-space: nowrap; }
 .bill.written { background: rgb(255 196 0 / .6); }
 .bill.sent { background: rgb(46 170 90 / .45); }
+.bill.invoiced { background: rgb(150 90 230 / .45); }
 .bill.paid { background: rgb(0 190 200 / .45); }
 .bill.corrected { background: rgb(60 120 240 / .45); }
 .clock::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; }

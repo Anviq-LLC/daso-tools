@@ -26,7 +26,7 @@ export async function billingByReport(env: Env) {
     const [batches, links, marks] = await Promise.all([
       db.prepare('SELECT id, state, data FROM batches').all<BatchRow>(),
       db.prepare('SELECT report_id, batch_id FROM batch_reports').all<{ report_id: string; batch_id: string }>(),
-      db.prepare('SELECT report_id FROM report_marks').all<{ report_id: string }>(),
+      db.prepare('SELECT report_id, state FROM report_marks').all<{ report_id: string; state: string }>(),
     ]);
     return reportBillings(batches.results, links.results, marks.results);
   } catch (error) {
