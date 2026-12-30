@@ -122,3 +122,13 @@ test('public holidays are not working days', () => {
   assert.deepEqual(workdays('2026-06-03', '2026-06-05'), ['2026-06-03', '2026-06-05']);
   assert.deepEqual(workdays('2026-12-25', '2026-12-25'), []);
 });
+
+test('the calendar shows stamped hours to admins, and to colleagues only their own', async () => {
+  await db.prepare("INSERT INTO punches (id, employee_id, started, ended, pause, report) VALUES ('c1', 'anna', '2027-03-01T07:00:00.000Z', '2027-03-01T15:00:00.000Z', 30, 'Angebote'), ('c2', 'berta', '2027-03-01T08:00:00.000Z', '2027-03-01T12:00:00.000Z', 0, 'Ablage')").run();
+  const times = async (who) => (await call(who, 'GET', '/api/calendar?month=2027-03')).body.times;
+  const all = await times('boss@example.test');
+  assert.equal(all.anna['2027-03-01'].minutes, 450);
+  assert.deepEqual(all.berta['2027-03-01'].notes, ['09:00 bis 13:00: Ablage']);
+  assert.deepEqual(Object.keys(await times('anna@example.test')), ['anna']);
+});
+
