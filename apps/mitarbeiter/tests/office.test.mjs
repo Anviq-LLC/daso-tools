@@ -4,7 +4,17 @@ import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { as, accessBindings } from './access.mjs';
-import { cleanVacation, cleanAbsence, cleanPause, workdays } from '../src/office.js';
+import { cleanVacation, cleanAbsence, cleanPause, punchDays, workdays } from '../src/office.js';
+
+test('stamped time is summed per Berlin day with the reports', () => {
+  const punch = (started, ended, pause, report) => ({ employee_id: 'e', started, ended, pause, report });
+  const day = punchDays([
+    punch('2026-11-01T23:30:00.000Z', '2026-11-02T03:30:00.000Z', 30, 'Angebote'),
+    punch('2026-11-02T07:00:00.000Z', null, null, ''),
+  ]).e['2026-11-02'];
+  assert.equal(day.minutes, 210);
+  assert.deepEqual(day.notes, ['00:30 bis 04:30, Pause 30 Min.: Angebote', '08:00 bis läuft']);
+});
 
 test('office rules: days, pauses and vacation requests are validated', () => {
   assert.deepEqual(workdays('2026-11-06', '2026-11-10'), ['2026-11-06', '2026-11-09', '2026-11-10']);

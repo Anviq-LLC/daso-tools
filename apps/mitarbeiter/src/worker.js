@@ -4,7 +4,7 @@ import { ACCESS_LABEL, cleanAccessRole, findLogin, roleGuard } from './roles.js'
 import { APPS, ROLES, cleanGrant, groupGrants, matchRole } from './app-access.js';
 import { changeEmail, listAccess, syncSignIn } from './cf-access.js';
 import { open as unseal, seal } from './secret.js';
-import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
+import { isOfficeRole, cleanAbsence, cleanPause, cleanVacation, punchDays, workdays, validDay, TYPES, SELF_TYPES } from './office.js';
 
 const json = (v, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
 const fail = (message, status = 400) => json({ error: message }, status);
@@ -98,7 +98,10 @@ async function handle(env, who, request, path, url) {
       const full = who.admin || r.employee_id === who.me?.id;
       (days[r.employee_id] ||= {})[r.day] = full ? { type: r.type, label: r.label } : { type: 'away', label: '' };
     }
-    return json({ month, employees: people.map((p) => ({ id: p.id, name: p.name })), days });
+    // Hours and reports follow the rule of the time list: admins see everyone, others only themselves.
+    const punches = (await env.DB.prepare('SELECT employee_id, started, ended, pause, report FROM punches WHERE started >= ? AND started < ? ORDER BY started').bind(month + '-01', monthEnd(month)).all()).results
+      .filter((r) => ids.has(r.employee_id) && (who.admin || r.employee_id === who.me?.id));
+    return json({ month, employees: people.map((p) => ({ id: p.id, name: p.name })), days, times: punchDays(punches) });
   }
 
   if (get && path === '/api/vacation') {

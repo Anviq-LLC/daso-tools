@@ -38,6 +38,23 @@ export function cleanAbsence(v, allowed) {
   return { day: v.day, type, label: type === 'other' ? label : '' };
 }
 
+const berlinDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' });
+const berlinTime = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
+
+// Stamped hours and reports per person and day, for the office calendar. A running entry adds no hours yet.
+export function punchDays(rows) {
+  const out = {};
+  for (const p of rows) {
+    const day = berlinDay.format(new Date(p.started));
+    const cell = ((out[p.employee_id] ||= {})[day] ||= { minutes: 0, notes: [] });
+    const pause = Number(p.pause) || 0;
+    if (p.ended) cell.minutes += Math.max(0, Math.round((Date.parse(p.ended) - Date.parse(p.started)) / 60000) - pause);
+    cell.notes.push(berlinTime.format(new Date(p.started)) + ' bis ' + (p.ended ? berlinTime.format(new Date(p.ended)) : 'läuft') +
+      (pause ? ', Pause ' + pause + ' Min.' : '') + (p.report ? ': ' + p.report : ''));
+  }
+  return out;
+}
+
 // Pause in minutes; it can never be longer than the shift itself.
 export function cleanPause(pause, started, ended) {
   if (pause === null || pause === undefined || pause === '') return null;

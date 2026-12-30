@@ -102,14 +102,18 @@ async function viewCalendar() {
   const cell = (e, d) => {
     const a = cal.days[e.id]?.[d];
     const wd = new Date(d).getUTCDay();
-    const text = !a ? '' : a.type === 'away' ? '•' : a.type === 'other' ? (a.label || '?').slice(0, 4) : SHORT[a.type];
-    return h('td', { title: a ? (a.type === 'away' ? 'abwesend' : (TYPE_LABEL[a.type] || '') + (a.label ? ': ' + a.label : '')) : '', style: `padding:8px 5px;text-align:center;${wd === 0 || wd === 6 ? 'background:#fafbfe;' : ''}${a ? 'background:var(--soft);color:var(--accent);font-weight:600' : ''}` }, text);
+    const mark = !a ? '' : a.type === 'away' ? '•' : a.type === 'other' ? (a.label || '?').slice(0, 4) : SHORT[a.type];
+    const time = cal.times[e.id]?.[d];
+    const hours = !time ? '' : time.minutes ? (time.minutes / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '…';
+    const title = [a ? (a.type === 'away' ? 'abwesend' : (TYPE_LABEL[a.type] || '') + (a.label ? ': ' + a.label : '')) : '', ...(time?.notes || [])].filter(Boolean).join('\n');
+    const text = [mark, hours].filter(Boolean).join(' ');
+    return h('td', { title, style: `padding:8px 5px;text-align:center;${wd === 0 || wd === 6 ? 'background:#fafbfe;' : ''}${a ? 'background:var(--soft);color:var(--accent);font-weight:600' : ''}` }, text);
   };
   return [
     monthNav(),
     card('Bürokalender',
       table(['Mitarbeiter', ...days.map((d) => d.slice(8))], cal.employees.map((e) => h('tr', {}, h('td', {}, e.name), days.map((d) => cell(e, d)))), 'Noch keine Büromitarbeiter. Die Funktion muss „Büro“ enthalten.'),
-      pad(h('p', { class: 'muted', style: 'margin:0' }, 'K = krank, U = Urlaub, UU = unbezahlter Urlaub, HO = Homeoffice. Kollegen sehen nur „•“ (abwesend), nie den Grund.'))),
+      pad(h('p', { class: 'muted', style: 'margin:0' }, 'Zahlen = gestempelte Stunden, mit der Maus darüber erscheinen Zeiten und Bericht. K = krank, U = Urlaub, UU = unbezahlter Urlaub, HO = Homeoffice. Kollegen sehen nur „•“ (abwesend), nie den Grund.'))),
     card('Eintrag setzen',
       h('div', { class: 'formgrid', style: 'padding:18px 21px;align-items:end' },
         admin ? field('Mitarbeiter', emp) : null, field('Tag', day), field('Art', type), field('Bezeichnung (bei „Sonstiges“)', label),
