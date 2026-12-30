@@ -94,13 +94,16 @@ export async function readReplies({open,settings,password,batches}) {
       found.push({uid,batch,id,date:mail.date,sender,subject,text,references,folder:folders.returned});
     }
     // Delivery and read confirmations are kept as evidence below the project folder.
-    for (const proof of proofs) {
+    for (const proof of proofs) try {
       const {sent}=projectFolders(base,sep,proof.project), folder=sent+sep+'Bestätigungen';
       if (!targets.has(folder)) {await imap.ensure(sent);await imap.ensure(folder);targets.set(folder,true);}
       await imap.select(folder,true);
       const copied=(await imap.search('HEADER Message-ID '+JSON.stringify(proof.id))).length>0;
       await imap.select(base,true);
       if (!copied) await imap.copy(proof.uid,folder);
+    } catch {
+      // Filing is retried on the next run and must not hold back customer replies.
+      await imap.select(base,true);
     }
     for (const item of found) {
       await imap.select(item.folder,true);

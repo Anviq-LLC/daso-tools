@@ -845,6 +845,8 @@ async function saveMail(env,input,name='mail') {
   const previous=await cfg(env,name), next=mailSettings(input), password=String(input.password??'');
   if (password) next.passwordSealed=await seal(env,password).catch(error=>{throw serviceError(error);});
   else if (previous.passwordSealed) next.passwordSealed=previous.passwordSealed;
+  // A half-filled invoice mailbox would block every invoice and dunning letter.
+  requireThat(name!=='invoiceMail'||nativeMail(next),'Bitte SMTP-Server und Passwort für das Rechnungspostfach eingeben.');
   await setCfg(env,name,next);
 }
 async function saveVision(env,input) {

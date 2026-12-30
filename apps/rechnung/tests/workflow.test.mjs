@@ -71,7 +71,7 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     INSERT INTO users VALUES ('ober@example.test','person-1','obermonteur'),('konto@example.test',NULL,'buchhaltung');`);
   const staff=open(`CREATE TABLE app_access (email TEXT, app TEXT, role TEXT);
     INSERT INTO app_access VALUES ('buero@example.test','rechnung',''),('monti@example.test','portal','');`);
-  const objects=new Map(),env={DEV_IDENTITY:'1',DEV_EMAIL:'buero@example.test',MAIL_BRIDGE_URL:'https://mail.example.test',MAIL_BRIDGE_TOKEN:'test-only',
+  const objects=new Map(),env={DEV_IDENTITY:'1',DEV_EMAIL:'buero@example.test',MAIL_BRIDGE_URL:'https://mail.example.test',MAIL_BRIDGE_TOKEN:'test-only',ENCRYPTION_KEY:'test-only-key-0123456789',
     DB:d1(db),AUFMASS:d1(aufmass),PLAN:d1(plan),MA_DB:d1(staff),AUF_BUCKET:{async get(key){return key==='a/f1'?{body:'bild'}:null;}},BUCKET:{
     async put(key,value){objects.set(key,await new Response(value).arrayBuffer());},async get(key){return objects.has(key)?{body:objects.get(key),arrayBuffer:async()=>objects.get(key)}:null;},
     async delete(key){objects.delete(key);}
@@ -162,6 +162,22 @@ test('Worker Ablauf mit PDF, manuellem Kundenrücklauf und bearbeiteter Rechnung
     await saveMail('Archiv.Aufmaße');
     await get('/api/inbox','POST');
     assert.equal(inboxRequest.mail.imapFolder,'Archiv.Aufmaße');
+    const invoiceBox=mail=>req('/api/settings','PUT',{kind:'invoiceMail',mail:{smtpHost:'smtp.example.test',smtpPort:465,smtpSecurity:'tls',
+      imapHost:'imap.example.test',imapPort:993,imapSecurity:'tls',...mail}});
+    const half=await invoiceBox({sender:'rechnung@example.test'});
+    assert.equal(half.status,400);
+    assert.match((await half.json()).error,/Passwort/);
+    assert.equal((await invoiceBox({sender:'rechnung@example.test',password:'geheim'})).status,200);
+    const both=await get('/api/settings');
+    assert.equal(both.invoiceMail.passwordSet,true);
+    assert.equal(both.invoiceMail.passwordSealed,undefined);
+    assert.equal(both.mail.sender,'daso@example.test');
+    assert.equal((await invoiceBox({sender:''})).status,200);
+    assert.equal((await get('/api/settings')).invoiceMail.sender,undefined);
+    await get('/api/settings','PUT',{kind:'invoiceText',texts:{invoice:'Rechnung {rechnung}'}});
+    assert.equal((await get('/api/settings')).invoiceText,'Rechnung {rechnung}');
+    await get('/api/settings','PUT',{kind:'invoiceText',texts:{invoice:' '}});
+    assert.match((await get('/api/settings')).invoiceText,/anbei erhalten Sie/);
     assert.match(batch.message,/bis zum \{frist\}/);
     await get(base+'/send','POST',{to:'bauleitung@example.test',cc:'',message:batch.message,reviewDays:3});
     assert.doesNotMatch(sent.text,/\{frist\}/);
