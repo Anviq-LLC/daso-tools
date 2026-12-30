@@ -145,3 +145,16 @@ test('a custom provider is called with its own address and model', async () => {
   assert.equal(seen.auth, 'Bearer k');
   await assert.rejects(readDocument({ provider: 'custom', key: 'k', model: 'm', baseUrl: 'http://x', fetcher }, { attachment: { type: 'image/png', name: 'a', content: 'A' }, positions: [] }), /HTTPS/);
 });
+
+test('files a confirmation for an invoice below the project folder', async () => {
+  const raw = enc.encode('From: mailer@x\r\nMessage-ID: <dsn1@x>\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=b\r\n\r\n--b\r\nContent-Type: message/delivery-status\r\n\r\nAction: delivered\r\n\r\n--b\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <av.b1-invoice-f-0@dasoluft.com>\r\n--b--\r\n');
+  const state = { commands: [], folders: new Set(), raw };
+  const open = () => { const { client, server } = pair(); void imapServer(server, state); return client; };
+  const batch = { id: 'b1', ref: 'AV-AAAAAAAAAAAA', project: { id: 'p1', name: 'Hof' }, messageIds: [], knownReplies: [], receiptsOnly: true };
+  const out = await readReplies({ open, settings, password: 'pw', batches: [batch] });
+  assert.equal(out.messages[0].receipt, 'delivered');
+  assert.equal(out.messages[0].about, 'Rechnung');
+  assert.ok([...state.folders].some((f) => f.startsWith('INBOX.Hof.Best')));
+  assert.ok(state.commands.some((c) => c.startsWith('UID COPY 7')));
+});
+

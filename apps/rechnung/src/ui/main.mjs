@@ -384,7 +384,7 @@ function sendInvoicePage() {
       (files.length?'<div class="row">'+files.map((f,i)=>link(esc(f.name),downloadPath(pathFor(p,'invoice-files/'+i)),'mini','download')).join('')+'</div>':'')+
       '<form class="field-grid space" data-form="invoice-send" data-packet="'+p.id+'">'+field('An','to',state.invoiceTo[p.projectId]??'','required placeholder="E-Mail-Adresse"')+
       '<label>Rechnung als PDF'+(files.length?' (leer = letzte Datei)':'')+'<input name="file" type="file" accept=".pdf"'+(files.length?'':' required')+'></label>'+
-      '<div class="wide">'+fieldText('Nachricht (leer = Standardtext)','message','','rows="3"')+'</div><div class="wide"><button class="btn primary">'+(sent.length?'Erneut senden':'Rechnung senden')+'</button></div></form></section>';
+      '<div class="wide">'+fieldText('Nachricht (leer = Text aus den Einstellungen)','message','','rows="3"')+'</div><div class="wide"><button class="btn primary">'+(sent.length?'Erneut senden':'Rechnung senden')+'</button></div></form></section>';
   }).join('');
   return shell('Versand Rechnung','Ausgestellte Rechnungen als PDF an den Kunden senden.')+(state.loading?empty('Rechnungen werden geladen …'):cards||empty('Noch keine abgerechneten Aufmaße. Erst unter Rechnungsvorbereitung als abgerechnet markieren.'));
 }
@@ -420,23 +420,29 @@ const presets={
   microsoft:{smtpHost:'smtp.office365.com',smtpPort:587,smtpSecurity:'starttls',imapHost:'outlook.office365.com',imapPort:993,imapSecurity:'tls'}
 };
 const providerSelect=(providers,val)=>'<label>Anbieter<select name="provider">'+Object.entries(providers).map(([id,p])=>'<option value="'+id+'" '+(id===val?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select></label>';
+function mailSection(box,title,hint,m,ready) {
+  const folder=imapMailbox(m.imapFolder), invoice=box==='invoiceMail';
+  return '<section class="panel block"><div class="row spread space"><h2>'+title+'</h2>'+pill(ready?'Verbunden':'Verbindung ausstehend',ready?'ok':'warn')+'</div>'+
+    '<p class="small space">'+hint+'</p>'+
+    '<form class="field-grid" data-form="'+box+'"><label>Voreinstellung<select name="preset"><option value="">Eigene Einstellungen</option><option value="allinkl">ALL-INKL</option><option value="gmail">Gmail</option><option value="microsoft">Microsoft 365</option></select></label>'+
+    field('Absender-Name','senderName',m.senderName||'Daso Lüftungsbau GmbH')+field('Absender-Adresse','sender',m.sender,'type="email"'+(invoice?'':' required'))+
+    field('Passwort des Postfachs','password','','type="password" autocomplete="new-password" placeholder="'+(m.passwordSet?'gespeichert, zum Ändern neu eingeben':'noch nicht gesetzt')+'"')+
+    field(invoice?'Eingangsordner':'Eingangsordner für Aufmaße (Rücklauf)','imapFolder',folder==='INBOX'?'Posteingang':folder)+
+    field('SMTP-Server (Versand)','smtpHost',m.smtpHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('SMTP-Port','smtpPort',m.smtpPort||465,'type="number"')+securitySelect('SMTP-Verschlüsselung','smtpSecurity',m.smtpSecurity)+field('SMTP-Benutzer (leer = Absender)','smtpUser',m.smtpUser)+
+    field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+field('IMAP-Benutzer (leer = Absender)','imapUser',m.imapUser)+
+    '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Verbindung testen','mail-test','','data-box="'+box+'"')+(invoice?'':btn('Postfach jetzt abrufen','inbox'))+'</div></form>'+
+    '<p class="small">Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt.'+(invoice?'':' Ohne SMTP-Zugang wird ersatzweise Resend genutzt, falls dort ein Schlüssel hinterlegt ist.')+'</p></section>';
+}
 function settingsPage() {
   const s=state.settings,m=s?.mail??{};
   if(state.loading||!s)return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+empty(state.loading?'Einstellungen werden geladen …':'Einstellungen konnten nicht geladen werden.');
-  const folder=imapMailbox(m.imapFolder), v=s.vision??{provider:'anthropic',keysSet:{}};
+  const v=s.vision??{provider:'anthropic',keysSet:{}};
   const keyField=(id,label)=>field(label+' API-Schlüssel',id,'','type="password" autocomplete="off" placeholder="'+(v.keysSet[id]?'gespeichert, zum Ändern neu eingeben':'nicht gesetzt')+'"');
   return shell('Einstellungen','Postfach und Rücklauf. Empfänger kommen aus der Einteilung.')+
     '<div class="stack">'+
-    '<section class="panel block"><div class="row spread space"><h2>Postfach (Versand und Rücklauf)</h2>'+pill(s.mailer?'Verbunden':'Verbindung ausstehend',s.mailer?'ok':'warn')+'</div>'+
-    '<p class="small space">Versand per SMTP, Rücklauf per IMAP, beides mit demselben Postfach. Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner. Das Postfach wird alle 15 Minuten automatisch abgerufen.</p>'+
-    '<form class="field-grid" data-form="mail"><label>Voreinstellung<select name="preset"><option value="">Eigene Einstellungen</option><option value="allinkl">ALL-INKL</option><option value="gmail">Gmail</option><option value="microsoft">Microsoft 365</option></select></label>'+
-    field('Absender-Name','senderName',m.senderName||'Daso Lüftungsbau GmbH')+field('Absender-Adresse','sender',m.sender,'type="email" required')+
-    field('Passwort des Postfachs','password','','type="password" autocomplete="new-password" placeholder="'+(m.passwordSet?'gespeichert, zum Ändern neu eingeben':'noch nicht gesetzt')+'"')+
-    field('Eingangsordner für Aufmaße (Rücklauf)','imapFolder',folder==='INBOX'?'Posteingang':folder)+
-    field('SMTP-Server (Versand)','smtpHost',m.smtpHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('SMTP-Port','smtpPort',m.smtpPort||465,'type="number"')+securitySelect('SMTP-Verschlüsselung','smtpSecurity',m.smtpSecurity)+field('SMTP-Benutzer (leer = Absender)','smtpUser',m.smtpUser)+
-    field('IMAP-Server (Rücklauf)','imapHost',m.imapHost,'placeholder="z. B. w01e61fb.kasserver.com"')+field('IMAP-Port','imapPort',m.imapPort||993,'type="number" required')+securitySelect('IMAP-Verschlüsselung','imapSecurity',m.imapSecurity)+field('IMAP-Benutzer (leer = Absender)','imapUser',m.imapUser)+
-    '<div class="row wide"><button class="btn primary">Speichern</button>'+btn('Verbindung testen','mail-test')+btn('Postfach jetzt abrufen','inbox')+'</div></form>'+
-    '<p class="small">Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. Ohne SMTP-Zugang wird ersatzweise Resend genutzt, falls dort ein Schlüssel hinterlegt ist.</p></section>'+
+    mailSection('mail','Postfach (Versand und Rücklauf)','Versand per SMTP, Rücklauf per IMAP, beides mit demselben Postfach. Versandkopien kommen in „Projektname“, erkannte Kundenantworten in „Projektname Rücklauf Kunde“. Beide Ordner liegen unter dem Eingangsordner. Sende- und Lesebestätigungen liegen im Projektordner unter „Bestätigungen“. Das Postfach wird alle 15 Minuten automatisch abgerufen.',m,s.mailer)+
+    mailSection('invoiceMail','Postfach für den Rechnungsversand','Rechnungen und Mahnungen gehen von diesem Postfach ab. Versandkopien und Bestätigungen werden dort je Projekt abgelegt. Ohne Absender-Adresse wird das Postfach für Aufmaße verwendet.',s.invoiceMail?.sender?s.invoiceMail:{senderName:'Daso Lüftungsbau GmbH',smtpHost:m.smtpHost,smtpPort:m.smtpPort,smtpSecurity:m.smtpSecurity,imapHost:m.imapHost,imapPort:m.imapPort,imapSecurity:m.imapSecurity},s.invoiceMail?.sender?s.invoiceMailer:false)+
+    '<section class="panel block"><h2>Text Rechnungsversand</h2><form class="field-grid" data-form="invoice-text">'+fieldText('Text der E-Mail mit der Rechnung','invoice',s.invoiceText??'','rows="8"')+'<p class="small wide">Platzhalter: {rechnung}, {projekt}. Ein leeres Feld stellt den Standardtext wieder her.</p><div class="row wide"><button class="btn primary">Text speichern</button></div></form></section>'+
     '<section class="panel block"><h2>Versand und Prüffrist</h2><form class="field-grid" data-form="review">'+field('Standard-Prüfzeit (Werktage)','days',s.review?.days??10,'type="number" min="1" max="60" required')+field('Weitere Frist bei Erinnerung (Werktage)','extraDays',s.review?.extraDays??5,'type="number" min="1" max="60" required')+
     '<label class="checkrow wide"><input type="checkbox" name="auto" '+(s.review?.auto?'checked':'')+'> Erinnerung automatisch senden, sobald die Prüffrist ohne Rücklauf abgelaufen ist</label><div class="row wide"><button class="btn primary">Speichern</button></div></form>'+
     '<p class="small">Die Prüfzeit zählt Werktage ohne Wochenende und Feiertage in Rheinland-Pfalz. Beim Versand wird der zuletzt eingegebene Wert vorgeschlagen und lässt sich dort ändern. Ohne Haken erscheint die fällige Erinnerung unter Offene Posten und wird auf Knopfdruck gesendet.</p>'+
@@ -717,7 +723,7 @@ app.addEventListener('click',event=>{
       for(const [name,value] of Object.entries(typed))if(again.elements[name])again.elements[name].value=value;
       notify(result.models.length+' Modelle gefunden. Im Feld „Modell“ anklicken oder tippen, um eines auszuwählen.');
     }
-    if(action==='mail-test'){notify('Verbindung wird geprüft …');const r=await api('/api/settings/test','POST');const say=(n,x)=>x===undefined?'':n+': '+(x==='ok'?'Anmeldung erfolgreich':x.replace(/\.$/,''))+'. ';notify((say('SMTP',r.smtp)+say('IMAP',r.imap)).trim()||'Keine Server eingetragen.',[r.smtp,r.imap].some(x=>x!==undefined&&x!=='ok'));}
+    if(action==='mail-test'){notify('Verbindung wird geprüft …');const r=await api('/api/settings/test?box='+button.dataset.box,'POST');const say=(n,x)=>x===undefined?'':n+': '+(x==='ok'?'Anmeldung erfolgreich':x.replace(/\.$/,''))+'. ';notify((say('SMTP',r.smtp)+say('IMAP',r.imap)).trim()||'Keine Server eingetragen.',[r.smtp,r.imap].some(x=>x!==undefined&&x!=='ok'));}
     if(action==='review-reminder'){await api('/api/packets/'+id+'/review-reminder','POST');await loadTab(false);notify('Erinnerung versendet.');}
     if(action==='dunning'){const done=await api('/api/packets/'+id+'/dunning','POST',{stage:button.dataset.stage});await loadTab(false);notify((done.timeline?.at(-1)?.event||'Gesendet')+'.');}
     if(action==='previous'||action==='next'||action==='default-week'){
@@ -750,7 +756,7 @@ app.addEventListener('click',event=>{
     if(action==='drop'&&confirm('Diesen Entwurf auflösen und die Aufmaße wieder zur Auswahl freigeben?')){
       await api(pathFor(p),'DELETE');state.focus=null;await loadTab();notify('Entwurf aufgelöst.');
     }
-    if(action==='inbox'){notify('Postfach wird abgerufen …');const r=await api('/api/inbox','POST');await loadTab(false);notify(r.matched+' neue Rückläufe zugeordnet'+(r.unmatched?' · '+r.unmatched+' ohne Zuordnung':'')+'.');}
+    if(action==='inbox'){notify('Postfach wird abgerufen …');const r=await api('/api/inbox','POST');await loadTab(false);notify(r.matched+' neue Rückläufe zugeordnet'+(r.unmatched?' · '+r.unmatched+' ohne Zuordnung':'')+'.'+(r.failed?' Ein Postfach war nicht erreichbar.':''),!!r.failed);}
     if(action==='to-invoices'){state.tab='invoices';await loadTab();}
     if(action==='pay-full'){
       const ledger=app.querySelector('#booking'), form=ledger.querySelector('form');
@@ -913,8 +919,11 @@ app.addEventListener('submit',event=>{
     if(tab==='dunning'){
       await api('/api/settings','PUT',{kind:'dunning',dunning:data});await loadTab(false);notify('Mahnwesen gespeichert.');
     }
-    if(tab==='mail'){
-      await api('/api/settings','PUT',{kind:'mail',mail:data});await loadTab(false);notify('Einstellungen gespeichert.');
+    if(tab==='mail'||tab==='invoiceMail'){
+      await api('/api/settings','PUT',{kind:tab,mail:data});await loadTab(false);notify('Einstellungen gespeichert.');
+    }
+    if(tab==='invoice-text'){
+      await api('/api/settings','PUT',{kind:'invoiceText',texts:data});await loadTab(false);notify('Text gespeichert.');
     }
   },event.submitter);
 });

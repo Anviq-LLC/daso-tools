@@ -60,7 +60,7 @@ export async function readReplies({open,settings,password,batches}) {
     await imap.select(base,true);
     const since=new Date(Date.now()-45*864e5), months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     const uids=(await imap.search('SINCE '+since.getUTCDate()+'-'+months[since.getUTCMonth()]+'-'+since.getUTCFullYear())).slice(-30).reverse();
-    const sep=await imap.separator(), targets=new Map(), found=[];
+    const sep=await imap.separator(), targets=new Map(), found=[], proofs=[];
     // Only the start of each mail is read to find the matching send; full mails (attachments) are loaded one at a time afterwards.
     for (const uid of uids) {
       const raw=await imap.fetch(uid,HEAD_BYTES);
@@ -69,9 +69,14 @@ export async function readReplies({open,settings,password,batches}) {
       const sender=(mail.from?.address||'').toLowerCase();
       const receipt=receiptOf(mail,raw);
       if (receipt) {
-        const batch=batches.find(item=>item.messageIds.some(id=>receipt.source.includes(id)));
-        const id=mail.messageId||'imap:'+uid;
-        if (batch&&receipt.kind!=='delayed'&&!batch.knownReplies.includes(id)) messages.push({id,packetId:batch.id,receipt:receipt.kind,sender,receivedAt:mail.date?new Date(mail.date).toISOString():new Date().toISOString()});
+        // Our Message-IDs start with the packet id, which also covers invoices, reminders and dunning letters.
+        const batch=batches.find(item=>receipt.source.includes('<av.'+item.id)||item.messageIds.some(id=>receipt.source.includes(id)));
+        if (!batch||receipt.kind==='delayed') continue;
+        const id=mail.messageId||'imap:'+uid, known=batch.knownReplies.includes(id);
+        if (mail.messageId||!known) proofs.push({uid,id,project:batch.project});
+        const kind=receipt.source.split('<av.'+batch.id+'-')[1]?.match(/^(part|invoice|dunning|review-reminder|review)/)?.[1];
+        const about={part:'Aufmaß',invoice:'Rechnung',dunning:'Mahnung','review-reminder':'Erinnerung',review:'Freigabe-Anfrage'}[kind]??'';
+        if (!known) messages.push({id,packetId:batch.id,receipt:receipt.kind,about,sender,receivedAt:mail.date?new Date(mail.date).toISOString():new Date().toISOString()});
         continue;
       }
       if (sender===settings.sender.toLowerCase()) continue;
@@ -79,13 +84,23 @@ export async function readReplies({open,settings,password,batches}) {
       const subject=mail.subject||'', text=(mail.text||'').slice(0,12000);
       const codes=new Set((subject+'\n'+text).toUpperCase().match(REFERENCE)??[]);
       if (!references.length&&!codes.size) continue;
-      const byId=batches.filter(batch=>references.some(ref=>batch.messageIds.includes(ref)));
-      const batch=byId.length===1?byId[0]:byId.length?null:codes.size===1?batches.find(item=>'['+item.ref+']'===[...codes][0]):null;
+      const open=batches.filter(batch=>!batch.receiptsOnly);
+      const byId=open.filter(batch=>references.some(ref=>batch.messageIds.includes(ref)));
+      const batch=byId.length===1?byId[0]:byId.length?null:codes.size===1?open.find(item=>'['+item.ref+']'===[...codes][0]):null;
       if (!batch) {unmatched++;continue;}
       const id=mail.messageId||'imap:'+uid;
       const folders=projectFolders(base,sep,batch.project);
       if (!targets.has(folders.returned)) {await imap.ensure(folders.returned);targets.set(folders.returned,true);}
       found.push({uid,batch,id,date:mail.date,sender,subject,text,references,folder:folders.returned});
+    }
+    // Delivery and read confirmations are kept as evidence below the project folder.
+    for (const proof of proofs) {
+      const {sent}=projectFolders(base,sep,proof.project), folder=sent+sep+'Bestätigungen';
+      if (!targets.has(folder)) {await imap.ensure(sent);await imap.ensure(folder);targets.set(folder,true);}
+      await imap.select(folder,true);
+      const copied=(await imap.search('HEADER Message-ID '+JSON.stringify(proof.id))).length>0;
+      await imap.select(base,true);
+      if (!copied) await imap.copy(proof.uid,folder);
     }
     for (const item of found) {
       await imap.select(item.folder,true);

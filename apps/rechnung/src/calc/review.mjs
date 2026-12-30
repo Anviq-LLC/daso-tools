@@ -15,6 +15,9 @@ export const REVIEW_TEXTS={
   reminder:'Guten Tag,\n\nzu unseren Aufmaßen aus {zeitraum} für {projekt}, versendet am {gesendet}, konnten wir bis zum {frist} keinen Rücklauf feststellen. Wir räumen Ihnen eine weitere Frist bis zum {neuefrist} ein. Geht bis dahin kein Rücklauf bei uns ein, rechnen wir ohne Unterschrift auf Grundlage der übersandten Aufmaße ab.'+signature
 };
 
+export const INVOICE_TEXT='Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie unsere Rechnung {rechnung} zum Projekt {projekt}.\n\nMit freundlichen Grüßen\nDaso Lüftungsbau GmbH';
+export const invoiceText=(input={})=>String(input.invoice??'').trim().slice(0,4000)||INVOICE_TEXT;
+
 export function reviewRules(input={}) {
   const days=Number(input.days), extra=Number(input.extraDays);
   return {days:Number.isInteger(days)&&days>=1&&days<=60?days:REVIEW_DEFAULTS.days,
